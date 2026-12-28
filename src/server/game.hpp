@@ -4200,9 +4200,9 @@ class Game {
     void set_frozen(bool frozen);
     bool step_game_if_paused(i32 ticks);
     bool stop_stepping();
-    bool stop_sprinting();
+    bool stop_sprinting(cmd::Invocation& by);
     bool request_game_to_sprint(i32 ticks);
-    void finish_tick_sprint();
+    void finish_tick_sprint(cmd::Invocation* by);
     bool check_should_sprint_this_tick();
 
     // ---- chat (server/chat.cpp)

@@ -1075,6 +1075,10 @@ TEST(Advancements, TheTreeNamesTheirRegistry) {
     EXPECT_TRUE(rd.done());
 
     cmd::Parsed p;
+    r.parse("a only story/no_such x", cmd::kAll, p);  // ResourceArgument.parse: the error stands behind the name
+    ASSERT_FALSE(p.run);
+    EXPECT_EQ(p.error.message.plain(), "Can't find element 'minecraft:story/no_such' of type 'minecraft:advancement'");
+    EXPECT_EQ(p.error.cursor, 20);
     r.parse("a only story/root any thing at all", cmd::kAll, p);
     ASSERT_TRUE(p.run);
     EXPECT_EQ(p.steps[2].value.text, "minecraft:story/root");

@@ -33,6 +33,7 @@
 
 using namespace server;
 namespace argument = proto::gen::command::argument;
+namespace suggestion = proto::gen::command::suggestion;
 namespace blk = proto::gen::block;
 
 namespace {
@@ -68,7 +69,6 @@ TEST(LandArguments, AColumnIsTwoWholeNumbers) {
     const cmd::Coordinates& from = value(p, 2)->coords;
     EXPECT_EQ(from.c[0].value, 10.0);
     EXPECT_FALSE(from.c[0].relative);
-    EXPECT_TRUE(from.c[1].relative);  // "new WorldCoordinate(true, 0.0)"
     EXPECT_EQ(from.c[2].value, -20.0);
     const cmd::Coordinates& to = value(p, 3)->coords;
     EXPECT_TRUE(to.c[0].relative && to.c[2].relative);
@@ -76,7 +76,15 @@ TEST(LandArguments, AColumnIsTwoWholeNumbers) {
     EXPECT_EQ(read(r, "forceload add 10"), "Incomplete (expected 2 coordinates) @14");
     // StringReader.readInt: all that may stand in a number is read, and then it is no int - told where it begins.
     EXPECT_EQ(read(r, "forceload add 1.5 2"), "Invalid integer '1.5' @14");
-    EXPECT_EQ(read(r, "forceload add ^ ^"), "Cannot mix world and local coordinates (everything must either use ^ or not) @14");
+    // LocalCoordinates.XZ: to the left and ahead, with fractions - both of them or none.
+    r.parse("forceload add ^ ^1.5", cmd::kOwners, p = {});
+    ASSERT_NE(p.run, nullptr) << p.error.message.plain();
+    EXPECT_TRUE(value(p, 2)->coords.local && value(p, 2)->coords.flat);
+    EXPECT_EQ(value(p, 2)->coords.c[0].value, 0.0);
+    EXPECT_EQ(value(p, 2)->coords.c[2].value, 1.5);
+    EXPECT_EQ(read(r, "forceload add ^1"), "Incomplete (expected 2 coordinates) @14");
+    EXPECT_EQ(read(r, "forceload add ^ 5"), "Cannot mix world and local coordinates (everything must either use ^ or not) @14");
+    EXPECT_EQ(read(r, "forceload add 5 ^"), "Cannot mix world and local coordinates (everything must either use ^ or not) @16");
 }
 
 TEST(LandArguments, ABiomeIsLookedUpAsItIsRead) {
@@ -103,9 +111,12 @@ TEST(LandArguments, WhatIsPlacedIsNamed) {
     // ResourceOrIdArgument.ERROR_NO_SUCH_ELEMENT, behind the name.
     EXPECT_EQ(read(r, "feature oaken"), "Can't find element 'minecraft:oaken' in registry 'minecraft:worldgen/feature' @13");
     EXPECT_EQ(read(r, "feature {type:\"minecraft:no_op\"}").rfind("Failed to parse structure: ", 0), 0u);
-    // A pool, a structure, a template: an identifier, whatever there is of it.
-    EXPECT_EQ(read(r, "jigsaw no/such_pool"), "ok");
-    EXPECT_EQ(read(r, "structure my:house"), "ok");
+    // A pool, a structure: one there is (ResourceArgument.ERROR_UNKNOWN_RESOURCE, behind the name). A template: an identifier.
+    EXPECT_EQ(read(r, "jigsaw village/plains/town_centers"), "ok");
+    EXPECT_EQ(read(r, "jigsaw no/such_pool"),
+              "Can't find element 'minecraft:no/such_pool' of type 'minecraft:worldgen/template_pool' @19");
+    EXPECT_EQ(read(r, "structure igloo"), "ok");
+    EXPECT_EQ(read(r, "structure my:house"), "Can't find element 'my:house' of type 'minecraft:worldgen/structure' @18");
     r.parse("template igloo/top 180 front_back", cmd::kOwners, p = {});
     ASSERT_NE(p.run, nullptr) << p.error.message.plain();
     EXPECT_EQ(value(p, 2)->integer, 2);

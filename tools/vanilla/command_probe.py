@@ -3986,6 +3986,9 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                         value["with"][1].get("translate") == "commands.tick.sprint.report":
                     rows.append((name, f"{key} {_plain(value['with'][0])} commands.tick.sprint.report (how fast is each server's own)"))
                     continue
+                if key == "commands.tick.sprint.report":    # (26.4: who ends a sprint is told by itself)
+                    rows.append((name, f"{key} (how fast is each server's own)"))
+                    continue
                 if key == "commands.attribute.modifier.value.get.success" and value["with"][0] == "minecraft:random_spawn_bonus":
                     # What Mob.finalizeSpawn drew for this mob: each server's own (here it is made of the mob's UUID).
                     rows.append((name, f"{key} {value['with'][0]} of {mc.snbt(value['with'][1])}: <drawn>"))

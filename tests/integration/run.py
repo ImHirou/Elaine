@@ -8135,8 +8135,7 @@ def effects_are_given_and_taken(srv: Server):
 
     # Speed II for thirty seconds: her client is told of the effect (and that it is new: it fades
     # in), and of what it makes of her speed - a modifier the effect names, twice its amount.
-    speed = tr("effect.minecraft.speed")
-    assert said("effect give @s minecraft:speed 30 1") == tr("commands.effect.give.success.single", speed, alice, 30)
+    assert said("effect give @s minecraft:speed 30 1") == tr("commands.effect.give.success.single", 1, alice)
     settle(a, b, ticks=3)
     assert a.effect_log[0] == ("update", ida, E["kSpeed"], 1, 600, 2 | 4 | 8), a.effect_log
     amplifier, duration, flags = a.effects[ida][E["kSpeed"]]
@@ -8146,25 +8145,25 @@ def effects_are_given_and_taken(srv: Server):
     assert b.effect_log == []
     assert b.entities[ida].data[D["kEffectParticles"]] == (mc.SERIALIZER["kParticles"], [(E["kColouredParticle"], 0xFF33EBFF)])
     # A shorter one of the same strength changes nothing: what she has outlasts it.
-    assert said("effect give @s minecraft:speed 20 1") == failure(tr("commands.effect.give.failed"))
+    assert said("effect give @s minecraft:speed 20 1") == failure(tr("commands.effect.give.failed.single", 1, alice))
     # A stronger one for a shorter time lies over it; the weaker one comes back when that is over.
     mark = len(a.effect_log)
-    assert said("effect give @s speed 1 3") == tr("commands.effect.give.success.single", speed, alice, 1)
+    assert said("effect give @s speed 1 3") == tr("commands.effect.give.success.single", 1, alice)
     assert a.effect_log[mark] == ("update", ida, E["kSpeed"], 3, 20, 6)
     until(a, lambda _: a.effects[ida][E["kSpeed"]][0] == 1, ticks=60)
     assert 500 < a.effects[ida][E["kSpeed"]][1] < 600
     settle(a, b, ticks=3)
     assert a.own_attributes[SPEED][1] == [("minecraft:effect.speed", 0.20000000298023224 * 2, 2)]
     # Hidden particles hide the icon too; what glows glows for everyone, what is invisible is not seen.
-    assert said("effect give @s glowing infinite 0 true") == tr("commands.effect.give.success.single", tr("effect.minecraft.glowing"), alice, 0)
+    assert said("effect give @s glowing infinite 0 true") == tr("commands.effect.give.success.single", 1, alice)
     assert a.effects[ida][E["kGlowing"]] == (0, -1, 0)
     assert said("effect give @s invisibility 10").get("translate") == "commands.effect.give.success.single"
     settle(a, b, ticks=3)
     assert b.entities[ida].data[D_FLAGS][1] & 0x60 == 0x60
     assert [p for p, _ in b.entities[ida].data[D["kEffectParticles"]][1]] == [E["kColouredParticle"]] * 2   # (not the glow's: hidden)
     # One effect taken off, then all of them: the modifier goes with the effect, the flags with theirs.
-    assert said("effect clear @s minecraft:invisibility") == tr("commands.effect.clear.specific.success.single", tr("effect.minecraft.invisibility"), alice)
-    assert said("effect clear @s minecraft:invisibility") == failure(tr("commands.effect.clear.specific.failed"))
+    assert said("effect clear @s minecraft:invisibility") == tr("commands.effect.clear.specific.success.single", 1, alice)
+    assert said("effect clear @s minecraft:invisibility") == failure(tr("commands.effect.clear.specific.failed.single", alice))
     assert said("effect clear") == tr("commands.effect.clear.everything.success.single", alice)
     settle(a, b, ticks=3)
     assert a.effects[ida] == {} and a.own_attributes[SPEED] == (walk, [])
@@ -10921,6 +10920,16 @@ def failure(message) -> dict:
     return {"text": "", "extra": [message], "color": "red"}
 
 
+def not_there(c: Client, line: str, element: str, registry: str, tag: bool = False) -> bool:
+    """A line that names what `registry` has not is no command (ResourceArgument, ResourceOrTagArgument): it is told so,
+    and shown the line with the mark behind the name."""
+    key, full = "argument.resource_tag.not_found" if tag else "argument.resource.not_found", element if ":" in element else "minecraft:" + element
+    said = run_command(c, line)["said"]
+    want = [failure(tr(key, full, registry)), here(line, line.index(element) + len(element))]
+    assert said == want, (line, said)
+    return True
+
+
 def here(line: str, cursor: int) -> dict:
     """Commands.finishParsing: the line with the place of the error marked."""
     parts = (["..."] if cursor > 10 else []) + ([line[max(0, cursor - 10):cursor]] if cursor else [])
@@ -11045,8 +11054,9 @@ def command_tree_and_operators(srv: Server):
         ("kResourceOrTag", {"registry": "minecraft:worldgen/biome"}), ("kResourceOrTag", {"registry": "minecraft:point_of_interest_type"})]
     assert run_command(a, "locate structure village_plains")["said"] == [failure(tr("commands.locate.structure.not_found", "minecraft:village_plains"))]
     assert run_command(a, "locate structure #village")["said"] == [failure(tr("commands.locate.structure.not_found", "#minecraft:village"))]
-    assert run_command(a, "locate structure castle")["said"] == [failure(tr("commands.locate.structure.invalid", "minecraft:castle"))]
-    assert run_command(a, "locate structure #castles")["said"] == [failure(tr("commands.locate.structure.invalid", "#minecraft:castles"))]
+    # One there is not is none as the line is read: ResourceOrTagArgument's errors, behind the name.
+    assert not_there(a, "locate structure castle", "castle", "minecraft:worldgen/structure")
+    assert not_there(a, "locate structure #castles", "castles", "minecraft:worldgen/structure", tag=True)
     line = "locate structure #a:b:c"       # no identifier: the error stands behind the '#'
     assert run_command(a, line)["said"] == [failure(tr("argument.id.invalid")), here(line, 18)]
     assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure(tr("commands.locate.biome.not_found", "#minecraft:is_ocean"))]
@@ -12807,13 +12817,18 @@ def tick_command(srv: Server):
 
     # ---- sprint: the ticks asked for, one after the other without a wait - and one before them
     # at the usual pace, the tick that takes the game out of its freeze - then frozen as before.
-    # The server says how fast it was, to its log and to the operators.
+    # The server says how fast it was, to its log and to the operators - of one that somebody ends, who ended it.
     def sprint(line: str) -> tuple:
         """Run a /tick line that ends a sprint, now or soon: what Alice is told besides the
         server's report, and the report - which may come before her answer, or ticks after it."""
         def is_report(m) -> bool:
-            return m.get("translate") == "chat.type.admin" and m["with"][0] == "Server" and \
-                m["with"][1]["translate"] == "commands.tick.sprint.report"
+            return of_it(m).get("translate") == "commands.tick.sprint.report"
+
+        def of_it(m) -> dict:
+            if m.get("translate") != "chat.type.admin":     # (her own: CommandSourceStack.sendSuccess)
+                return m
+            assert m["with"][0] == "Server", m
+            return m["with"][1]
         said = run_command(a, "tick " + line)["said"]
         end = time.time() + 30
         while not any(is_report(m) for m in said):
@@ -12821,7 +12836,8 @@ def tick_command(srv: Server):
             said += a.recv_pending_chat()
         settle(a, b)
         assert (b.tick_rate, b.tick_frozen, b.tick_steps) == (a.tick_rate, a.tick_frozen, a.tick_steps), "Bob was told otherwise"
-        (done,) = [m["with"][1] for m in said if is_report(m)]
+        (done,) = [of_it(m) for m in said if is_report(m)]
+        assert any(m.get("translate") == "commands.tick.sprint.report" for m in said) == (line in ("sprint stop", "freeze")), said
         assert len(done["with"]) == 2 and re.fullmatch(r"\d+\.\d\d", done["with"][1]), done
         return [m for m in said if not is_report(m)], done
 
@@ -24576,14 +24592,13 @@ def a_command_answers_once_for_two_dimensions(srv: Server):
     pass_ticks((b,), lambda _: b.slots[36] is None)
 
     # ---- /effect
-    speed = tr("effect.minecraft.speed")
-    only("effect give @a speed", [tr("commands.effect.give.success.multiple", speed, 2, 30)])
+    only("effect give @a speed", [tr("commands.effect.give.success.multiple", 2, 2)])
     pass_ticks((a, b), lambda _: mc.EFFECT["kSpeed"] in a.effects.get(a.entity_id, {}) and
                mc.EFFECT["kSpeed"] in b.effects.get(b.entity_id, {}))
-    only("effect clear @a speed", [tr("commands.effect.clear.specific.success.multiple", speed, 2)])
+    only("effect clear @a speed", [tr("commands.effect.clear.specific.success.multiple", 2, 2)])
     pass_ticks((a, b), lambda _: not a.effects.get(a.entity_id) and not b.effects.get(b.entity_id))
     only("effect clear @a", [failure(tr("commands.effect.clear.everything.failed"))])
-    only("effect give Bob glowing", [tr("commands.effect.give.success.single", tr("effect.minecraft.glowing"), bob, 30)])
+    only("effect give Bob glowing", [tr("commands.effect.give.success.single", 1, bob)])
     pass_ticks((b,), lambda _: mc.EFFECT["kGlowing"] in b.effects.get(b.entity_id, {}))
 
     # ---- /experience
@@ -44465,7 +44480,7 @@ def wither_skeletons_and_the_parched(srv: Server):
     assert len(weak) < len(plain), (len(weak), len(plain))
     _mob(a, "kParched", f"summon parched {x + 6} {y} {z + 5} {{{NO_SPEED}}}")
     refused = said_one(a, "effect give @e[type=parched] weakness 30")
-    assert refused.get("extra", [{}])[0].get("translate") == "commands.effect.give.failed", refused
+    assert refused.get("extra", [{}])[0].get("translate") == "commands.effect.give.failed.single", refused
 
 
 @test()
