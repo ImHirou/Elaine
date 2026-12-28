@@ -861,6 +861,7 @@ class Game {
     bool newcomer_waits(Traveller& t);
     void admit(Traveller& t);
     void prepare_tracker();
+    void tell_shown();
     void wait_to_respawn(u32 pi);
     void run_waiting_respawns();
     void turn_away(const Traveller& t, std::string_view key);  // (as kick()'s; none: without a word)
@@ -7030,8 +7031,7 @@ class Game {
     std::vector<ItemStack> drops_;  // block_drops: what one block gives, until it is popped or collected
     std::vector<ItemStack> mined_;  // ...and what the block a player is breaking gives, from before it goes until after
     struct Knock {                  // what an explosion gives a player's velocity:
-        bool pushed = false;        // it was in reach (Entity.pushFromExplosion), and
-        bool told = false;          // its client hears of it in the explosion's own packet (ServerExplosion.hitPlayers)
+        bool pushed = false;        // it was in reach, and is somebody it throws (Player.isPushedByExplosions)
         double v[3] = {0, 0, 0};
     };
     std::vector<Knock> knock_;

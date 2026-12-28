@@ -3,7 +3,8 @@
 
 Emitted files:
   command_data.hpp    ids of the command argument types (the `commands` packet names a parser by
-                      its id in minecraft:command_argument_type); every block's properties with
+                      its id in minecraft:command_argument_type), of who completes one
+                      and of what one is checked in; every block's properties with
                       their value names and strides (`stone_slab[type=top]` -> a state id); item
                       names, each item's default name and rarity (how a stack is shown in a
                       message); blocks, items and entity types sorted by name, for lookups; which
@@ -21,35 +22,6 @@ import zipfile
 from pathlib import Path
 
 from mcgen import die, jar_for
-
-# The argument types the server's command tree can name (the others have no parser here).
-ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brigadier:integer", "brigadier:string",
-                  "minecraft:entity", "minecraft:game_profile", "minecraft:block_pos", "minecraft:vec3", "minecraft:vec2",
-                  "minecraft:block_state", "minecraft:block_predicate", "minecraft:item_stack",
-                  "minecraft:item_predicate", "minecraft:message", "minecraft:rotation", "minecraft:resource_location",
-                  "minecraft:entity_anchor", "minecraft:resource", "minecraft:time", "minecraft:nbt_compound_tag",
-                  "minecraft:nbt_tag", "minecraft:nbt_path", "minecraft:component", "minecraft:gamemode",
-                  "minecraft:resource_or_tag", "minecraft:resource_or_tag_key", "minecraft:swing_animation",
-                  "minecraft:dimension", "minecraft:slot_source", "minecraft:loot_modifier", "minecraft:resource_key",
-                  "minecraft:team", "minecraft:team_color", "minecraft:resource_selector",
-                  # (the scoreboard's: server/commands/scoreboard.cpp)
-                  "minecraft:objective", "minecraft:objective_criteria", "minecraft:operation", "minecraft:score_holder",
-                  "minecraft:scoreboard_slot", "minecraft:style",
-                  # (/random's range, /fetchprofile's id)
-                  "minecraft:int_range", "minecraft:uuid",
-                  # (of loot tables: server/commands/loot.cpp)
-                  "minecraft:loot_table", "minecraft:loot_predicate", "minecraft:context_int_provider",
-                  "minecraft:context_float_provider", "minecraft:item_slot",
-                  # (what a command shows: /particle, /dialog)
-                  "minecraft:particle", "minecraft:dialog",
-                  # (those of the land: server/commands/forceload.cpp, place.cpp)
-                  "minecraft:column_pos", "minecraft:template_mirror", "minecraft:template_rotation", "minecraft:feature",
-                  # (/waypoint)
-                  "minecraft:hex_color",
-                  # (/schedule, /function)
-                  "minecraft:function",
-                  # (/execute)
-                  "minecraft:float_range", "minecraft:swizzle", "minecraft:heightmap"]
 
 # Translation keys by their first part: what commands answer with, what a kick says, and the
 # names of the things those messages mention.
@@ -97,13 +69,22 @@ def emit_command_data(header: str, d: Path, static_regs: dict, blocks_report: di
     o = [header, "\n#include <string_view>\n\n// What commands look up by name (tools/mcgen/gen_commands.py).\n"
                  "namespace proto::gen::command {\n"]
 
-    args = static_regs["minecraft:command_argument_type"]["entries"]
+    # (All there are: the tree names one by its constant, and one that is gone does not compile.)
     o.append("\nnamespace argument {  // minecraft:command_argument_type\n")
-    for name in dict.fromkeys(ARGUMENT_TYPES):      # (each once, whoever has entered it twice)
-        if name not in args:
-            die(f"minecraft:command_argument_type has no {name}: read what the command tree should name instead")
-        o.append(f"inline constexpr unsigned {_ident(name)} = {args[name]['protocol_id']};\n")
+    o.extend(f"inline constexpr unsigned {_ident(name)} = {i};\n" for i, name in enumerate(entries("command_argument_type")))
     o.append("}  // namespace argument\n")
+
+    # What a node says of who completes it (SerializableSuggestionTypes): written by its number too.
+    o.append("\nnamespace suggestion {  // minecraft:command_suggestion_type\n")
+    for i, name in enumerate(entries("command_suggestion_type")):
+        o.append(f"inline constexpr unsigned {_ident(name)} = {i};\n")
+    o.append("}  // namespace suggestion\n")
+
+    # LootContextParamSets: what an argument that names a loot table, a predicate, a modifier, a provider or a slot source is
+    # checked in, by its number (ValidatableArgument.codecWithValidation).
+    sets = [n.removeprefix("minecraft:") for n in entries("context_key_set")]
+    o.append("\n// minecraft:context_key_set, by number.\ninline constexpr std::string_view kContextKeySets[] = {\n    "
+             + ", ".join(f'"{n}"' for n in sets) + ",\n};\n")
 
     # ---- block properties. A property is a name and its values in order; blocks share them.
     game_blocks = {b["name"]: b for b in json.loads((d / "gamedata" / "blocks.json").read_text())["blocks"]}

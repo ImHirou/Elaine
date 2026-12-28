@@ -33,7 +33,7 @@ ON_FOOT = {"type": "minecraft:inverted", "term": this({"minecraft:vehicle": {}})
 ICED = {"type": "minecraft:all_of", "predicates": [
     {"type": "minecraft:matching_block_tag", "offset": [0, 1, 0], "tag": "minecraft:air"},
     {"type": "minecraft:matching_blocks", "blocks": "minecraft:water"},
-    {"type": "minecraft:matching_fluids", "fluids": "minecraft:water"},
+    {"type": "minecraft:matching_fluids", "fluids": "minecraft:water", "state": {"source": "true"}},
     {"type": "minecraft:unobstructed"}]}
 ACTIVE = "minecraft:enchantment_active_check"
 

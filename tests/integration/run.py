@@ -1681,6 +1681,8 @@ def rejects_wrong_version_and_bad_input(srv: Server):
         c = srv.client()
         c.handshake(2)
         c.send(name, body) if name else c.send_raw(body)
+        if name == "login_acknowledged":    # (what it would have switched on is, before it is asked whether it was its turn)
+            c.threshold = 256
         said = json.loads(c.expect("login_disconnect").str())
         assert said == told, (name, body, said)
         c.expect_closed()
@@ -30454,11 +30456,11 @@ def fire_is_lit_and_put_out(srv: Server):
     assert put((13, -59, 11), "air").get((12, -59, 11)) == AIR
     assert put((6, -61, 11), "air").get((6, -60, 11)) == AIR
     assert put((10, -61, 11), "stone").get((10, -60, 11)) == AIR
-    # A punch puts it out: heard (level event 1009), by the one who did it too - and not seen to break (no 2001).
+    # A punch puts it out: it breaks as any block does (level event 2001, whose sound is the one of a fire that goes out), which its client knows already.
     a.level_events.clear()
     dig(a, (8, -60, 11), 900)
     assert collect(a).get((8, -60, 11)) == AIR
-    assert [(e[0], e[1]) for e in a.level_events] == [(1009, (8, -60, 11))], a.level_events
+    assert a.level_events == [], a.level_events
     # A command sets one, and soul fire: neither has an item.
     assert put((8, -60, 11), "fire").get((8, -60, 11)) == fire
     assert put((10, -60, 13), "soul_fire").get((10, -60, 13), AIR) == AIR, "soul fire on stone goes at once"

@@ -142,7 +142,7 @@ older than that is worth a look at the text of today.
   `ClientConfigurationPacketListenerImpl`, `RegistryDataCollector`. This is the real spec for clientbound packets:
   a field the client ignores is free, a missing packet the client waits for is a hang.
 - **Registry contents and tags**: inside the server jar under `data/minecraft/…`
-  (`unzip -l .cache/mc/26.3/server-inner.jar | grep data/minecraft/tags/block/`).
+  (`unzip -l .cache/mc/26.4/server-inner.jar | grep data/minecraft/tags/block/`).
 - **Constants / enum ordinals**: `javap --full <Enum> --method 'static \{\}'` shows `ldc "NAME"` with the ordinal
   and constructor arguments after it.
 - **What a block does, and in which order**: the hooks are methods of `net.minecraft.world.level.block.<Class>`

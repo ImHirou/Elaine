@@ -448,9 +448,10 @@ void Game::run() {
         // hub mailed (who arrives, what the console and the other games say), packets, then - if the
         // game is not frozen - the clocks; the level - its time, the
         // scheduled ticks of blocks and of fluids, the chunks' random ticks, block and light changes go out to
-        // whoever sees them (ServerChunkCache.broadcastChangedChunks), the entities are shown (ChunkMap.tick),
+        // whoever sees them (ServerChunkCache.broadcastChangedChunks), who sees which entity is looked at (ChunkMap.tick),
         // block events are sent, the entities tick (items, primed TNT; ServerPlayer.tick, which
-        // is the menu), then the block entities (furnaces) - then the per-connection tick (block
+        // is the menu), then the block entities (furnaces), and what all of that did to the entities is told
+        // (ChunkMap.sendEntityChanges) - then the per-connection tick (block
         // change acks, the player's own tick), the console, and one flush per player at the end.
         entities_ticked_ = false;
         tick_ms_ = t0 / base::kNsPerMs;
@@ -553,11 +554,9 @@ void Game::run() {
         over(Phase::kKeeping);
         const u64 t1 = base::now_ns();
         prepare_tracker();
-        update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
-        tracker_.tick(out_.data());
-        if (UNLIKELY(!tracker_.sightings().empty())) tell_seen();     // (whose bar goes with it)
-        if (UNLIKELY(!entity_sounds_.empty())) send_entity_sounds();  // (of what the tracker has just shown)
-        if (UNLIKELY(!new_entity_events_.empty())) send_new_entity_events();
+        update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, for who comes to see it
+        tracker_.look(out_.data());
+        tell_shown();
         track_ns += base::now_ns() - t1;
         over(Phase::kTracker);
         if (LIKELY(runs)) run_block_events();  // ...block events after the chunks and the tracker, before the entities
@@ -611,6 +610,16 @@ void Game::run() {
             if (UNLIKELY(!sign_editors_.open.empty())) tick_signs();
         }
         over(Phase::kBlockEntities);
+        // "entityTracking": what the tick did is told in the tick - in a game that stands too. (Whoever went meanwhile has moved
+        // the rows of others: who looks through whom is asked again.)
+        const u64 t_told = base::now_ns();
+        prepare_tracker();
+        update_dirty_effects();
+        tracker_.show_new(out_.data());
+        tell_shown();
+        tracker_.tell(out_.data());
+        track_ns += base::now_ns() - t_told;
+        over(Phase::kTracker);
         // LevelDebugSynchronizers.tick: behind the level's entities, in a game that stands too.
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
         if (UNLIKELY(portal_players_ != 0)) handle_portals(true);  // (a player's own tick, in a game that stands too)
@@ -742,6 +751,14 @@ void Game::run() {
         std::this_thread::yield();
         box_.flush();
     }
+}
+
+// Behind whatever the tracker has just shown: what somebody has to say of who sees it, and what was heard and said of it as it
+// was made, which is nothing to a client that has not been told of it.
+void Game::tell_shown() {
+    if (UNLIKELY(!tracker_.sightings().empty())) tell_seen();  // (whose bar goes with it)
+    if (UNLIKELY(!entity_sounds_.empty())) send_entity_sounds();
+    if (UNLIKELY(!new_entity_events_.empty())) send_new_entity_events();
 }
 
 // The hub's mail: read at the top of a loop, acted on where the loop has always done what it
@@ -1581,7 +1598,6 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.dimension = dim_.name;
     login.game_mode = static_cast<u8>(p.mode);
     login.previous_game_mode = p.prev_mode;
-    login.hashed_seed = static_cast<u64>(zoom_seed_);               // BiomeManager.obfuscateSeed
     login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
     login.is_flat =
         info_.is_flat();  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
@@ -1716,7 +1732,6 @@ void Game::fill_respawn(cb::Respawn& packet, const Player& p, u8 data_to_keep) c
     packet.portal_cooldown = static_cast<u32>(portal_cooldown(static_cast<u32>(&p - players_.data())));
     packet.dimension_type = dim_.type;
     packet.dimension = dim_.name;
-    packet.hashed_seed = static_cast<u64>(zoom_seed_);
     packet.game_mode = static_cast<u8>(p.mode);
     packet.previous_game_mode = p.prev_mode;
     packet.is_flat = info_.is_flat();

@@ -717,6 +717,8 @@ def offline_uuid(name: str) -> str:
 
 # ----------------------------------------------------------------------------- connection
 
+ENCRYPTION, COMPRESSION = 1, 2          # ConnectionOptionsPacket: what `apply_options` and `login_finished` switch on
+
 # What says where a player is: a server cuts off whoever does it twice in one tick of its own
 # (ServerGamePacketListenerImpl.handleMovePlayer, receivedPositionThisTick).
 PLACES = {"move_player_pos", "move_player_pos_rot"}
@@ -1986,8 +1988,9 @@ class Client:
             assert online, "server asked for encryption in offline mode"
             info.update(self.answer_key(r))
             got, r = self.recv()
-        if got == "login_compression":
-            self.threshold = r.varint()
+        threshold = None
+        if got == "setup_compression":      # (from which size on; nothing is deflated yet)
+            threshold = r.varint()
             r.done()
             got, r = self.recv()
         if got == "login_disconnect":
@@ -1999,10 +2002,20 @@ class Client:
             pname, value = r.str(), r.str()
             info["props"].append((pname, value, r.str() if r.bool() else None))
         info["session_id"] = r.uuid()
+        options = r.u8()
         r.done()
-        self.send("login_acknowledged")
+        assert options == (0 if threshold is None else COMPRESSION), (options, threshold)
+        self.apply_options(options, "login_acknowledged", threshold)
         self.state = "configuration"
         return info
+
+    def apply_options(self, options: int, answer: str, threshold: int | None = None) -> None:
+        """What `login_finished` has switched on (ClientHandshakePacketListenerImpl.applyConnectionOptions): of what is
+        read from behind that packet on, and of what is written from behind the answer to it on. Between the two the server says nothing."""
+        assert not self.buf, f"the server went on before it had its answer: {bytes(self.buf[:40])}"
+        self.send(answer)
+        if options & COMPRESSION:
+            self.threshold = threshold
 
     def configure(self, view_distance: int = 10, known_packs: list | None = None, chat: int = 0) -> dict:
         """Run the configuration phase. Returns what the server sent. `chat`: ChatVisiblity - 0
@@ -3058,14 +3071,17 @@ def pack_degrees(angle: float) -> int:
 
 def direction_from_rotation(pitch: float, yaw: float) -> tuple[float, float, float]:
     """Vec3.directionFromRotation(xRot, yRot) - Entity.getForward - to the bit: in float arithmetic, off Mth's table of
-    65536 sines ("(float) Math.sin(i / 10430.378350470453)")."""
+    65536 sines ("(float) Math.sin(i / 10430.378350470453)", and 0, 1, 0, -1 at the quarters), the nearest one."""
     import math
     f32 = lambda v: struct.unpack(">f", struct.pack(">f", v))[0]  # noqa: E731
     steps = 10430.378350470453
-    sin = lambda v, on=0.0: f32(math.sin((int(v * steps + on) & 65535) / steps))  # noqa: E731    ((long) cuts, & 65535 wraps)
+    quarters = {0: 0.0, 16384: 1.0, 32768: 0.0, 49152: -1.0}
+    at = lambda i: quarters.get(i & 65535, f32(math.sin((i & 65535) / steps)))  # noqa: E731
+    sin = lambda v: (-1.0 if v < 0 else 1.0) * at(int(abs(v) * steps + 0.5))  # noqa: E731    (int() cuts, as (long) does)
+    cos = lambda v: at(int(abs(v) * steps + 16384.0 + 0.5))  # noqa: E731
     about, up = f32(f32(-f32(yaw) * f32(0.017453292)) - f32(3.1415927)), f32(-f32(pitch) * f32(0.017453292))
-    flat = -sin(up, 16384.0)    # (Mth.cos: the sine a quarter of the table further)
-    return f32(sin(about) * flat), sin(up), f32(sin(about, 16384.0) * flat)
+    flat = -cos(up)
+    return f32(sin(about) * flat), sin(up), f32(cos(about) * flat)
 
 
 def read_lp_vec3(r: Reader) -> tuple[float, float, float]:

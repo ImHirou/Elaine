@@ -422,14 +422,14 @@ TEST(Upgrade, ComponentsThatChanged) {
             R"({id:"minecraft:stick",count:1,components:{"minecraft:food":{nutrition:1,eat_seconds:2f,effects:[{effect:{id:"a:b"},probability:0.5f}]},"minecraft:fire_resistant":{},"minecraft:lock":""}})",
             4058),
         shown(
-            R"({id:"minecraft:stick",count:1,components:{"minecraft:food":{nutrition:1},"minecraft:consumable":{consume_seconds:2f,on_consume_effects:[{type:"minecraft:apply_effects",effects:[{id:"a:b"}],probability:0.5f}]},
+            R"({id:"minecraft:stick",count:1,components:{"minecraft:food":{nutrition:1},"minecraft:consumable":{consume_seconds:2f,sound:"minecraft:entity.generic.eat",on_consume_effects:[{type:"minecraft:apply_effects",effects:[{id:"a:b"}],probability:0.5f}]},
                         "minecraft:damage_resistant":{types:"#minecraft:is_fire"}}})"));
     EXPECT_EQ(
         item_of(
             R"({id:"minecraft:stick",count:1,components:{"minecraft:custom_model_data":7,"minecraft:equippable":{slot:"head",model:"a:b"}}})",
             4174),
         shown(
-            R"({id:"minecraft:stick",count:1,components:{"minecraft:custom_model_data":{floats:[7f]},"minecraft:equippable":{slot:"head",asset_id:"a:b"}}})"));
+            R"({id:"minecraft:stick",count:1,components:{"minecraft:custom_model_data":{floats:[7f]},"minecraft:equippable":{slot:"head",asset_id:"a:b",equip_sound:"minecraft:item.armor.equip_generic",shearing_sound:"minecraft:item.shears.snip"}}})"));
     EXPECT_EQ(
         item_of(R"({id:"minecraft:axolotl_bucket",count:1,components:{"minecraft:bucket_entity_data":{Variant:4,Age:1}}})", 4298),
         shown(
@@ -447,6 +447,69 @@ TEST(Upgrade, ComponentsThatChanged) {
             5006),
         shown(
             R"({id:"minecraft:stick",count:1,components:{"minecraft:attack_animation":{type:"stab"},"minecraft:interact_animation":{type:"stab"}}})"));
+}
+
+TEST(Upgrade, ASoundThatIsNotNamedWasTheDefault) {
+    const auto of = [](sv components, i32 from) {
+        return item_of(std::string(R"({id:"minecraft:stick",count:1,components:)").append(components).append("}"), from);
+    };
+    const auto is = [](sv components) {
+        return shown(std::string(R"({id:"minecraft:stick",count:1,components:)").append(components).append("}"));
+    };
+    EXPECT_EQ(of(R"({"minecraft:consumable":{},"minecraft:equippable":{slot:"head",equip_sound:"a:b"}})", 5023),
+              is(R"({"minecraft:consumable":{sound:"minecraft:entity.generic.eat"},
+                     "minecraft:equippable":{slot:"head",equip_sound:"a:b",shearing_sound:"minecraft:item.shears.snip"}})"));
+    EXPECT_EQ(of(R"({"minecraft:consumable":{sound:{sound_id:"a:b"}},"minecraft:equippable":{slot:"head",shearing_sound:"a:b"}})",
+                 5124),
+              is(R"({"minecraft:consumable":{sound:{sound_id:"a:b"}},
+                     "minecraft:equippable":{slot:"head",equip_sound:"minecraft:item.armor.equip_generic",shearing_sound:"a:b"}})"));
+    // From 5125 on none is none.
+    EXPECT_EQ(of(R"({"minecraft:consumable":{},"minecraft:equippable":{slot:"head"}})", 5125),
+              is(R"({"minecraft:consumable":{},"minecraft:equippable":{slot:"head"}})"));
+    // What is no map stays what it is.
+    EXPECT_EQ(of(R"({"minecraft:consumable":1,"minecraft:equippable":"x"})", 5023),
+              is(R"({"minecraft:consumable":1,"minecraft:equippable":"x"})"));
+}
+
+TEST(Upgrade, AComponentsIdIsFollowedWhereverItStands) {
+    const auto one = [](const char* fix, i32 version, sv components) { return step(fix, version, components); };
+    // Taken off its item, and hidden in a tooltip: renamed with the component, and its value stays what the step makes of it.
+    EXPECT_EQ(
+        one("FireResistantToDamageResistantComponentFix", 4064,
+            R"({"!minecraft:fire_resistant":{},"!lock":{},"minecraft:tooltip_display":{hidden_components:["fire_resistant","minecraft:lock",1b]},food:{}})"),
+        shown(R"({"!minecraft:damage_resistant":{},"!minecraft:lock":{},
+                        "minecraft:tooltip_display":{hidden_components:["minecraft:damage_resistant","minecraft:lock",1b]},food:{}})"));
+    EXPECT_EQ(one("LodestoneCompassComponentFix", 3820, R"({"!lodestone_target":{}})"),
+              shown(R"({"!minecraft:lodestone_tracker":{}})"));
+    // One that becomes two, one that is gone; these two look at the ids of values as well.
+    EXPECT_EQ(
+        one("SwingAnimationComponentSplitFix", 5007,
+            R"({swing_animation:{type:"stab"},food:{},"minecraft:tooltip_display":{hidden_components:["minecraft:swing_animation","a:b"]}})"),
+        shown(R"({"minecraft:attack_animation":{type:"stab"},"minecraft:interact_animation":{type:"stab"},"minecraft:food":{},
+                        "minecraft:tooltip_display":{hidden_components:["minecraft:attack_animation","minecraft:interact_animation","a:b"]}})"));
+    EXPECT_EQ(one("SwingAnimationComponentSplitFix", 5007, R"({"!minecraft:swing_animation":{}})"),
+              shown(R"({"!minecraft:attack_animation":{},"!minecraft:interact_animation":{}})"));
+    EXPECT_EQ(
+        one("RemoveDataComponentFix", 5008,
+            R"({"!minecraft:map_color":{},"minecraft:map_color":5,"minecraft:tooltip_display":{hide_tooltip:1b,hidden_components:["map_color"]}})"),
+        shown(R"({"minecraft:tooltip_display":{hide_tooltip:1b,hidden_components:[]}})"));
+    // ...and through the chain, where the steps are asked first whether they are for it.
+    EXPECT_EQ(
+        item_of(R"({id:"minecraft:stick",count:1,components:{"!minecraft:swing_animation":{},"!map_color":{}}})", 5006),
+        shown(
+            R"({id:"minecraft:stick",count:1,components:{"!minecraft:attack_animation":{},"!minecraft:interact_animation":{}}})"));
+    EXPECT_EQ(item_of(R"({id:"minecraft:stick",count:1,components:{lock:{}}})", 5006),
+              shown(R"({id:"minecraft:stick",count:1,components:{"minecraft:lock":{}}})"));
+}
+
+TEST(Upgrade, WhatHasNoColonGetsItsNamespace) {
+    EXPECT_EQ(namespaced("stone"), "minecraft:stone");
+    EXPECT_EQ(namespaced(":stone"), "minecraft:stone");
+    EXPECT_EQ(namespaced("Big Stone"), "minecraft:Big Stone");
+    EXPECT_EQ(namespaced(""), "minecraft:");
+    EXPECT_EQ(namespaced("DUMMY"), "DUMMY");
+    EXPECT_EQ(namespaced("A:B:c"), "A:B:c");
+    EXPECT_EQ(namespaced(":a:b"), "minecraft:a:b");
 }
 
 // ------------------------------------------------------------------------------------------- entities
@@ -513,13 +576,33 @@ TEST(Upgrade, ParticlesThatWereAText) {
         of("block oak_stairs[facing=east , half=top]"),
         shown(R"({type:"minecraft:block",block_state:{Name:"minecraft:oak_stairs",Properties:{facing:"east",half:"top"}}})"));
     EXPECT_EQ(of("block oak_stairs[facing"), shown(R"({type:"minecraft:block",block_state:{Name:"minecraft:oak_stairs"}})"));
-    EXPECT_EQ(of("item minecraft:stick{a:1}"), shown(R"({type:"minecraft:item",item:{id:"minecraft:stick",Count:1,tag:{a:1}}})"));
-    EXPECT_EQ(of("item minecraft:stick{a:"), shown(R"({type:"minecraft:item",item:{id:"minecraft:stick",Count:1}})"));
+    EXPECT_EQ(of("item minecraft:stick{a:1}"), shown(R"({type:"minecraft:item",item:{id:"minecraft:stick",Count:1}})"));
     EXPECT_EQ(of("shriek 7"), shown(R"({type:"minecraft:shriek",delay:7})"));
     EXPECT_EQ(of("shriek 99999999999"), shown(R"({type:"minecraft:shriek"})"));
     EXPECT_EQ(of("vibration 1.5 -2.5 3 40"),
               shown(R"({type:"minecraft:vibration",arrival_in_ticks:40,destination:{type:"minecraft:block",pos:[I;1,-3,3]}})"));
     EXPECT_EQ(of("vibration 1e300 0 0 40"), shown(R"({type:"minecraft:vibration"})"));
+}
+
+TEST(Upgrade, AWaypointsIconHasAStyle) {
+    EXPECT_EQ(entity_of(R"({id:"minecraft:pig",locator_bar_icon:{color:5}})", 4423),
+              shown(R"({id:"minecraft:pig",locator_bar_icon:{color:5,style:"minecraft:default"}})"));
+    EXPECT_EQ(entity_of(R"({id:"minecraft:pig",locator_bar_icon:{color:5}})", 4424),
+              shown(R"({id:"minecraft:pig",locator_bar_icon:{color:5}})"));
+}
+
+// What came with 26.4 (V5121), and what a file from before it may not have.
+TEST(Upgrade, AnIceBallHoldsAnItem) {
+    EXPECT_EQ(
+        entity_of(R"({id:"minecraft:ice_ball",Item:{id:"minecraft:stick",count:1,components:{"minecraft:consumable":{}}}})",
+                  5122),
+        shown(
+            R"({id:"minecraft:ice_ball",Item:{id:"minecraft:stick",count:1,components:{"minecraft:consumable":{sound:"minecraft:entity.generic.eat"}}}})"));
+    Said said;
+    Tree t = tree(R"({id:"minecraft:frostbite"})");
+    EXPECT_TRUE(entity(t, 5120, said));
+    ASSERT_EQ(said.lines().size(), 1u);
+    EXPECT_EQ(said.lines()[0].what, "minecraft:frostbite");
 }
 
 TEST(Upgrade, AnEntityOfAnotherModStaysAndIsNamed) {

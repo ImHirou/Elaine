@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Tracker: who has been shown which entity, and the one pass per tick that tells them what moved.
-// It is the port of vanilla's ChunkMap.TrackedEntity + ServerEntity (26.3), reshaped around two
+// Tracker: who has been shown which entity, and the two passes of a tick: who is to see what, and what moved.
+// It is the port of vanilla's ChunkMap.TrackedEntity + ServerEntity (26.4), reshaped around two
 // facts: every viewer of an entity is sent the SAME bytes, and viewers are few and contiguous.
 //
 // State
@@ -9,8 +9,10 @@
 //   Sent (per entity)      what viewers were last told: position base, packed rotation, counters -
 //                          ServerEntity's fields, 64 bytes.
 //
-// tick() - once per tick, after packets and block changes, before the per-connection tick:
-//   A. visibility   Only pairs that can have changed are looked at: an entity whose section
+// Each once a tick, as a level's has them: look() behind the packets and the block changes and ahead of the entities' own ticks
+// (ServerChunkCache.tick: ChunkMap.tick), tell() behind those and the block entities' (ServerLevel.tick, "entityTracking":
+// ChunkMap.sendEntityChanges) - so what an entity did in a tick is told in that tick.
+//   look: A. visibility   Only pairs that can have changed are looked at: an entity whose section
 //                   changed, a player that sent a movement packet (vanilla re-evaluates on exactly
 //                   those two events, ChunkMap.tick / ChunkMap.move), anything new. A player that
 //                   moved gets its whole row redone, in two parts:
@@ -21,14 +23,16 @@
 //                       the first version: 10 us per player and tick at 20 000 entities.)
 //                   Other players only test the entities that moved. Changes append add_entity
 //                   bundles / remove_entities to the player's output.
-//   B. encode       ServerEntity.sendChanges for every entity, ONCE, into an arena: the packets of
+//                   What is made in between - a mob's shot, what a block drops - is shown by show_new(), or as tell() begins:
+//                   vanilla shows a new entity where it is added (ChunkMap.addEntity), and it has no tick before the next.
+//   tell: B. encode       ServerEntity.sendChanges for every entity, ONCE, into an arena: the packets of
 //                   entity e are the bytes [off[e], off[e+1]), in dense order.
 //   C. fan out      For each player, each RUN of consecutive set bits [a, b) in its row is one
 //                   memcpy of arena[off[a], off[b]) into its output. A player in a crowd sees
 //                   everyone, so its row is two runs and its whole update two memcpys.
 //
 // What reaches the wire is vanilla's, with one deliberate difference: vanilla re-evaluates a pair
-// the moment a movement packet is handled, we do it once at the tick's end with the positions
+// the moment a movement packet is handled, we do it once behind all of a tick's with the positions
 // everyone ended up at. A pair that flickered within one tick is not announced twice.
 //
 // Tick thread only.
@@ -60,8 +64,8 @@ struct PendingChunks {
 
 class Tracker {
   public:
-    struct Stats {                   // of the last tick()
-        u32 added = 0, removed = 0;  // pairs that started / stopped being visible
+    struct Stats {                   // of the last look() and what followed it
+        u32 added = 0, removed = 0;  // pairs that started / stopped being visible since look() began
         u32 updated = 0;             // entities that had something to say
         u64 fanout_bytes = 0;        // bytes copied to players in step C
     };
@@ -75,7 +79,7 @@ class Tracker {
 
     // ---- lifecycle. These wrap Store::create / destroy and keep the tracker's rows in step;
     // `moved` reports the row moves for the caller's own arrays. outs[p] is the output buffer of
-    // player row p, for every p < players(), here and in tick(). `seat`: a player's (Store::create).
+    // player row p, for every p < players(), here and below. `seat`: a player's (Store::create).
     u32 spawn(u32 type, bool player, Uuid uuid, double x, double y, double z, float yaw, float pitch, Store::Moves& moved,
               u32 seat = kNone);
     // Tells everyone who sees the entity that it is gone (ChunkMap.removeEntity), then frees it.
@@ -117,9 +121,9 @@ class Tracker {
     // ...and one that was set on the ground behind spawn(): "wasOnGround = entity.onGround()" - its first update is no
     // entity_position_sync for that, unless it has left the ground by then.
     void created_on_ground(u32 e) { sent_[e].was = (s_.flags[e] & flag::kOnGround) ? kWasOnGround : 0; }
-    // ...or one that was changed after spawn() and before the next tick(), which nobody was shown yet (a spawn egg's tag goes
+    // ...or one that was changed after spawn() and before it is looked at, which nobody was shown yet (a spawn egg's tag goes
     // onto the mob the egg has just made): the ServerEntity is made as an entity is added to its level, and takes what it is
-    // then - where it stands, how it is turned, how it moves. (Its section is looked at by tick(), as of whatever moved.)
+    // then - where it stands, how it is turned, how it moves. (Its section is looked at by look(), as of whatever moved.)
     void created_as_it_is(u32 e);
 
     // The synchronized data of an entity as it is, value by value, and which of them are others by now (a bit each, by accessor):
@@ -135,7 +139,7 @@ class Tracker {
     // ChunkMap.getPlayerViewDistance: a player is shown nothing further than its view distance.
     void set_view_distance(u32 player, u32 chunks);
 
-    // One entry per player row, read by tick(); null: every chunk counts as sent.
+    // One entry per player row, read by look() and show_new(); null: every chunk counts as sent.
     void set_pending_chunks(const PendingChunks* per_player) { pending_ = per_player; }
 
     // ServerPlayer.camera, per player row: the row of the entity it looks through, kNone for its
@@ -149,7 +153,10 @@ class Tracker {
     // One update_attributes about entity `e`, of these attributes (bit = id), into `to`.
     void write_attributes(u32 e, u64 attributes, base::ByteBuf& to);
 
-    void tick(base::ByteBuf* const* outs);
+    void look(base::ByteBuf* const* outs);                             // who sees what, by where everybody is
+    void show_new(base::ByteBuf* const* outs);                         // what was made since, to who is to see it
+    void tell(base::ByteBuf* const* outs);                             // ...and what has changed about each, to them
+    void tick(base::ByteBuf* const* outs) { look(outs), tell(outs); }  // (where nothing happens in between)
 
     // LivingEntity.detectEquipmentUpdates: `now` is what entity `e` holds and wears, one stack
     // per EquipmentSlot. Whoever sees it is told about the slots that differ from what they were
@@ -322,6 +329,7 @@ class Tracker {
     std::vector<i32> view_;      // per player: view distance in blocks
     std::vector<std::pair<u32, u32>> frames_shown_;
     std::vector<Sighting> sightings_;
+    std::vector<Handle> fresh_;  // what was made since look(), and nobody was shown yet
     std::array<bool, proto::gen::entity_type::kCount> tells_seen_{};
     std::vector<u64> seen_;  // [player_cap_][words_]
 

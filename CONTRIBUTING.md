@@ -45,7 +45,7 @@ The protocol tables (`src/proto/gen/v<protocol>/`) are generated from the Minecr
 your machine and are not in git; their lock (`src/proto/gen/v<protocol>.sha256`) is. See
 [src/proto/gen/README.md](src/proto/gen/README.md). Two things follow:
 
-- A build that stops with *"is not what v777.sha256 says"* after a pull means the generator
+- A build that stops with *"is not what v778.sha256 says"* after a pull means the generator
   changed: `python3 tools/mcgen/mcgen.py setup`.
 - If your change touches the generator (`tools/mcgen/`, including `PORTED_BLOCKS`), run
   `python3 tools/mcgen/mcgen.py generate` and commit the lock it rewrites together with the change.
