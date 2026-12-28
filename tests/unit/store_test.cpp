@@ -18,6 +18,7 @@
 #include "block_entity_tags.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt_bytes.hpp"
+#include "older_bytes.hpp"
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
 #include "server/save/import.hpp"
@@ -937,8 +938,7 @@ TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
         base::ByteBuf bytes;
         encode_chunk(made.chunk, {}, bytes);
         made.chunk.keep = {};
-        std::vector<u8> old(bytes.data, bytes.data + bytes.len - 4);
-        old[0] = 4;
+        const std::vector<u8> old = older_bytes::chunk_of_version(4, {bytes.data, bytes.len - 4});
         ASSERT_TRUE(load_chunk(old, 2, 3, kOverworld, gen, out, err)) << err;
     };
     // (2: looked through for what an import has that is made here, below.)
@@ -1102,8 +1102,7 @@ TEST(ChunkBytes, AnOldChunksEntitiesAreTheGeneratorsToFinalize) {
     base::ByteBuf bytes;
     encode_chunk(made.chunk, {}, bytes);
     made.chunk.keep = {};
-    std::vector<u8> old(bytes.data, bytes.data + bytes.len - 4);
-    old[0] = 4;
+    const std::vector<u8> old = older_bytes::chunk_of_version(4, {bytes.data, bytes.len - 4});
     ASSERT_TRUE(load_chunk(old, -2, 5, kOverworld, gen, back, err)) << err;
     EXPECT_EQ(gen.asked, 1u);
     EXPECT_EQ(gen.x, -2);
