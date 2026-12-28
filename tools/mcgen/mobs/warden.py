@@ -44,10 +44,10 @@ INNER_NAVIGATIONS = {"Warden$1"}
 
 # What else mob_warden.cpp is a port of.
 HELD = {
-    WARDEN + "Warden": "02c4e10898dd",
+    WARDEN + "Warden": "c7cafb727d66",
     WARDEN + "Warden$1": "27592a3ddc5e",
     WARDEN + "Warden$1$1": "ea0652199ea1",
-    WARDEN + "Warden$VibrationUser": "c9f4c8a9ec93",
+    WARDEN + "Warden$VibrationUser": "84b963bf80b2",
     WARDEN + "AngerLevel": "274e3cb66825",
     WARDEN + "AngerManagement": "d2914e67b3ae",
     WARDEN + "AngerManagement$1": "67449cbef291",
@@ -77,7 +77,7 @@ BEHAVIORS = {
     "Sniffing": {"shape": "behavior", "duration": "args", "digest": {"warden.Sniffing": "4be66cd5adc6"},
                  "requires": [("is_sniffing", P), ("attack_target", A), ("walk_target", A), ("look_target", R), ("nearest_attackable", R),
                               ("disturbance_location", R), ("sniff_cooldown", R)]},
-    "SonicBoom": {"shape": "behavior", "duration": (60, 60), "digest": {"warden.SonicBoom": "a99b84f43ff2"},
+    "SonicBoom": {"shape": "behavior", "duration": (60, 60), "digest": {"warden.SonicBoom": "0d407d520fa0"},
                   "requires": [("attack_target", P), ("sonic_boom_cooldown", A), ("sonic_boom_sound_cooldown", R),
                                ("sonic_boom_sound_delay", R)]},
     "TryToSniff": {"shape": "oneshot", "digest": {"warden.TryToSniff": "63db26411869"},

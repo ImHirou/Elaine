@@ -60,6 +60,8 @@ CLASSES = {
             # its fuse
             "getFuse": "ported", "setFuse": "ported", "isPrimed": "ported", "canExplode": "ported", "tick": "ported",
             "tickFuse": "ported", "primeWhenOnPoweredPosition": "ported", "primeTime": "ported",
+            # what its block's archetype does by where it is
+            "onChangedBlock": "ported", "getContext": "ported",
             # a hand on it, and a bucket
             "mobInteract": "ported", "playEatingSound": "ported", "canBePickedUpWithBucket": "elsewhere", "getPickupSound": "elsewhere",
             "getBucketItemStack": "elsewhere", "saveToBucketTag": "elsewhere", "loadFromBucketTag": "elsewhere",
@@ -79,25 +81,25 @@ GOALS = {
     "SulfurCube$SulfurCubeTemptGoal": {
         "flags": "LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
         "digest": {CUBE + "$SulfurCubeTemptGoal": "0aad388f3acb", "TemptGoal$ForNonPathfinders": "7c178ded4f53",
-                   "TemptGoal": "bab68a313cec"}},
+                   "TemptGoal": "8b2439438006"}},
     "SulfurCube$SulfurCubeSearchForItemsGoal": {
         "flags": "LOOK", "declares": {"canUse", "tick"},
         "digest": {CUBE + "$SulfurCubeSearchForItemsGoal": "bc6de904822c"}},
 }
 
 HELD = {
-    CUBE: "d34a63476173",
-    CUBE + "$SulfurCubeLookControl": "836485da20e6",
+    CUBE: "8d14fafc19e2",
+    CUBE + "$SulfurCubeLookControl": "a52e5c59a55f",
     CUBE + "$SulfurCubeMobMoveControl": "b28229c17730",
-    ENTITY + "SulfurCubeArchetype": "3c8db38aa9c5",
+    ENTITY + "SulfurCubeArchetype": "14736578e717",
     ENTITY + "SulfurCubeArchetype$AttributeEntry": "494fae83ec0e",
     ENTITY + "SulfurCubeArchetype$ContactDamage": "57a803253b04",
     ENTITY + "SulfurCubeArchetype$ExplosionData": "46ac74ee3944",
     ENTITY + "SulfurCubeArchetype$KnockbackModifiers": "a3765bb4cc21",
-    ENTITY + "SulfurCubeArchetype$SoundSettings": "66fb9bc4362a",
+    ENTITY + "SulfurCubeArchetype$SoundSettings": "cbf0f9c31836",
     "net.minecraft.world.entity.item.PrimedTnt$1": "a63de9cdc96e",      # (USED_PORTAL_DAMAGE_CALCULATOR: world::BlastRule::kSparesPortals)
-    "net.minecraft.core.dispenser.FlintAndSteelDispenseItemBehavior": "8d8f5b55aac2",
-    "net.minecraft.core.dispenser.SulfurCubeBlockDispenseItemBehavior": "f939a15276a1",
+    "net.minecraft.core.dispenser.IgniteDispenseBehavior": "b9f5a5a3ab1d",
+    "net.minecraft.core.dispenser.EquipSulfurCubeDispenseBehavior": "c2519f78a362",
 }
 
 OPERATIONS = {"add_value": 0, "add_multiplied_base": 1, "add_multiplied_total": 2}      # AttributeModifier.Operation
@@ -128,7 +130,8 @@ def emit(j) -> str:
         short = name.split(":", 1)[1]
         it = json.loads(j.data.zip.read(f"data/minecraft/sulfur_cube_archetype/{short}.json"))
         if not {"items", "attribute_modifiers", "knockback_modifiers", "sound_settings"} <= set(it) or \
-                set(it) - {"items", "attribute_modifiers", "knockback_modifiers", "sound_settings", "buoyant", "explosion", "contact_damage"}:
+                set(it) - {"items", "attribute_modifiers", "knockback_modifiers", "sound_settings", "buoyant", "explosion", "contact_damage",
+                          "location_based_effects"}:
             die(where + f"{name} says {sorted(it)}")
         first = len(given)
         for m in it["attribute_modifiers"]:

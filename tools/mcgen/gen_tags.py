@@ -60,6 +60,8 @@ ELSEWHERE: dict[str, str] = {
     r"^gen_mining\.py:\d+ (items|exclusive|emit)$": "server/packs/followed.cpp: which enchantments an item takes, by what it is mended",
     # Made of the tags as the server started with them, for as long as it runs: what is generated is a function of the seed (AGENTS.md, rule 12).
     r"^(gen_features|gen_structures|gen_worldgen)\.py:": "worldgen",
+    # (What a data pack says of `block_sound_set` is not read: which blocks sound of wood is the jar's.)
+    r"^gen_steps\.py:\d+ emit$": "gen::steps::kHorseWood",
 }
 
 # Tags that a class asks for and that the jar has no file of: nothing is in them until a data pack says so.

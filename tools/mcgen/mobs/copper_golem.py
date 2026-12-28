@@ -30,7 +30,7 @@ CLASSES = {
             "getInteractionDropNoItemAnimationState": "client", "makeBrain": "ported", "getBrain": "engine",
             "defineSynchedData": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "customServerAiStep": "ported", "tick": "ported", "mobInteract": "ported", "updateWeathering": "ported",
-            "canTurnToStatue": "ported", "turnToStatue": "ported", "setupAnimationStates": "client", "spawn": "ported",
+            "isWaxed": "ported", "setWaxed": "ported", "canTurnToStatue": "ported", "turnToStatue": "ported", "setupAnimationStates": "client", "spawn": "ported",
             "finalizeSpawn": "ported", "playSpawnSound": "ported", "playHeadSpinSound": "client", "getHurtSound": "ported",
             "getDeathSound": "ported", "playStepSound": "engine", "getSpinHeadSound": "client", "getLeashOffset": "client",
             "hasContainerOpen": "ported", "getContainerInteractionRange": "ported",
@@ -45,14 +45,14 @@ BEHAVIORS = {
     TRANSPORT: {"shape": "behavior", "duration": (60, 60), "no_timeout": True,
                 "requires": [("visited_block_positions", R), ("unreachable_transport_block_positions", R),
                              ("transport_items_cooldown_ticks", A), ("is_panicking", A)],
-                "digest": {TRANSPORT: "688af252c624", TRANSPORT + "$TransportItemTarget": "3cefa32190da"}},
+                "digest": {TRANSPORT: "696cbe939ef8", TRANSPORT + "$TransportItemTarget": "5e286ed455f7"}},
 }
 
 BRAINS = {
     "CopperGolem": {
         "class": GOLEM + "CopperGolem",
         "sensors": ["NEAREST_LIVING_ENTITIES", "HURT_BY"],
-        "ai": GOLEM + "CopperGolemAi", "ai_digest": "78ce97bb9157",
+        "ai": GOLEM + "CopperGolemAi", "ai_digest": "191ff5551818",
         "activities": [
             {"method": "initCoreActivity", "activity": "core", "first": 0, "rows": [
                 b("new AnimalPanic(1.5f)", "AnimalPanic", f=[1.5]),
@@ -85,7 +85,7 @@ HELD = {
     "net.minecraft.world.level.block.CarvedPumpkinBlock": "8d8e4760e4cc",
     "net.minecraft.world.level.block.entity.ContainerOpenersCounter": "09f954572d19",
     "net.minecraft.world.level.block.entity.CopperGolemStatueBlockEntity": "0972279ecfa8",
-    GOLEM + "CopperGolemState": "b9de0660444f",
+    GOLEM + "CopperGolemState": "04fb8ce7ec7b",
 }
 
 STATES = ["unaffected", "exposed", "weathered", "oxidized"]     # WeatheringCopper.WeatherState, by its ordinal

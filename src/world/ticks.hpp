@@ -41,7 +41,9 @@
 
 namespace world {
 
-// The types of the fluids' list: a fluid's id in BuiltInRegistries.FLUID. (Until 26.4 a flowing fluid and its source were two.)
+// The types of the fluids' list: a fluid's id in BuiltInRegistries.FLUID - empty, water, lava. A
+// source and its flow are one type: a cell of either has one tick, and a tick that a source asked for
+// is that of the flow it has become (ServerLevel.tickFluid: FluidState.is(type)).
 inline constexpr u32 kFluidTickTypes = fluid::kCount;
 
 // TickPriority: EXTREMELY_HIGH (-3) .. EXTREMELY_LOW (3).

@@ -160,13 +160,14 @@ bool Behaviors::find_land_trigger(T& t, const Row& row, void* state) {
     return true;
 }
 
-// Its trigger, of what is in no water that stands (the tag it is made with: #frog_tries_to_find_land_near):
+// Its trigger, of what is in no source of water (the tag it is made with: #frog_tries_to_find_land_near):
 // every forty ticks it looks for a cell it can be in with something below - and beside it, on one of the four sides, air
 // over water. The wait is TryFindLand's.
 bool Behaviors::find_land_near_liquid_trigger(T& t, const Row& row, void* state) {
     FindLandState& s = *static_cast<FindLandState*>(state);
     const BlockPos own = block_position(t.self);
-    if (world::fluid_is(t.env.blocks.block(own.x, own.y, own.z), world::tag::fluid::kFrogTriesToFindLandNear)) return false;
+    if (world::fluid_source_is(t.env.blocks.block(own.x, own.y, own.z), world::tag::fluid::kFrogTriesToFindLandNear))
+        return false;
     const i64 now = t.env.game_time;
     if (now < s.next_ok) {
         s.next_ok = now + 40;
@@ -183,7 +184,7 @@ bool Behaviors::find_land_near_liquid_trigger(T& t, const Row& row, void* state)
         for (const u32 dir : kHorizontal) {
             const i32 x = p.x + world::kStepX[dir], z = p.z + world::kStepZ[dir];
             if (world::is_air(cells.block(x, p.y, z)) &&
-                world::fluid_is(cells.block(x, p.y - 1, z), world::tag::fluid::kFrogTriesToFindLandNear))
+                world::fluid_source_is(cells.block(x, p.y - 1, z), world::tag::fluid::kFrogTriesToFindLandNear))
                 return true;
         }
         return false;
@@ -196,14 +197,14 @@ bool Behaviors::find_land_near_liquid_trigger(T& t, const Row& row, void* state)
 
 // ---------------------------------------------------------------------------- TryFindLiquid
 
-// Its trigger, of what is in no water that stands (the tag it is given: #axolotl_tries_to_find): every forty
+// Its trigger, of what is in no source of water (the tag it is given: #axolotl_tries_to_find): every forty
 // ticks it looks about it - not above and below itself - for a block of water that has air over it, the nearest; without one it
 // takes the nearest that is not within a block and a half of itself. While it waits to look again it has had its turn, and waits
 // twenty-two ticks from then: asked in every tick it never looks again, and it is not asked while it has somewhere to go.
 bool Behaviors::find_liquid_trigger(T& t, const Row& row, void* state) {
     FindLandState& s = *static_cast<FindLandState*>(state);
     const BlockPos own = block_position(t.self);
-    if (world::fluid_is(t.env.blocks.block(own.x, own.y, own.z), world::tag::fluid::kAxolotlTriesToFind)) return false;
+    if (world::fluid_source_is(t.env.blocks.block(own.x, own.y, own.z), world::tag::fluid::kAxolotlTriesToFind)) return false;
     const i64 now = t.env.game_time;
     if (now < s.next_ok) {
         s.next_ok = now + 20 + 2;
@@ -214,10 +215,10 @@ bool Behaviors::find_liquid_trigger(T& t, const Row& row, void* state) {
     bool found = false;
     first_in_box(own, row.n[0], at, [&](BlockPos p) {
         if (p.x == own.x && p.z == own.z) return false;  // BlockPos.differsHorizontally
-        // "state.getBlock() instanceof LiquidBlock && state.getFluidState().is(fluidTag)"
+        // "state.getBlock() instanceof LiquidBlock && state.getFluidState().isSourceOfType(fluidTag)"
         const world::BlockState there = cells.block(p.x, p.y, p.z);
         if (world::block_info_of(there).kind != gen::block_kind::kLiquid ||
-            !world::fluid_is(there, world::tag::fluid::kAxolotlTriesToFind))
+            !world::fluid_source_is(there, world::tag::fluid::kAxolotlTriesToFind))
             return false;
         if (world::is_air(cells.block(p.x, p.y + 1, p.z))) {
             liquid = p, found = true;
@@ -240,7 +241,8 @@ bool Behaviors::find_liquid_trigger(T& t, const Row& row, void* state) {
 
 // Its trigger, of what is pregnant and on its way somewhere: standing on the ground out of water, it lays its spawn
 // (frogspawn, the one block it is made with) over the first of the four blocks beside the one it stands on that has no
-// face above, holds what frogspawn lies on (#supports_frogspawn, of fluids and of blocks: water that stands) and has air
+// face above, holds what frogspawn lies on (FrogspawnBlock.supportsFrogSpawn: a source of a fluid of #supports_frogspawn, or a
+// block of that tag) and has air
 // over it. It is pregnant no more.
 bool Behaviors::lay_spawn_trigger(T& t, const Row&, void*) {
     if (t.self.in_water || !t.self.on_ground) return false;
@@ -255,7 +257,7 @@ bool Behaviors::lay_spawn_trigger(T& t, const Row&, void*) {
         if (ai::collision_top(t.env.blocks, over.x, own.y - 1, over.z, beside, top) &&
             top - static_cast<double>(own.y - 1) > 0.9999999)
             continue;
-        if (!world::fluid_is(beside, world::tag::fluid::kSupportsFrogspawn) &&
+        if (!world::fluid_source_is(beside, world::tag::fluid::kSupportsFrogspawn) &&
             !world::is(beside, world::tag::block::kSupportsFrogspawn))
             continue;
         if (!world::is_air(t.env.blocks.block(over.x, over.y, over.z))) continue;

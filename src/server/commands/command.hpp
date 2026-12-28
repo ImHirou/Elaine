@@ -14,9 +14,11 @@
 //     reg.add("fill <from:block_pos> <to:block_pos> <block:block_state> [(outline|hollow)]", ...);
 //
 //     word                a literal
-//     <name:type>         an argument; types below (Type), numbers take bounds: int(1), float(0,2)
-//     <name:type=a|b>     ...that the server suggests these words for, whatever its type would
-//                         (vanilla's `.suggests(...)` over a fixed list: "tick rate" offers 20)
+//     <name:type>         an argument; types below (Type), numbers take bounds: int(1), float(0,2). What is of a loot table - a
+//                         table, a predicate, a modifier, a provider, a slot source - takes the name of what it is checked in
+//                         (minecraft:context_key_set): loot_table(fishing); left out it is the usual one of its type
+//     <name:type=a|b>     ...that these words are suggested for, whatever its type would
+//                         (vanilla's SuggestLiteralString: "tick rate" offers 20 - by itself, a client is told the words)
 //     <name:type=@list>   ...or the texts of a list the game has at that moment ("pardon" offers who
 //                         is banned): it is asked for them by that name (Registry::Asked::list). `=@@list`: these are held
 //                         against what is typed as identifiers are (suggestResource), not as words (suggest)
@@ -713,9 +715,10 @@ class Registry {
         Type type{};
         bool bounded_min = false, bounded_max = false;
         u8 level = kAll;
+        u8 context = 0;  // its number in minecraft:context_key_set, of a type that has one (context_of)
         double min = 0, max = 0;
         std::string name;
-        std::vector<std::string> offers;  // "=a|b": what the server suggests in place of the type's own
+        std::vector<std::string> offers;  // "=a|b": what is suggested in place of the type's own
         Handler run = nullptr;
         void* user = nullptr;
         u32 redirect = kNone;

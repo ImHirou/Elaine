@@ -159,13 +159,15 @@ def proxy_velocity_refuses_who_is_not_its_proxys(srv: Server):
     # While the question is open nothing else goes on, and once it is answered no other answer is taken.
     illegal = lambda what: tr("disconnect.genericReason", "Internal Exception: java.lang.IllegalStateException: " + what)   # noqa: E731
     hello = mc.mc_str("Whoever") + bytes(16)
-    for name, body, told in (("hello", hello, illegal("Unexpected hello packet")), ("key", varint(0) * 2, illegal("Unexpected key packet")),
+    for name, body, told in (("hello", hello, illegal("Unexpected hello packet")), ("key", mc.key_body(mc.X25519_HEAD + b"\x09" + bytes(31), bytes(32)), illegal("Unexpected key packet")),
                              ("login_acknowledged", b"", illegal("Unexpected login acknowledgement packet"))):
         c = srv.client()
         c.handshake(2)
         c.send("hello", hello)
         c.expect("custom_query")
         c.send(name, body)
+        if name == "login_acknowledged":    # (what it would have switched on is, before it is asked whether it was its turn)
+            c.threshold = 256
         assert json.loads(c.expect("login_disconnect").str()) == told, name
         c.expect_closed()
     other = _proxy_signed(_proxy_said("Mallory", "203.0.113.9"))
@@ -177,15 +179,15 @@ def proxy_velocity_refuses_who_is_not_its_proxys(srv: Server):
         c.send("hello", hello)
         c.expect("custom_query")
         c.send("custom_query_answer", varint(number) + b"\x01" + signed)
-        c.threshold = c.expect("login_compression").varint()
+        c.expect("setup_compression")       # (which begins behind `login_acknowledged`)
         r = c.expect("login_finished")
         assert (r.uuid(), r.str()) == (_proxy_uuid("Notch"), "Notch")
         c.send(name, body)
         assert json.loads(c.expect("login_disconnect").str()) == told, name
         c.expect_closed()
-    # (An address is 255 characters at the most where nobody forwards anything in it.)
+    # (An address is 1024 characters at the most where nobody forwards anything in it.)
     c = srv.client()
-    c.handshake(1, host="x" * 256)
+    c.handshake(1, host="x" * 1025)
     c.expect_closed()
     assert join(_proxy_velocity(srv, signed), "Whoever")["profile"]["name"] == "Notch"
 

@@ -6,13 +6,13 @@ Emitted file:
                 was built with - which class it is (its kind: the server has a case a class), its category
                 and colour, the particle it shows, the sound it is heard by, the attribute modifiers it
                 adds (MobEffect.attributeModifiers: amount times the amplifier and one); kImmune: the
-                effects an entity type cannot have (LivingEntity.canBeAffected and what overrides it);
+                effects an entity type cannot have (LivingEntity.canBeAffected);
                 kInverted: whom healing harms; kPotions: the effects of every entry of minecraft:potion and the
                 potion tags it is in; kParticleOptions: what every particle type carries besides its type.
 
 Inputs: gamedata/registries.json (the effects and potions as the game built them), entities.json (class
 chains), statics.json; the jar's classes for what no dump has - the particle an effect is constructed with,
-which entity classes say no to which effect - and its entity tags.
+which entity classes are given none at all - and its entity tags.
 
 What an effect DOES is code (server/entities/effects.cpp), written from its class: a class that is new stops this
 generator, and so does a field of one that it has no column for.
@@ -46,9 +46,11 @@ KINDS = {
     "OozingMobEffect": "kKindOozing",
     "WeavingMobEffect": "kKindWeaving",
     "WindChargedMobEffect": "kKindWindCharged",
+    "FreezingMobEffect": "kKindFreezing",
 }
 KIND_ORDER = ["kKindPlain", "kKindPoison", "kKindWither", "kKindRegeneration", "kKindHunger", "kKindAbsorption", "kKindHeal", "kKindHarm", "kKindSaturation",
-              "kKindBadOmen", "kKindRaidOmen", "kKindInfested", "kKindOozing", "kKindWeaving", "kKindWindCharged"]
+              "kKindBadOmen", "kKindRaidOmen", "kKindInfested", "kKindOozing", "kKindWeaving", "kKindWindCharged",
+              "kKindFreezing"]
 FIELDS = {"attributeModifiers", "category", "color", "blendInDurationTicks", "blendOutDurationTicks", "blendOutAdvanceTicks",
           "requiredFeatures", "soundOnAdded", "isHarm", "chanceToSpawn"}
 CATEGORIES = ["BENEFICIAL", "HARMFUL", "NEUTRAL"]          # MobEffectCategory, by ordinal
@@ -61,10 +63,12 @@ PARTICLES = {
     "minecraft:weaving": "ITEM_COBWEB",
     "minecraft:oozing": "ITEM_SLIME",
     "minecraft:infested": "INFESTED",
+    "minecraft:freezing": "FREEZING",
 }
-# LivingEntity.canBeAffected: the first of these tags an entity type is in decides, and nothing after it.
-TAG_IMMUNITY = [("IMMUNE_TO_INFESTED", ["INFESTED"]), ("IMMUNE_TO_OOZING", ["OOZING"]),
-                ("IGNORES_POISON_AND_REGEN", ["REGENERATION", "POISON"])]
+# LivingEntity.canBeAffected: an effect and the tag of the entity types that cannot have it, in the order they are asked in.
+TAG_IMMUNITY = [("IMMUNE_TO_INFESTED", "INFESTED"), ("IMMUNE_TO_FREEZING", "FREEZING"), ("IMMUNE_TO_OOZING", "OOZING"),
+                ("IMMUNE_TO_REGENERATION", "REGENERATION"), ("IMMUNE_TO_POISON", "POISON"), ("IMMUNE_TO_WITHER", "WITHER"),
+                ("IMMUNE_TO_WEAKNESS", "WEAKNESS")]
 # The tags of potions that code asks (AbstractThrownPotion: PotionTags) -> the bit of Potion::tags.
 POTION_TAGS = ["douses_fire", "hurts_water_sensitive_entities", "extinguishes_entities", "rehydrates_axolotls"]
 # ParticleTypes: the class of a type's options -> what the server knows it as (server/save/particle_tags.cpp has a case each: the
@@ -84,19 +88,13 @@ PARTICLE_OPTIONS = {
     "TrailParticleOption": "kOptionTrail",                # target, color, duration
     "GeyserParticleOptions": "kOptionGeyser",             # water_blocks
     "GeyserBaseParticleOptions": "kOptionGeyserBase",     # water_blocks, burst_impulse_base
+    "WaterCurrentDownParticleOptions": "kOptionCurrentDown",  # radius
+    "BubbleColumnUpParticleOptions": "kOptionColumnUp",   # pop_chance
 }
 PARTICLE_OPTION_ORDER = ["kOptionNone", "kOptionBlock", "kOptionColor", "kOptionPower", "kOptionSpell", "kOptionDust",
                          "kOptionDustTransition", "kOptionRoll", "kOptionDelay", "kOptionItem", "kOptionVibration", "kOptionTrail",
-                         "kOptionGeyser", "kOptionGeyserBase"]
-# Entity classes with a canBeAffected of their own ("effect.is(X) ? false : super"): class -> the effects.
-CLASS_IMMUNITY = {
-    "Spider": ["POISON"],
-    "AbstractNautilus": ["POISON"],
-    "Parched": ["WEAKNESS"],
-    "WitherSkeleton": ["WITHER"],
-    "WitherBoss": ["WITHER"],
-}
-# ...and with an addEffect of their own that is "return false": nothing is ever added.
+                         "kOptionGeyser", "kOptionGeyserBase", "kOptionCurrentDown", "kOptionColumnUp"]
+# Entity classes with an addEffect of their own that is "return false": nothing is ever added.
 NEVER_AFFECTED = {"WitherBoss", "EnderDragon"}
 
 
@@ -135,18 +133,31 @@ def _fields(instructions: list[str], owner: str) -> list[str]:
     return [m.group(1) for i in instructions if (m := re.search(rf"getstatic\s+#\d+\s+// Field (?:[\w/$]+/)?{owner}\.(\w+):", i))]
 
 
-def effect_fields(version: str) -> dict[str, str]:
-    """MobEffects: field -> the effect's name, off the static initializer ("name", ..., register, putstatic)."""
+def effect_ids(version: str) -> dict[str, str]:
+    """MobEffectIds: field -> the effect's name, off its static initializer ("name", create, putstatic)."""
     out, name = {}, None
+    body = _methods(version, [PACKAGE + "MobEffectIds"], {"<clinit>"}).get(("MobEffectIds", "<clinit>"))
+    if not body:
+        die("gen_effects: MobEffectIds has no static initializer to read")
+    for line in body[0]:
+        if m := re.search(r"ldc(?:_w)?\s+#\d+\s+// String (\S+)", line):
+            name = "minecraft:" + m.group(1)
+        elif (m := re.search(r"putstatic\s+#\d+\s+// Field (\w+):", line)) and name:
+            out[m.group(1)], name = name, None
+    return out
+
+
+def effect_fields(version: str) -> dict[str, str]:
+    """MobEffects: field -> the effect's name, off the static initializer (MobEffectIds.NAME, ..., register, putstatic)."""
+    out, name, ids = {}, None, effect_ids(version)
     body = _methods(version, [PACKAGE + "MobEffects"], {"<clinit>"}).get(("MobEffects", "<clinit>"))
     if not body:
         die("gen_effects: MobEffects has no static initializer to read")
     for line in body[0]:
-        if (m := re.search(r"ldc(?:_w)?\s+#\d+\s+// String (\S+)", line)) and not m.group(1).startswith("effect."):
-            name = m.group(1)
+        if f := _fields([line], "MobEffectIds"):
+            name = ids[f[0]]
         elif (m := re.search(r"putstatic\s+#\d+\s+// Field (\w+):Lnet/minecraft/core/Holder;", line)) and name:
-            out[m.group(1)] = "minecraft:" + name
-            name = None
+            out[m.group(1)], name = name, None
     return out
 
 
@@ -194,10 +205,10 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
     classes = sorted({c for e in entries for c in e["class"]})
     declared = _methods(version, [PACKAGE + c for c in classes] + [PACKAGE + "MobEffects"], {"<init>", "<clinit>"})
     found: dict[str, str] = {}
-    name = None
-    for line in declared[("MobEffects", "<clinit>")][0]:      # ("name", new X(category, colour, ParticleTypes.Y), ...)
-        if (m := re.search(r"// String (\S+)", line)) and not m.group(1).startswith("effect."):
-            name = "minecraft:" + m.group(1)
+    name, id_fields = None, effect_ids(version)
+    for line in declared[("MobEffects", "<clinit>")][0]:      # (MobEffectIds.NAME, new X(category, colour, ParticleTypes.Y), ...)
+        if f := _fields([line], "MobEffectIds"):
+            name = id_fields[f[0]]
         elif (f := _fields([line], "ParticleTypes")) and name:
             found[name] = f[0]
     for e in entries:
@@ -236,7 +247,7 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
                      sounds[sound] if sound else None, first, len(modifiers) - first))
     infested = next(e for e in entries if e["class"][0] == "InfestedMobEffect")["fields"]["chanceToSpawn"]
 
-    # ---- who is not affected: the tags of LivingEntity.canBeAffected, and the classes with their own word
+    # ---- who is not affected: the tags of LivingEntity.canBeAffected, and the classes that are given none
     types = {t["name"]: t for t in game["entities"]["types"]}
     type_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:entity_type"]["entries"].items()}
     full: dict[str, str] = {}
@@ -246,12 +257,10 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
     said = _methods(version, [full[c] for c in living], {"canBeAffected", "addEffect"})
     base = said.get(("LivingEntity", "canBeAffected"))
     if not base or _fields(base[0], "EntityTypeTags") != [t for t, _ in TAG_IMMUNITY] or \
-            _fields(base[0], "MobEffects") != [x for _, effects in TAG_IMMUNITY for x in effects]:
+            _fields(base[0], "MobEffects") != [effect for _, effect in TAG_IMMUNITY]:
         die("gen_effects: LivingEntity.canBeAffected asks other tags or effects than TAG_IMMUNITY has")
-    own_can = {c: sorted(_fields(bodies[0], "MobEffects")) for (c, m), bodies in said.items()
-               if m == "canBeAffected" and c != "LivingEntity"}
-    if own_can != {c: sorted(v) for c, v in CLASS_IMMUNITY.items()}:
-        die(f"gen_effects: the classes with a canBeAffected of their own are {own_can}, CLASS_IMMUNITY says otherwise")
+    if own_can := sorted(c for c, m in said if m == "canBeAffected" and c != "LivingEntity"):
+        die(f"gen_effects: the classes {own_can} have a canBeAffected of their own")
     own_add = {c for (c, m), bodies in said.items() if m == "addEffect" and c != "LivingEntity"}
     if own_add != NEVER_AFFECTED or any(said[(c, "addEffect")] != [["iconst_0", "ireturn"]] for c in own_add):
         die(f"gen_effects: the classes with an addEffect of their own are {sorted(own_add)}: read them")
@@ -264,13 +273,12 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
         die("gen_effects: kImmune has a bit an effect, and one more")
     chain_of = [c for _, c in sorted((tid, types[name]["class"]) for name, tid in type_ids.items())]
     lives = ["LivingEntity" in chain for chain in chain_of]
-    by_class = [sum(bit(x) for x in {x for c in chain for x in CLASS_IMMUNITY.get(c, ())}) | (1 << 63 if set(chain) & NEVER_AFFECTED else 0) if living else 0
-                for chain, living in zip(chain_of, lives)]
     tags.table("effect::kImmune", len(type_ids), of="entity_type", width=8)
-    immune = tags.column("effect::kImmune", (1 << 64) - 1, [
-        (None, None, [None if living else 0 for living in lives]),
-        *(("entity_type", tag.lower(), [sum(bit(x) for x in effects) | own for own in by_class]) for tag, effects in TAG_IMMUNITY),
-        (None, None, by_class)])
+    immune = [1 << 63 if set(chain) & NEVER_AFFECTED else 0 for chain in chain_of]
+    for tag, effect in TAG_IMMUNITY:
+        own = tags.column("effect::kImmune", bit(effect), [
+            ("entity_type", tag.lower(), [bit(effect) if living else 0 for living in lives]), (None, None, 0)])
+        immune = [a | b for a, b in zip(immune, own)]
 
     # ---- potions: the effects of each, as MobEffectInstances
     potions = sorted(regs.get("minecraft:potion") or die("gamedata/registries.json has no minecraft:potion"),
@@ -357,8 +365,8 @@ struct Info {
                  f'{first}, {count}}},\n')
     o.append(f"""}};
 
-// LivingEntity.canBeAffected, by entity type: a bit an effect it cannot have (its tags - the first of
-// #immune_to_infested, #immune_to_oozing, #ignores_poison_and_regen it is in - and its classes' own word).
+// LivingEntity.canBeAffected, by entity type: a bit an effect it cannot have (by the tag of each: #immune_to_infested,
+// #immune_to_freezing, #immune_to_oozing, #immune_to_regeneration, #immune_to_poison, #immune_to_wither, #immune_to_weakness).
 // kNeverAffected: it answers every addEffect with no - the wither, the dragon -, whatever canBeAffected says: that they are asked
 // by what gives an instant effect without addEffect (AreaEffectCloud.serverTick).
 inline constexpr unsigned long long kNeverAffected = 1ull << 63;

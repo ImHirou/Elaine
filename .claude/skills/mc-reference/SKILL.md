@@ -42,6 +42,8 @@ class names containing `$` (`'…ClientboundPlayerInfoUpdatePacket$Action'`).
 | `optional(codec)`, `readNullable/writeNullable`, `readOptional` | bool, then the value if true |
 | `STRING_UTF8`, `stringUtf8(n)`, `readUtf(n)`, `Identifier.STREAM_CODEC`, `ResourceKey.streamCodec(...)` | VarInt byte length + UTF-8 |
 | `BYTE_ARRAY`, `byteArray(max)` | VarInt length + bytes |
+| `fixedSizeByteArray(n)` | n bytes and **no** count |
+| `X509_XDH_PUBLIC_KEY`, `X509_RSA_PUBLIC_KEY` | a `byteArray` of 384 / 512 at most: the key's X.509 SubjectPublicKeyInfo; one that `KeyFactory` does not take does not decode ("XDH" is X25519 and X448: the curve is asked later) - `crypto::read_public_key` |
 | `LONG_ARRAY`, `FriendlyByteBuf.writeBitSet` | VarInt count + big-endian longs |
 | `ByteBufCodecs.BIT_SET` (light masks) | VarInt **byte** count + `BitSet.toByteArray()`: little-endian bytes, no trailing zero byte |
 | `writeFixedSizeLongArray` | longs with **no** count (paletted container data) |
@@ -142,7 +144,7 @@ older than that is worth a look at the text of today.
   `ClientConfigurationPacketListenerImpl`, `RegistryDataCollector`. This is the real spec for clientbound packets:
   a field the client ignores is free, a missing packet the client waits for is a hang.
 - **Registry contents and tags**: inside the server jar under `data/minecraft/…`
-  (`unzip -l .cache/mc/26.3/server-inner.jar | grep data/minecraft/tags/block/`).
+  (`unzip -l .cache/mc/26.4/server-inner.jar | grep data/minecraft/tags/block/`).
 - **Constants / enum ordinals**: `javap --full <Enum> --method 'static \{\}'` shows `ldc "NAME"` with the ordinal
   and constructor arguments after it.
 - **What a block does, and in which order**: the hooks are methods of `net.minecraft.world.level.block.<Class>`

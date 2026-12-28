@@ -794,8 +794,11 @@ std::vector<u8> frame(std::span<const u8> body) {  // a packet as it is on the w
 }
 std::vector<u8> frame(std::string_view body) { return frame({reinterpret_cast<const u8*>(body.data()), body.size()}); }
 
-// The key of whoever logs in with a "cipher" (Sink).
-constexpr u8 kKey[16] = {7, 1, 8, 2, 8, 1, 8, 2, 8, 4, 5, 9, 0, 4, 5, 2};
+// The keys of whoever logs in with a "cipher" (Sink): of what it sends, and of what it is sent.
+constexpr crypto::StreamKey kToServer{{7, 1, 8, 2, 8, 1, 8, 2, 8, 4, 5, 9, 0, 4, 5, 2},
+                                      {3, 5, 3, 6, 0, 2, 8, 7, 4, 7, 1, 3, 5, 2, 6, 6}};
+constexpr crypto::StreamKey kToClient{{1, 6, 1, 8, 0, 3, 3, 9, 8, 8, 7, 4, 9, 8, 9, 4},
+                                      {3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3}};
 
 struct Client {
     int fd = -1;
@@ -822,8 +825,8 @@ struct Client {
         fd = -1;
     }
     void encipher() {
-        enc = std::make_unique<Cfb8Ref>(kKey, true);
-        dec = std::make_unique<Cfb8Ref>(kKey, false);
+        enc = std::make_unique<Cfb8Ref>(kToServer, true);
+        dec = std::make_unique<Cfb8Ref>(kToClient, false);
     }
     void send(std::vector<u8> bytes) const {
         if (enc) enc->run(bytes.data(), bytes.size());
@@ -887,7 +890,7 @@ struct Sink final : net::PreSink {
             return r.send_raw_frames(c, body);
         }
         if (said == "deflate") r.set_compression(c, kThreshold);
-        if (said == "cipher") r.enable_encryption(c, kKey);
+        if (said == "cipher") r.enable_encryption(c, kToServer, kToClient);
         EXPECT_TRUE(r.promote_to_play(c, body));
     }
     void on_close(net::Reactor&, net::Conn&) override {}
@@ -1783,6 +1786,24 @@ std::vector<u8> login(Uuid uuid, std::string_view name, std::string_view remote 
 const Uuid kAlice{1, 1}, kBob{2, 2};
 
 }  // namespace
+
+// What a client has said of itself in the configuration (ClientSays) is its game's to know: it may not say it again there.
+TEST(HubJoins, WhatItSaidOfItselfGoesAlong) {
+    JoinInfo info, out;
+    info.name = "alice";
+    info.remote = "127.0.0.1";
+    info.said.branded = true;
+    info.said.properties = 70000;
+    info.said.named = {1, 5, ~0ull};
+    base::ByteBuf blob;
+    encode_join(blob, info);
+    ASSERT_TRUE(decode_join(blob.data, blob.len, out));
+    EXPECT_EQ(out.remote, "127.0.0.1");
+    EXPECT_TRUE(out.said.branded);
+    EXPECT_EQ(out.said.properties, 70000u);
+    EXPECT_EQ(out.said.named, info.said.named);
+    EXPECT_FALSE(decode_join(blob.data, blob.len - 1, out = {}));
+}
 
 TEST(HubJoins, APlayerIsHandedToItsGameWithItsSeatAndWhatItSent) {
     Server server;

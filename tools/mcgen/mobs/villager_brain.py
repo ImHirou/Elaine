@@ -30,7 +30,7 @@ BEHAVIORS = {
     # (`memory`: which is given the place, `memory2`: which has to be empty too - "memoryToValidate", asked first.)
     "AcquirePoi": {"shape": "oneshot", "requires": [(OWN, A)],
                    "digest": {"AcquirePoi": "bf49cdedc999", "AcquirePoi$JitteredLinearRetry": "33e555b7ac01"}},
-    "ValidateNearbyPoi": {"shape": "oneshot", "requires": [(OWN, P)], "digest": {"ValidateNearbyPoi": "2e16e758a7e8"}},
+    "ValidateNearbyPoi": {"shape": "oneshot", "requires": [(OWN, P)], "digest": {"ValidateNearbyPoi": "73c3e01ee74e"}},
     "PoiCompetitorScan": {"shape": "oneshot", "requires": [("job_site", P), ("nearest_living_entities", P)],
                           "digest": {"PoiCompetitorScan": "6be982e1f18b"}},
     "YieldJobSite": {"shape": "oneshot", "digest": {"YieldJobSite": "309005291e9f"},
@@ -51,16 +51,16 @@ BEHAVIORS = {
                   "digest": {"WorkAtPoi": "860ee57a155b"}},
     "WorkAtComposter": {"shape": "behavior", "requires": [("job_site", P), ("look_target", R)], "duration": (60, 60),
                         "digest": {"WorkAtComposter": "c21ea1db82a8", "WorkAtPoi": "860ee57a155b"}},
-    "HarvestFarmland": {"shape": "behavior", "duration": (60, 60), "digest": {"HarvestFarmland": "dc8aecd79612"},
+    "HarvestFarmland": {"shape": "behavior", "duration": (60, 60), "digest": {"HarvestFarmland": "1245768af7bd"},
                         "requires": [("look_target", A), ("walk_target", A), ("secondary_job_site", P)]},
     "UseBonemeal": {"shape": "behavior", "duration": (60, 60), "requires": [("look_target", A), ("walk_target", A)],
                     "digest": {"UseBonemeal": "7b6df8d519b4"}},
     # ---- its nights, and a bed to jump on (villager_sleep.cpp)
-    "SleepInBed": {"shape": "behavior", "duration": (60, 60), "no_timeout": True, "digest": {"SleepInBed": "0f69d52cef2f"},
+    "SleepInBed": {"shape": "behavior", "duration": (60, 60), "no_timeout": True, "digest": {"SleepInBed": "80354a3145d2"},
                    "requires": [("home", P), ("last_woken", R), ("last_slept", R), ("walk_target", R), ("cant_reach_walk_target_since", R)]},
     "WakeUp": {"shape": "oneshot", "requires": [], "digest": {"WakeUp": "6991997cf668"}},
     "SetClosestHomeAsWalkTarget": {"shape": "oneshot", "requires": [("walk_target", A), ("home", A)],
-                                   "digest": {"SetClosestHomeAsWalkTarget": "337bce077fda"}},
+                                   "digest": {"SetClosestHomeAsWalkTarget": "5132e554276a"}},
     "InsideBrownianWalk": {"shape": "oneshot", "requires": [("walk_target", A)], "digest": {"InsideBrownianWalk": "b40e983b2e63"}},
     "JumpOnBed": {"shape": "behavior", "duration": (60, 60), "no_timeout": True, "requires": [("nearest_bed", P), ("walk_target", A)],
                   "digest": {"JumpOnBed": "cf65f1a3e484"}},
@@ -74,8 +74,8 @@ BEHAVIORS = {
     "RingBell": {"shape": "oneshot", "requires": [("meeting_point", P)], "digest": {"RingBell": "eba36c4d3925"}},
     "MoveToSkySeeingSpot": {"shape": "oneshot", "requires": [("walk_target", A)], "digest": {"MoveToSkySeeingSpot": "5474f2057ec7"}},
     "CelebrateVillagersSurvivedRaid": {"shape": "behavior", "requires": [], "duration": "args",
-                                       "digest": {"CelebrateVillagersSurvivedRaid": "526853e500bd"}},
-    "LocateHidingPlace": {"shape": "oneshot", "digest": {"LocateHidingPlace": "268690f94384"},
+                                       "digest": {"CelebrateVillagersSurvivedRaid": "10adf5e1edbe"}},
+    "LocateHidingPlace": {"shape": "oneshot", "digest": {"LocateHidingPlace": "87c821cb3361"},
                           "requires": [("walk_target", A), ("home", R), ("hiding_place", R), ("path", R), ("look_target", R),
                                        ("breed_target", R), ("interaction_target", R)]},
     "SetHiddenState": {"shape": "oneshot", "requires": [("hiding_place", P), ("heard_bell_time", P)],
@@ -86,27 +86,27 @@ BEHAVIORS = {
                                      ("interaction_target", A)]},
     "TradeWithVillager": {"shape": "behavior", "duration": (60, 60), "digest": {"TradeWithVillager": "ee20d3ee340f"},
                           "requires": [("interaction_target", P), ("nearest_visible_living_entities", P)]},
-    "VillagerMakeLove": {"shape": "behavior", "duration": (350, 350), "digest": {"VillagerMakeLove": "699faa472d3d"},
+    "VillagerMakeLove": {"shape": "behavior", "duration": (350, 350), "digest": {"VillagerMakeLove": "02fa4aebe2a4"},
                          "requires": [("breed_target", P), ("nearest_visible_living_entities", P)]},
-    "PlayTagWithOtherKids": {"shape": "oneshot", "digest": {"PlayTagWithOtherKids": "6b4b04b0dcec"},
+    "PlayTagWithOtherKids": {"shape": "oneshot", "digest": {"PlayTagWithOtherKids": "478bd0149866"},
                              "requires": [("visible_villager_babies", P), ("walk_target", A), ("look_target", R), ("interaction_target", R)]},
     "LookAndFollowTradingPlayerSink": {"shape": "behavior", "duration": (60, 60), "no_timeout": True,
                                        "requires": [("walk_target", R), ("look_target", R)],
                                        "digest": {"LookAndFollowTradingPlayerSink": "6725756a8015"}},
     "ShowTradesToPlayer": {"shape": "behavior", "duration": "args", "requires": [("interaction_target", P)],
-                           "digest": {"ShowTradesToPlayer": "8889b8009a82"}},
+                           "digest": {"ShowTradesToPlayer": "733098bfca8a"}},
     "GiveGiftToHero": {"shape": "behavior", "duration": "args", "digest": {"GiveGiftToHero": "be8a37e3247c"},
                        "requires": [("walk_target", R), ("look_target", R), ("interaction_target", R), ("nearest_visible_player", P)]},
 }
 
 SENSORS = {     # (villager_senses.cpp)
-    "NEAREST_BED": {"class": "NearestBedSensor", "rate": 20, "digest": "d782540d8ab0", "requires": ["nearest_bed"]},
+    "NEAREST_BED": {"class": "NearestBedSensor", "rate": 20, "digest": "2d8388f30b55", "requires": ["nearest_bed"]},
     # (NearestVisibleLivingEntitySensor's requires(): the memory it sets, and whom it is taken from.)
-    "VILLAGER_HOSTILES": {"class": "VillagerHostilesSensor", "rate": 20, "digest": "ff192b369102",
+    "VILLAGER_HOSTILES": {"class": "VillagerHostilesSensor", "rate": 20, "digest": "253e5fe06314",
                           "requires": ["nearest_hostile", "nearest_visible_living_entities"]},
     "VILLAGER_BABIES": {"class": "VillagerBabiesSensor", "rate": 20, "digest": "6a94d5eec948",
                         "requires": ["visible_villager_babies", "nearest_visible_living_entities"]},
-    "SECONDARY_POIS": {"class": "SecondaryPoiSensor", "rate": 40, "digest": "2ccdddfc5513", "requires": ["secondary_job_site"]},
+    "SECONDARY_POIS": {"class": "SecondaryPoiSensor", "rate": 40, "digest": "9ce2c32e8192", "requires": ["secondary_job_site"]},
     "GOLEM_DETECTED": {"class": "GolemSensor", "rate": 200, "digest": "e6de6a4653c5",
                        "requires": ["nearest_living_entities", "golem_detected_recently"]},
 }
@@ -346,8 +346,8 @@ def _held(version: str, fields_of) -> None:
     held("getPreRaidPackage", [list_of(PRE_RAID)])
     held("getRaidPackage", [list_of(RAID)])
     held("getHidePackage", ["closeEnoughDist = 2;", list_of(HIDE)])
-    for package, i, said in (("Core", 0, "1"), ("Core", 1, "p.is(PoiTypes.HOME)"), ("Core", 2, "p.is(PoiTypes.MEETING)"),
-                             ("Rest", 0, "p.is(PoiTypes.HOME)"), ("Meet", 0, "p.is(PoiTypes.MEETING)")):
+    for package, i, said in (("Core", 0, "1"), ("Core", 1, "p.is(PoiTypeIds.HOME)"), ("Core", 2, "p.is(PoiTypeIds.MEETING)"),
+                             ("Rest", 0, "p.is(PoiTypeIds.HOME)"), ("Meet", 0, "p.is(PoiTypeIds.MEETING)")):
         held(f"lambda$get{package}Package${i}", [f"return {said};"])
 
     # ---- and the class: which package is which activity's, in which order, and what it asks to be the active one.
@@ -375,7 +375,7 @@ def _brain(first: dict, schedule: str) -> dict:
         "class": VILLAGER,
         "sensors": ["NEAREST_LIVING_ENTITIES", "NEAREST_PLAYERS", "NEAREST_ITEMS", "NEAREST_BED", "HURT_BY", "VILLAGER_HOSTILES",
                     "VILLAGER_BABIES", "SECONDARY_POIS", "GOLEM_DETECTED"],
-        "ai": PACKAGES, "ai_digest": "ac45e62b8e48", "reads": _held,
+        "ai": PACKAGES, "ai_digest": "9cb73a2dba17", "reads": _held,
         "activities": [first, activity("core", CORE), activity("meet", MEET, "meeting_point"), activity("rest", REST), activity("idle", IDLE),
                        activity("panic", PANIC), activity("pre_raid", PRE_RAID), activity("raid", RAID), activity("hide", HIDE)],
         "schedule": schedule,
@@ -407,10 +407,6 @@ def emit(j) -> str:
     if len(gifts) != 13 or set(gifts) - set(trades):
         die(f"GiveGiftToHero.GIFTS reads {gifts}: tools/mcgen/mobs/villager_brain.py knows thirteen trades with a table each")
     of_trade = [gifts.get(name, "UNEMPLOYED").capitalize() for name in sorted(trades, key=lambda name: trades[name])]
-    # CelebrateVillagersSurvivedRaid.getFirework: "color.getFireworkColor()", of a DyeColor that is drawn.
-    colours = j.game["enums"]["net.minecraft.world.item.DyeColor"]
-    if [c["id"] for c in colours] != list(range(16)):
-        die("DyeColor is not sixteen colours by id: villager_raid.cpp draws one of sixteen")
     return ("// Which places a behaviour of its rows is about (BehaviorRow::n[0] of AcquirePoi, ValidateNearbyPoi): what its trade may hold,\n"
             "// what one of it may look for, a bed, a bell.\n"
             + "".join(f"inline constexpr int kPlaces{word} = {i};\n" for i, word in enumerate(PLACES))
@@ -418,7 +414,5 @@ def emit(j) -> str:
             f"inline constexpr unsigned char kFears[entity_type::kCount] = {{{', '.join(str(far) for far in within)}}};\n"
             "// Whose table of gifts one of a trade gives of (GiveGiftToHero.GIFTS), by the trade: gen::loot::kGift<that>.\n"
             f"#define VILLAGER_GIFTS(X) {' '.join(f'X({who})' for who in of_trade)}\n"
-            "// DyeColor.getFireworkColor, by its id: what a rocket is of that it sends up.\n"
-            f"inline constexpr unsigned kRocketColours[16] = {{{', '.join(hex(c['fireworkColor']) for c in colours)}}};\n"
             + j.set("kSleepsOn", "block", "villagers_can_sleep_on_bed", "#villagers_can_sleep_on_bed")
             + j.set("kJumpsOn", "block", "villager_babies_can_jump_on_bed", "#villager_babies_can_jump_on_bed: what a young one jumps on"))

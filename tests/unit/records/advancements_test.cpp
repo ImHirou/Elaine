@@ -1043,8 +1043,8 @@ TEST(Advancements, ASelectorAsksForThem) {
     EXPECT_EQ(selector("@a[advancements={a=true, }]"), "Expected '=' @25");
 }
 
-// `advancement` and `criterion` in the tree a client is sent: a key of a registry it has nothing of, and a text the server is
-// asked for.
+// `advancement` and `criterion` in the tree a client is sent: an element of a registry it has nothing of, and a text the server
+// is asked for.
 TEST(Advancements, TheTreeNamesTheirRegistry) {
     cmd::Registry r;
     r.add("a only <advancement:advancement> [<criterion:criterion>]", cmd::kAll, &nothing);
@@ -1066,12 +1066,11 @@ TEST(Advancements, TheTreeNamesTheirRegistry) {
     node(kLiteral, {2}, "a");
     node(kLiteral, {3}, "only");
     node(kArgument | kRuns, {4}, "advancement");
-    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kResourceKey);
+    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kResource);
     EXPECT_EQ(rd.str(99), "minecraft:advancement");
     node(kArgument | kRuns | kSuggests, {}, "criterion");
-    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kString);
-    EXPECT_EQ(rd.varint(), 2u);  // GREEDY_PHRASE
-    EXPECT_EQ(rd.str(99), "minecraft:ask_server");
+    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kGreedyString);
+    EXPECT_EQ(rd.varint(), proto::gen::command::suggestion::kAskServer);
     EXPECT_EQ(rd.varint(), 0u);
     EXPECT_TRUE(rd.done());
 
