@@ -328,7 +328,7 @@ TEST(Path, ACellIsTheTypeTheLongWayGives) {
     // (The worlds were of the kind that asks: every type a cell can be by itself or by its neighbours came up.)
     for (const u32 t :
          {path::kWalkable, path::kOpen, path::kBlocked, path::kDamagingInNeighbor, path::kFireInNeighbor, path::kWaterBorder,
-          path::kDamageCautious, path::kOnTopOfPowderSnow, path::kOnTopOfTrapdoor, path::kStickyHoney})
+          path::kDamageCautious, path::kOnTopOfPowderSnow, path::kOnTopOfDropDown, path::kSticky})
         EXPECT_GT(typed[t], 0u) << path::kTypeNames[t];
     EXPECT_GT(cells, 100000u);
 }

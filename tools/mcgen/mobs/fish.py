@@ -10,13 +10,13 @@ BUCKET = "elsewhere"
 
 HELD = {
     ENTITY + "Bucketable": "7c9ff318e62d",
-    FISH + "AbstractFish": "e9ad6edb6373",
+    FISH + "AbstractFish": "568c580712b1",
     FISH + "AbstractSchoolingFish": "add950a3869a",
     FISH + "AbstractSchoolingFish$SchoolSpawnGroupData": "4df57e98621d",
-    FISH + "Salmon": "5f7cd0d45ffa",
+    FISH + "Salmon": "1aa3e3cea8d7",
     FISH + "TropicalFish": "11078744ed5f",
     FISH + "TropicalFish$TropicalFishGroupData": "ec59f8e56dd0",
-    FISH + "Pufferfish": "ca014b9be082",
+    FISH + "Pufferfish": "80bfbb66c00b",
 }
 
 GOALS = {

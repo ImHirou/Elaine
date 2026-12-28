@@ -48,11 +48,11 @@ CLASSES = {
 # what a bucket keeps of anybody.
 # (Itself too: its numbers - a draw in three, one in twelve hundred, twenty blocks - are written into the C++, and held by nothing else.)
 HELD = {
-    AXOLOTL + "Axolotl": "536c712d1aed",
+    AXOLOTL + "Axolotl": "97a89b17607a",
     AXOLOTL + "Axolotl$AxolotlGroupData": "6f9b9a239989",
     AXOLOTL + "Axolotl$AxolotlMoveControl": "b49442d9ca04",
     AXOLOTL + "Axolotl$AxolotlLookControl": "ac9c13fd146e",
-    AXOLOTL + "Axolotl$Variant": "fce07895aa69",
+    AXOLOTL + "Axolotl$Variant": "a222fdb7b2da",
     ENTITY + "Bucketable": "7c9ff318e62d",
 }
 

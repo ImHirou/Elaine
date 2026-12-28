@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Particles with their options. Ports of the codecs of (26.3) ParticleTypes, BlockParticleOption, ColorParticleOption,
+// Particles with their options. Ports of the codecs of (26.4) ParticleTypes, BlockParticleOption, ColorParticleOption,
 // PowerParticleOption, SpellParticleOption, DustParticleOptions, DustColorTransitionOptions, SculkChargeParticleOptions,
-// ShriekParticleOption, ItemParticleOption, VibrationParticleOption, TrailParticleOption, GeyserParticleOptions and
-// GeyserBaseParticleOptions; which type carries which is a table (gen_effects.PARTICLE_OPTIONS).
+// ShriekParticleOption, ItemParticleOption, VibrationParticleOption, TrailParticleOption, GeyserParticleOptions,
+// GeyserBaseParticleOptions, WaterCurrentDownParticleOptions and BubbleColumnUpParticleOptions; which type carries which is a table (gen_effects.PARTICLE_OPTIONS).
 #include "server/save/particle_tags.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
+#include <limits>
 
 #include "item/codec.hpp"
 #include "proto/entity_codec.hpp"
@@ -60,6 +62,13 @@ bool scale_of(nbt::Tag t, float& out) {
     if (!t.numeric()) return false;
     out = t.as_float();
     return out >= 0.01f && out <= 4.0f;
+}
+
+// ExtraCodecs.floatRange(0, most), which compares by Float.compareTo: -0.0 is less than 0, and a NaN more than anything.
+bool within(nbt::Tag t, float most, float& out) {
+    if (!t.numeric()) return false;
+    out = t.as_float();
+    return !std::signbit(out) && out <= most;
 }
 
 void finish(Wire& wire, base::ByteBuf& tag, Particle& out) {
@@ -215,6 +224,17 @@ item::Verdict read_particle_options(u32 type, nbt::Tag tag, Particle& out, std::
             if (!of("burst_impulse_base").numeric()) return no("burst_impulse_base");
             wire.float32(of("burst_impulse_base").as_float());
             w.put_float("burst_impulse_base", of("burst_impulse_base").as_float());
+            break;
+        case fx::kOptionCurrentDown:  // ExtraCodecs.NON_NEGATIVE_FLOAT
+            if (!within(of("radius"), std::numeric_limits<float>::max(), number)) return no("radius");
+            wire.float32(number);
+            w.put_float("radius", number);
+            break;
+        case fx::kOptionColumnUp:  // "ExtraCodecs.floatRange(0, 1).optionalFieldOf("pop_chance", 0.0f)"
+            number = 0.0f;
+            if (const nbt::Tag chance = of("pop_chance"); chance && !within(chance, 1.0f, number)) return no("pop_chance");
+            wire.float32(number);
+            if (number != 0.0f) w.put_float("pop_chance", number);
             break;
     }
     w.end_compound();

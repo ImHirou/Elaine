@@ -15,9 +15,9 @@ GOALS = {
     # A TemptGoal of what can be scared off by whoever tempts it: not by a player it has taken to while it was at it (a cat's), not
     # once it trusts (an ocelot's).
     "Cat$CatTemptGoal": {"as": "TemptGoal", "flags": "MOVE LOOK", "declares": TEMPT,
-                         "digest": {FELINE + "Cat$CatTemptGoal": "1155f17ff7de", "TemptGoal": "bab68a313cec"}},
+                         "digest": {FELINE + "Cat$CatTemptGoal": "1155f17ff7de", "TemptGoal": "8b2439438006"}},
     "Ocelot$OcelotTemptGoal": {"as": "TemptGoal", "flags": "MOVE LOOK", "declares": TEMPT,
-                               "digest": {FELINE + "Ocelot$OcelotTemptGoal": "fb2201cb4b73", "TemptGoal": "bab68a313cec"}},
+                               "digest": {FELINE + "Ocelot$OcelotTemptGoal": "fb2201cb4b73", "TemptGoal": "8b2439438006"}},
     # An AvoidEntityGoal of the players, of one that is nobody's, or trusts nobody.
     "Cat$CatAvoidEntityGoal": {"as": "AvoidEntityGoal", "flags": "MOVE", "declares": TEMPT,
                                "digest": {FELINE + "Cat$CatAvoidEntityGoal": "257b26e3e284", "AvoidEntityGoal": "39c6aadad431"}},
@@ -33,7 +33,7 @@ GOALS = {
     # How both of them hunt.
     "OcelotAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                          "declares": {"canUse", "canContinueToUse", "stop", "requiresUpdateEveryTick", "tick"},
-                         "digest": {"OcelotAttackGoal": "ee358d52fc9b"}},
+                         "digest": {"OcelotAttackGoal": "0945ed6adc8a"}},
 }
 
 AVOIDS_PLAYERS = {"avoid": "Player", "distance": 16.0, "walk": 0.8, "sprint": 1.33}
@@ -64,8 +64,8 @@ CLASSES = {
         "late": [("goal", 4, "Cat$CatAvoidEntityGoal", "Player.class, 16.0f, 0.8d, 1.33d", AVOIDS_PLAYERS, "avoidPlayersGoal")],
         "lambdas": {"lambda$registerGoals$0": "return i.is(ItemTags.CAT_FOOD);"},
         # (It purrs, it says what one says that is somebody's, or what a stray does: its `ambient` hook.)
-        "reads": {"getAmbientSound": ["if (!this.isTame()) goto L75;", "if (!this.isInLove()) goto L30;",
-                                      "return this.getSoundSet().purrSound().value();"]},
+        "reads": {"getAmbientSound": ["if (!this.isTame()) goto L96;", "if (!this.isInLove()) goto L37;",
+                                      "return this.getSoundSet().purrSound().map(&Holder.value).orElse(null);"]},
         "declares": {
             "registerGoals": "ported", "getVariant": "ported", "setVariant": "ported", "getSoundVariant": "ported",
             "setSoundVariant": "ported", "getSoundSet": "ported",
@@ -118,12 +118,12 @@ CLASSES = {
 
 # ...whole, for what of a method no table above looks at; which cat one is made as; and the chest one sits on (Game::chest_blocked).
 HELD = {
-    FELINE + "Cat": "3a3863c0f658",
+    FELINE + "Cat": "3ec19c36a377",
     FELINE + "Ocelot": "d4f5a05f03d9",
     FELINE + "CatSoundVariants": "c9611d6fa54e",
     ENTITY + "variant.MoonBrightnessCheck": "306769425d78",
-    ENTITY + "variant.StructureCheck": "78fcf4ddf295",
-    "net.minecraft.world.level.block.ChestBlock": "7a58ff550cd4",
+    ENTITY + "variant.StructureCheck": "030517795458",
+    "net.minecraft.world.level.block.ChestBlock": "480e4ba8107d",
 }
 
 # The keys of a cat's sounds (CatSoundVariant.CatSoundSet), in the order of cats::SoundSet.
@@ -182,7 +182,7 @@ def emit(j) -> str:
          "struct SoundSet {\n    unsigned short ambient, stray_ambient, hiss, hurt, death, eat, beg_for_food, purr, purreow;\n};\n"
          "inline constexpr SoundSet kSounds[][2] = {\n"]
     # (A phantom has them hiss: ClassCode<Phantom>::cats_hiss.)
-    if j.methods_of("net.minecraft.world.entity.animal.feline.Cat").get("hiss") != ["this.makeSound(this.getSoundSet().hissSound().value());"]:
+    if j.methods_of("net.minecraft.world.entity.animal.feline.Cat").get("hiss") != ["this.getSoundSet().hissSound().ifPresent(&LivingEntity.makeSound[this]);"]:
         die("tools/mcgen/mobs/cats.py: Cat.hiss is another - read it again (server/mobs/mob_phantom.cpp)")
     names = j.data.entries("cat_sound_variant")
     for name in names:

@@ -40,27 +40,27 @@ HEIGHTMAPS = {"MOTION_BLOCKING_NO_LEAVES": "kMotionBlockingNoLeaves", "MOTION_BL
 
 # The classes src/server/mobs/spawning.cpp and spawn_rules.cpp are ports of, whole: a digest of each (gen_mobs._digest).
 PORTED = {
-    "net.minecraft.world.level.NaturalSpawner": "e71c8a2da685",
+    "net.minecraft.world.level.NaturalSpawner": "3df81584ee23",
     "net.minecraft.world.level.NaturalSpawner$SpawnState": "854e8eb16354",
-    "net.minecraft.world.level.LocalMobCapCalculator": "a8b916a5721c",
+    "net.minecraft.world.level.LocalMobCapCalculator": "ed1fc205b32f",
     "net.minecraft.world.level.LocalMobCapCalculator$MobCounts": "132f71282630",
     "net.minecraft.world.entity.SpawnPlacementTypes": "5b680252ffbc",
     "net.minecraft.world.entity.SpawnPlacementTypes$1": "ec127880b7b0",
-    "net.minecraft.world.entity.MobCategory": "0d073152b531",
+    "net.minecraft.world.entity.MobCategory": "b4610cc1b4d8",
     "net.minecraft.world.entity.AgeableMob$AgeableMobGroupData": "4fa8057f0fa4",
     "net.minecraft.world.entity.monster.spider.Spider$SpiderEffectsGroupData": "32dd1f86f162",
     # the spawner (server/blocks/spawners.cpp), which asks the same rules
-    "net.minecraft.world.level.BaseSpawner": "17b0d50c05f8",
-    "net.minecraft.world.level.block.entity.SpawnerBlockEntity": "6a0c2569d997",
+    "net.minecraft.world.level.BaseSpawner": "da6672795392",
+    "net.minecraft.world.level.block.entity.SpawnerBlockEntity": "a6c4262edb4d",
     "net.minecraft.world.level.block.entity.SpawnerBlockEntity$1": "172772f40b1f",
     "net.minecraft.world.level.SpawnData": "8e3b98a480d8",
     "net.minecraft.world.level.SpawnData$CustomSpawnRules": "697c17a40f42",
     # what a biome's spawn_costs are reckoned by, and how hard a place is (mobs.cpp: Game::effective_difficulty)
-    "net.minecraft.world.level.PotentialCalculator": "3b64e8190aeb",
+    "net.minecraft.world.level.PotentialCalculator": "93e9716886ab",
     "net.minecraft.world.level.PotentialCalculator$PointCharge": "dd32078b30eb",
-    "net.minecraft.world.DifficultyInstance": "97ae978a2ab7",
+    "net.minecraft.world.DifficultyInstance": "93e489df028e",
     # the custom spawners that are villages' (spawner_cats.cpp, village_siege.cpp)
-    "net.minecraft.world.entity.npc.CatSpawner": "7f62bc568d46",
+    "net.minecraft.world.entity.npc.CatSpawner": "04a49eba2be8",
     "net.minecraft.world.entity.ai.village.VillageSiege": "f6e52a010fce",
 }
 
@@ -80,7 +80,7 @@ METHODS = {
     ("net.minecraft.world.entity.EntityType", "isBlockDangerous"): "462e70ae24df",
     ("net.minecraft.world.entity.EntityType", "getSpawnAABB"): "51df1ba212fe",
     ("net.minecraft.world.level.pathfinder.NodeEvaluator", "isBurningBlock"): "72f283c9204f",
-    ("net.minecraft.world.level.block.CampfireBlock", "isLitCampfire"): "e421c8728743",
+    ("net.minecraft.world.level.block.CampfireBlock", "isLitCampfire"): "7b82d3eb9842",
     ("net.minecraft.world.level.block.TurtleEggBlock", "onSand"): "ab2f3b6767a7",
     ("net.minecraft.world.level.block.TurtleEggBlock", "isSand"): "7eeb1110f65f",
     ("net.minecraft.server.level.ServerChunkCache", "tickSpawningChunk"): "16e666f85610",
@@ -108,13 +108,13 @@ METHODS = {
     ("net.minecraft.world.level.chunk.ChunkGenerator", "lambda$getMobsAt$0"): "5c2bcdf8eed8",
     ("net.minecraft.world.level.chunk.ChunkGenerator", "lambda$getMobsAt$1"): "9985f142b859",
     ("net.minecraft.world.level.chunk.ChunkGenerator", "lambda$getMobsAt$2"): "7cd421518937",
-    ("net.minecraft.world.level.StructureManager", "fillStartsForStructure"): "b415bd4cf2a7",
-    ("net.minecraft.world.level.StructureManager", "getStructureAt"): "dc2a211bba86",
+    ("net.minecraft.world.level.StructureManager", "fillStartsForStructure"): "b7422a367b2c",
+    ("net.minecraft.world.level.StructureManager", "getStructureAt"): "8f83ceb22383",
     ("net.minecraft.world.level.StructureManager", "structureHasPieceAt"): "77a869ad7cca",
     ("net.minecraft.world.level.StructureManager", "getAllStructuresAt"): "c0e83f6379f4",
     ("net.minecraft.world.level.levelgen.structure.StructureStart", "getBoundingBox"): "7e7769e901f6",
     ("net.minecraft.world.level.levelgen.structure.Structure", "adjustBoundingBox"): "0d5f10e359ec",
-    ("net.minecraft.world.item.SpawnEggItem", "useOn"): "b85d473eea4c",
+    ("net.minecraft.world.item.SpawnEggItem", "useOn"): "2408ed61af73",
 }
 
 # ---- the rules SpawnPlacements registers, by the method: (kind, what it asks, a digest of the method's lines).
@@ -140,7 +140,8 @@ METHODS = {
 #   patrolling              no more than eight of blocks' light, and a monster's in any light
 #   skeleton_horse          a spawner: the light; else an animal's
 #   slime                   a spawner: a mob's; else at the surface of a swamp by the moon, or under forty in a slime chunk
-#   stray                   a monster's, under the sky through powder snow (but for a spawner)
+#   cold_variant            a monster's; and out of #spawns_cold_variants_underground under the sky, through powder snow (but for a
+#                           spawner): Frostbite, Stray
 #   strider                 up through lava to air
 #   tropical_fish           water below and a water block above; and a water animal's heights, but where the biome lets it be anywhere
 #   zombified_piglin        not in peace, not on a nether wart block
@@ -158,6 +159,7 @@ RULES = {
     "PolarBear.checkPolarBearSpawnRules": ("polar_bear", "polar_bears_spawnable_on_alternate", "a6fb81493005"),
     "Turtle.checkTurtleSpawnRules": ("turtle", "sand", "9bdb9bf05d75"),
     "Monster.checkMonsterSpawnRules": ("monster", None, "30222ef5bb2d"),
+    "Monster.checkColdVariantSpawnRules": ("cold_variant", None, "58f9c56f7a21"),
     "Monster.checkSurfaceMonstersSpawnRules": ("surface_monster", None, "64cfa928d7e1"),
     "Monster.checkAnyLightMonsterSpawnRules": ("mob", None, "e82f4e25414f"),
     "Mob.checkMobSpawnRules": ("mob", None, "314f69db95cc"),
@@ -180,14 +182,13 @@ RULES = {
     "PatrollingMonster.checkPatrollingMonsterSpawnRules": ("patrolling", None, "f44e18977230"),
     "SkeletonHorse.checkSkeletonHorseSpawnRules": ("skeleton_horse", None, "35abeaca8c49"),
     "Slime.checkSlimeSpawnRules": ("slime", None, "b75c310cbbf1"),
-    "Stray.checkStraySpawnRules": ("stray", None, "3a94cb302311"),
     "Strider.checkStriderSpawnRules": ("strider", None, "fcc930777262"),
     "TropicalFish.checkTropicalFishSpawnRules": ("tropical_fish", None, "3dea56edf369"),
     "ZombifiedPiglin.checkZombifiedPiglinSpawnRules": ("zombified_piglin", None, "6cedc3eabae2"),
 }
 RULE_KINDS = ["none", "bright_on", "polar_bear", "turtle", "monster", "surface_monster", "mob", "on", "bat", "surface_water",
               "nautilus", "drowned", "alone_monster", "ghast", "glow_squid", "guardian", "not_on_wart", "not_peaceful", "ocelot",
-              "patrolling", "skeleton_horse", "slime", "stray", "strider", "tropical_fish", "zombified_piglin", "unported"]
+              "patrolling", "skeleton_horse", "slime", "cold_variant", "strider", "tropical_fish", "zombified_piglin", "unported"]
 
 # ---- what a class answers of a place: getWalkTargetValue by the class that declares it (the nearest of a type's
 # chain decides) -> a kind of spawn_rules.cpp, and a digest of the method's lines.
@@ -743,7 +744,8 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append("// Biome tags.\n")
     for name, of in (("kPolarBearAlternate", "polar_bears_spawn_on_alternate_blocks"), ("kWithoutSieges", "without_zombie_sieges"),
                      ("kReducedWaterAmbient", "reduce_water_ambient_spawns"), ("kMoreDrowned", "more_frequent_drowned_spawns"),
-                     ("kSurfaceSlimes", "allows_surface_slime_spawns"), ("kTropicalFishAnywhere", "allows_tropical_fish_spawns_at_any_height")):
+                     ("kSurfaceSlimes", "allows_surface_slime_spawns"), ("kTropicalFishAnywhere", "allows_tropical_fish_spawns_at_any_height"),
+                     ("kColdUnderground", "spawns_cold_variants_underground")):
         o.append(tags.named(name, "worldgen/biome", of))
     o.append("\n")
     o.append("// ---- how dark it has to be for a monster, by reg::dimension_type: DimensionType.monsterSpawnBlockLightLimit (15: a\n"

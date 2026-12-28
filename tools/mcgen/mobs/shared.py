@@ -16,7 +16,7 @@ GOALS = {
     "RangedCrossbowAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                                  "declares": {"canUse", "canContinueToUse", "stop", "requiresUpdateEveryTick", "tick"},
                                  "fields": {"speed": "speed", "radius": "f0"},
-                                 "digest": {"RangedCrossbowAttackGoal": "68d49a35cb7e"}},
+                                 "digest": {"RangedCrossbowAttackGoal": "d90f3f8d4fbd"}},
 }
 
 BEHAVIORS = {
@@ -30,5 +30,5 @@ HELD = {
     "net.minecraft.world.entity.monster.CrossbowAttackMob": "3912cb458123",
     ITEM + "CrossbowItem": "44c321ec3200",
     ITEM + "ProjectileWeaponItem": "7320987d83a9",
-    ITEM + "component.Consumable": "4525c5418c85",
+    ITEM + "component.Consumable": "da0035dcfb17",
 }

@@ -11,9 +11,9 @@ MENU = "net.minecraft.world.inventory."
 
 # Of their classes the hooks are written from the whole: a class that reads otherwise stops `generate`.
 HELD = {
-    NAUTILUS + "AbstractNautilus": "234fc0a32c07",
+    NAUTILUS + "AbstractNautilus": "63c036ad803c",
     NAUTILUS + "Nautilus": "2dcc507c7fac",
-    NAUTILUS + "ZombieNautilus": "ca015b2e5503",
+    NAUTILUS + "ZombieNautilus": "23b42454967b",
     # its screen, which is a horse's (server/items/inventory.cpp, Menu::Kind::kMount): two slots, and no chest
     MENU + "AbstractMountInventoryMenu": "ea9c6558ea4e",
     MENU + "NautilusInventoryMenu": "94f4b62f0873",
@@ -33,7 +33,7 @@ CLASSES = {
             "isPushedByFluid": "elsewhere", "travelInWater": "elsewhere",       # (gen_physics: Kind::pushed_by_fluid, water_travel)
             "createNavigation": "engine", "getWalkTargetValue": "engine",
             "checkNautilusSpawnRules": "elsewhere", "checkSpawnObstruction": "elsewhere",      # (gen_spawning)
-            "canUseSlot": "ported", "canDispenserEquipIntoSlot": "ported", "getEquipSound": "ported",
+            "canUseSlot": "ported", "canDispenserEquipIntoSlot": "ported", "getSaddleEquipSound": "ported", "getRidingSound": "client",
             "canAddPassenger": "elsewhere", "getControllingPassenger": "elsewhere",            # (gen_riding: room, driver)
             # What moves one that a player steers is that player's client.
             "getRiddenInput": "client", "getRiddenSpeed": "client", "onPlayerJump": "client", "executeRidersJump": "client",
@@ -46,7 +46,7 @@ CLASSES = {
             "playStepSound": "engine", "getDashSound": "ported", "getDashReadySound": "ported",
             "interact": "ported", "mobInteract": "ported", "tryToTame": "ported",
             "removeWhenFarAway": "engine", "requiresCustomPersistence": "ported",
-            "hurtServer": "ported", "canBeAffected": "elsewhere",                              # (gen_effects)
+            "hurtServer": "ported",
             "finalizeSpawn": "ported", "openCustomInventoryScreen": "ported",
             # (It has no chest: "getInventoryColumns() { return 0; }", so an inventory of no places, and of `/item` no slot there.)
             "getInventorySize": "ported", "createInventory": "ported", "hasInventoryChanged": "ported", "getInventoryColumns": "ported",
@@ -74,7 +74,7 @@ CLASSES = {
         "reads": {"getAmbientSound": ["if (!this.isUnderWater()) goto L13;",
                                       "goto L16;  // carrying SoundEvents.ZOMBIE_NAUTILUS_AMBIENT"]},
         "declares": {
-            "createAttributes": "engine", "getBreedOffspring": "engine", "canBeABaby": "engine",
+            "getRidingSound": "client", "createAttributes": "engine", "getBreedOffspring": "engine", "canBeABaby": "engine",
             "sunProtectionSlot": "elsewhere",                                                   # (Game::burn_undead)
             "makeBrain": "ported", "getBrain": "engine", "customServerAiStep": "ported",
             "getAmbientSound": "ported", "getHurtSound": "ported", "getDeathSound": "ported",
@@ -98,7 +98,7 @@ BEHAVIORS = {
     # `f`: speed, knockbackForce; `n`: timeBetweenAttacks, maxChargeDistance, maxTargetDetectionDistance. (Its sound: the type's.)
     # ("super(ImmutableMap.of(...))": Behavior's own sixty ticks.)
     "ChargeAttack": {"shape": "behavior", "requires": [("charge_cooldown_ticks", A), ("attack_target", P)], "duration": (60, 60),
-                     "digest": {"ChargeAttack": "2e525aef6b1d"}},
+                     "digest": {"ChargeAttack": "54c525562589"}},
 }
 
 
