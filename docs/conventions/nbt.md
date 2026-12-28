@@ -22,8 +22,8 @@ else reads a tag where it lies in its bytes, and makes a new one by writing it.
 
 A number is read the way vanilla reads that very field, and there are two. What an entity or a block entity reads with a
 getter (`getIntOr`, `getShortOr`, `getByteOr`, `getBooleanOr`) is read with those of `server/save/tag_values.hpp`:
-`NumericTag`'s conversions, of which a fraction goes down (-0.5 is -1, and true), a short of 40000 is -25536 and a boolean is
-a byte that is not nought (256 is false). What it reads with a codec (`input.read(name, SOME_CODEC)`), and every item
+`NumericTag`'s conversions, of which a fraction goes down (-0.5 is -1, and true) and no further than its type goes (a short of 40000.0 is
+32767; but of the int 40000 it is -25536, its low bits) and a boolean is a byte that is not nought (the int 256 is false, 256.0 is 127 and true). What it reads with a codec (`input.read(name, SOME_CODEC)`), and every item
 component, is read with `Tag::as_int` and its like: `java.lang.Number`'s, of which a fraction goes toward zero, and whose
 boolean (`Codec.BOOL`, `Tag::as_bool`) is any number but nought (256 is true). Look which of the two the class calls.
 

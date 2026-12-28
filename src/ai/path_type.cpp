@@ -41,10 +41,10 @@ ALWAYS_INLINE bool own_type(Block&& block, i32 min_y, i32 x, i32 y, i32 z, PathT
         case path::kWalkable: out = path::kOpen; return true;
         case path::kFire: out = path::kFire; return true;
         case path::kDamaging: out = path::kDamaging; return true;
-        case path::kStickyHoney: out = path::kStickyHoney; return true;
+        case path::kSticky: out = path::kSticky; return true;
         case path::kPowderSnow: out = path::kOnTopOfPowderSnow; return true;
         case path::kDamageCautious: out = path::kDamageCautious; return true;
-        case path::kTrapdoor: out = path::kOnTopOfTrapdoor; return true;
+        case path::kDropDown: out = path::kOnTopOfDropDown; return true;
         default: return false;
     }
 }

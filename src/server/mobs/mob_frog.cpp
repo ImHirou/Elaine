@@ -258,7 +258,7 @@ bool Behaviors::frog_lands(T& t, BlockPos pos) {
     const world::BlockState there = w.block(pos.x, pos.y, pos.z), below = w.block(pos.x, pos.y - 1, pos.z);
     if (world::fluid_of(there) || world::fluid_of(below) || world::fluid_of(w.block(pos.x, pos.y + 1, pos.z))) return false;
     if (preferred(there) || preferred(below)) return true;
-    if (ai::state_type(there) == path::kTrapdoor || (world::is_air(there) && ai::state_type(below) == path::kTrapdoor))
+    if (ai::state_type(there) == path::kDropDown || (world::is_air(there) && ai::state_type(below) == path::kDropDown))
         return true;
     return long_jump_lands(t, pos);
 }

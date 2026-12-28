@@ -386,9 +386,7 @@ FeatureRows::Predicate FeatureRows::made_of(Record& in, const BlockPredicate& p)
         case P::kTrue: out.is_set = true, out.states = every_state(); break;
         case P::kMatchingBlocks:
         case P::kMatchingBlockTag: out.is_set = true, out.states = states_of(p.set); break;
-        case P::kMatchingFluids:
-            where([&](world::BlockState s) { return p.set.has(world::fluid_type(world::fluid_of(s))); });
-            break;
+        case P::kMatchingFluids: where([&](world::BlockState s) { return p.has_fluid(world::fluid_of(s)); }); break;
         case P::kSolid: where([](world::BlockState s) { return world::is_solid(s); }); break;
         case P::kReplaceable: where([](world::BlockState s) { return world::is_replaceable(s); }); break;
         case P::kHasSturdyFace: where([&](world::BlockState s) { return world::face_sturdy(s, p.direction); }); break;

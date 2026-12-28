@@ -77,10 +77,13 @@ struct BlockPredicate {
     i32 most[3] = {0, 0, 0};    // ...and `max`
     Anchor low, high;
     world::BlockState state = world::kAir;
+    u64 fluid_states = ~0ull;  // kMatchingFluids: `state`, a bit for each FluidState it holds for
     NamedSet set;
     std::vector<BlockPredicate> terms;
 
     bool test(StateLevel& level, proto::BlockPos pos) const;
+    // MatchingFluidsPredicate.test, of the fluid of the block
+    bool has_fluid(world::FluidState f) const { return set.has(world::fluid_type(f)) && (fluid_states >> f & 1) != 0; }
     bool with(const proto::Tags& tags, Allowance* may);  // (as StateProvider::with)
 };
 

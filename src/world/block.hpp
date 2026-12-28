@@ -82,30 +82,35 @@ ALWAYS_INLINE bool is_solid(BlockState s) { return (state::kSturdyCenter[s] & 0x
 // Block.isFaceFull(the state's collision shape, DOWN): what a hanging sign hangs from by both chains.
 ALWAYS_INLINE bool collision_full_below(BlockState s) { return (state::kSturdyCenter[s] & 0x80) != 0; }
 
-// ---- fluids. A FluidState is its id in Fluid.FLUID_STATE_REGISTRY - which fluid, how much of
-// it, falling or not - and 0 is the empty one: what most blocks hold.
+// ---- fluids. A FluidState is its id in Fluid.FLUID_STATE_REGISTRY - which fluid, a source of it or
+// not, and how much (FlowingFluid.SOURCE, LEVEL) - and 0 is the empty one: what most blocks hold. A
+// fluid is its source and its flow both: "it is water" (fluid_type, fluid_is) says nothing of which.
 using FluidState = u8;
 // BlockState.getFluidState(): the fluid a state is (water, lava) or holds (a waterlogged block).
 ALWAYS_INLINE FluidState fluid_of(BlockState s) { return state::kFluid[s]; }
 ALWAYS_INLINE u32 fluid_type(FluidState f) { return fluid::kType[f]; }                    // getType(): the fluid's id
-ALWAYS_INLINE u32 fluid_family(FluidState f) { return fluid::kFamily[fluid::kType[f]]; }  // Fluid.isSame; kNoFamily
+ALWAYS_INLINE u32 fluid_family(FluidState f) { return fluid::kFamily[fluid::kType[f]]; }  // ...of those that flow; kNoFamily
 ALWAYS_INLINE u32 fluid_amount(FluidState f) { return fluid::kAmount[f]; }                // getAmount()
 ALWAYS_INLINE bool fluid_source(FluidState f) { return fluid::kFlags[f] & fluid::kIsSource; }
+// FlowingFluid.isFalling: no source, and of amount 8.
 ALWAYS_INLINE bool fluid_falling(FluidState f) { return fluid::kFlags[f] & fluid::kIsFalling; }
 // FlowingFluid.getOwnHeight: how much of its cell a fluid fills when nothing of it is above.
 ALWAYS_INLINE float fluid_own_height(FluidState f) { return static_cast<float>(fluid::kAmount[f]) / 9.0f; }
 // FluidState.createLegacyBlock(): the block state that is this fluid and nothing else (air for none).
 ALWAYS_INLINE BlockState fluid_block(FluidState f) { return fluid::kLegacy[f]; }
-// FluidState.is(FluidTags.WATER), is(FluidTags.LAVA): of the jar's tags the fluids of the family, still or flowing - and not that
-// question. Whoever asks the tag in vanilla asks these; whoever asks what the fluid is, its class or isSame, asks fluid_family.
+// FluidState.is(FluidTags.WATER), is(FluidTags.LAVA): of the jar's tags water and lava, still or flowing - and not that question.
+// Whoever asks the tag in vanilla asks these; whoever asks what the fluid is, is(Fluids.WATER) or its class, asks fluid_type.
 ALWAYS_INLINE bool is_water(FluidState f) { return fluid::kFlags[f] & fluid::kInWater; }
 ALWAYS_INLINE bool is_lava(FluidState f) { return fluid::kFlags[f] & fluid::kInLava; }
-// ...of the fluid that is the block, or is with it (waterlogged) - and FluidState.is(Fluids.WATER): a source of it.
+// ...of the fluid that is the block, or is with it (waterlogged).
 ALWAYS_INLINE bool holds_water(BlockState s) { return is_water(state::kFluid[s]); }
 ALWAYS_INLINE bool fluid_is(BlockState s, tag::Fluid set) { return tag::has(set, fluid::kType[state::kFluid[s]]); }
+// FluidState.isSourceOfType(tag)
+ALWAYS_INLINE bool fluid_source_is(BlockState s, tag::Fluid set) { return fluid_source(state::kFluid[s]) && fluid_is(s, set); }
 // FluidState.is(FluidTags.ENTITY_FLOATABLE)
 ALWAYS_INLINE bool floats_things(BlockState s) { return fluid::kFlags[state::kFluid[s]] & fluid::kFloatable; }
-ALWAYS_INLINE bool holds_water_source(BlockState s) { return fluid::kType[state::kFluid[s]] == fluid::kWater; }
+// FluidState.isSourceOfType(Fluids.WATER). (Every source that a block holds is FlowingFluid.getSource(): that of level 8.)
+ALWAYS_INLINE bool holds_water_source(BlockState s) { return state::kFluid[s] == fluid::kSourceOf[fluid::kWaterFamily]; }
 ALWAYS_INLINE bool holds_lava(BlockState s) { return is_lava(state::kFluid[s]); }
 // FlowingFluid.canPassThroughWall(dir, from, to): the collision shapes of two blocks that touch
 // do not, between them, cover the face they share - a fluid gets from one to the other.

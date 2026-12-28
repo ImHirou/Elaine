@@ -45,7 +45,7 @@ PathType fly_type(Search& q, i32 x, i32 y, i32 z) {
             case path::kFire:
             case path::kLava: type = path::kFire; break;
             case path::kDamaging: type = path::kDamaging; break;
-            case path::kCocoa: type = path::kCocoa; break;
+            case path::kAvoidInAir: type = path::kAvoidInAir; break;
             case path::kFence:
                 // "if (!belowPos.equals(context.mobPosition())) blockPathType = PathType.FENCE" - and over the one it stands
                 // in the cell is open.

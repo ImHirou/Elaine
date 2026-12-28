@@ -75,14 +75,14 @@ GOALS = {
     "Guardian$GuardianAttackGoal": {
         "flags": "MOVE LOOK", "every_tick": True,
         "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-        "digest": {GUARDIAN + "$GuardianAttackGoal": "80cf009029b8"}},
+        "digest": {GUARDIAN + "$GuardianAttackGoal": "8e2e2451cb34"}},
 }
 
 SELECTORS = {"Guardian$GuardianAttackSelector": "kSelectGuardianPrey"}
 
 # (The two classes whole: aiStep, hurtServer and customServerAiStep are held by nothing else.)
 HELD = {
-    GUARDIAN: "37d6d70ed2a7", ENTITY + "monster.ElderGuardian": "8dda5352edac",
-    GUARDIAN + "$GuardianAttackSelector": "fb83ea29f635", GUARDIAN + "$GuardianMoveControl": "c0f959945945",
+    GUARDIAN: "13d87f2a4c49", ENTITY + "monster.ElderGuardian": "8dda5352edac",
+    GUARDIAN + "$GuardianAttackSelector": "fb83ea29f635", GUARDIAN + "$GuardianMoveControl": "8187e68b222d",
     "net.minecraft.world.effect.MobEffectUtil": "143a5f0a281e",
 }
