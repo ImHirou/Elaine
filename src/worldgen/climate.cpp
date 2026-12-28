@@ -4,12 +4,15 @@
 #include <immintrin.h>
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <numeric>
 #include <vector>
 
 #include "world/biomes.hpp"
+#include "world/generator.hpp"
 #include "worldgen/bounds.hpp"
 #include "worldgen/jmath.hpp"
 
@@ -94,11 +97,13 @@ ALWAYS_INLINE Fiddles fiddles(i64 seed, i32 x, i32 y, i32 z) {
     return {fx, fy, fiddle(rval)};
 }
 
-// BiomeManager.getFiddledDistance
+// BiomeManager.getFiddledDistance: "Mth.square(distanceZ + fiddleZ) + Mth.square(distanceY + fiddleY) + Mth.square(distanceX +
+// fiddleX)". `OfChunk`: CachedChunkBiomeResolver's, the other way round.
+template <bool OfChunk>
 ALWAYS_INLINE double fiddled_distance(i64 seed, i32 x, i32 y, i32 z, double dx, double dy, double dz) {
     const Fiddles f = fiddles(seed, x, y, z);
     const double a = dz + f.z, b = dy + f.y, c = dx + f.x;
-    return a * a + b * b + c * c;
+    return OfChunk ? c * c + b * b + a * a : a * a + b * b + c * c;
 }
 
 }  // namespace
@@ -580,7 +585,10 @@ u16 biome_by_value(Sampler& sampler, const Generation& of, i32 qx, i32 qy, i32 q
     return climate_biome(last);
 }
 
-QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
+namespace {
+
+template <bool OfChunk>
+QuartCell nearest_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
     const i32 ax = x - 2, ay = y - 2, az = z - 2;
     const i32 px = ax >> 2, py = ay >> 2, pz = az >> 2;
     const double fx = static_cast<double>(ax & 3) / 4.0, fy = static_cast<double>(ay & 3) / 4.0,
@@ -589,8 +597,8 @@ QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
     double least = std::numeric_limits<double>::infinity();
     for (u32 i = 0; i < 8; ++i) {
         const bool x_even = (i & 4) == 0, y_even = (i & 2) == 0, z_even = (i & 1) == 0;
-        const double d = fiddled_distance(zoom_seed, x_even ? px : px + 1, y_even ? py : py + 1, z_even ? pz : pz + 1,
-                                          x_even ? fx : fx - 1.0, y_even ? fy : fy - 1.0, z_even ? fz : fz - 1.0);
+        const double d = fiddled_distance<OfChunk>(zoom_seed, x_even ? px : px + 1, y_even ? py : py + 1, z_even ? pz : pz + 1,
+                                                   x_even ? fx : fx - 1.0, y_even ? fy : fy - 1.0, z_even ? fz : fz - 1.0);
         if (least > d) {
             nearest = i;
             least = d;
@@ -598,6 +606,11 @@ QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
     }
     return {(nearest & 4) == 0 ? px : px + 1, (nearest & 2) == 0 ? py : py + 1, (nearest & 1) == 0 ? pz : pz + 1};
 }
+
+}  // namespace
+
+QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) { return nearest_cell<false>(zoom_seed, x, y, z); }
+QuartCell zoom_cell_of_chunk(i64 zoom_seed, i32 x, i32 y, i32 z) { return nearest_cell<true>(zoom_seed, x, y, z); }
 
 ZoomedBiomes::ZoomedBiomes(const BiomeGrid& grid, i64 zoom_seed)
     : grid_(grid),
@@ -1015,20 +1028,48 @@ void fill_biomes(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_
 
 namespace world {
 
-void blocks_of_cells(const u16* cells, i32 min_y, i64 zoom_seed, worldgen::BiomeGrid* around, Chunk& c, ChunkArena& arena) {
+u32 block_of_cell(i64 zoom_seed, i32 qx, i32 qy, i32 qz) {
+    // (A cell is moved about its third block each way: from there outwards.)
+    static constexpr auto kOrder = [] {
+        std::array<u8, 64> out{};
+        u32 n = 0;
+        for (i32 d2 = 0; n < 64; ++d2)
+            for (i32 i = 0; i < 64; ++i) {
+                const i32 x = (i & 3) - 2, z = (i >> 2 & 3) - 2, y = (i >> 4) - 2;
+                if (x * x + y * y + z * z == d2) out[n++] = static_cast<u8>(i);
+            }
+        return out;
+    }();
+    for (const u8 i : kOrder) {
+        const worldgen::QuartCell is = worldgen::zoom_cell(zoom_seed, qx * 4 + (i & 3), qy * 4 + (i >> 4), qz * 4 + (i >> 2 & 3));
+        if (is.x == qx && is.y == qy && is.z == qz) return i;
+    }
+    return kOrder[0];
+}
+
+void blocks_of_cells(const u16* cells, i32 min_y, i64 zoom_seed, const CellsAround* kept, worldgen::BiomeGrid* around, i32 beyond,
+                     Chunk& c, ChunkArena& arena) {
     using worldgen::BiomeGrid;
     constexpr i32 kW = BiomeGrid::kWidth;
-    std::unique_ptr<BiomeGrid> own;
-    if (!around) own = std::make_unique_for_overwrite<BiomeGrid>();
-    BiomeGrid& grid = around ? *around : *own;
+    static_assert(kW == CellsAround::kWidth);
+    std::unique_ptr<BiomeGrid> held;
+    if (!around) held = std::make_unique_for_overwrite<BiomeGrid>();
+    BiomeGrid& grid = around ? *around : *held;
     grid.qx0 = c.x * 4 - 1, grid.qy0 = min_y >> 2, grid.qz0 = c.z * 4 - 1;
     grid.height = c.sections_count * 4;
     for (i32 x = 0; x < kW; ++x)
         for (i32 z = 0; z < kW; ++z) {
             const i32 qx = std::clamp(x - 1, 0, 3), qz = std::clamp(z - 1, 0, 3);
-            if (around && (qx != x - 1 || qz != z - 1)) continue;
+            const bool own = qx == x - 1 && qz == z - 1;
             u16* const column = &grid.cells[(x * kW + z) * grid.height];
-            for (i32 y = 0; y < grid.height; ++y) column[y] = cells[y * 16 + qz * 4 + qx];
+            if (!own && kept && (kept->known >> (x * kW + z) & 1))
+                std::memcpy(column, &kept->cells[usize(x * kW + z) * grid.height], 2 * usize(grid.height));
+            else if (!own && around)
+                continue;
+            else if (!own && beyond >= 0)
+                std::fill_n(column, grid.height, static_cast<u16>(beyond));
+            else
+                for (i32 y = 0; y < grid.height; ++y) column[y] = cells[y * 16 + qz * 4 + qx];
         }
     worldgen::upscale_biomes(grid, zoom_seed, c.sections_count, arena, &c.biome_of(0), c.biomes);
 }

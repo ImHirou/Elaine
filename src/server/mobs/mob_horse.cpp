@@ -621,14 +621,19 @@ Game::Used Game::horse_interact(u32 pi, u32 row, u32 hand) {
     return Used::kSuccess;
 }
 
+namespace {
+// AbstractChestedHorse.getChestEquipSound
+u32 chest_equip_sound(u32 type) {
+    return type == entity_type::kMule ? snd::kEntityMuleChest
+           : entity::is_llama(type)   ? snd::kEntityLlamaChest
+                                      : snd::kEntityDonkeyChest;
+}
+}  // namespace
+
 // AbstractChestedHorse.equipChest.
 void Game::put_chest_on(u32 pi, u32 row, u32 hand) {
-    const u32 type = ents_.type[row];
     ents_.set_mount_bit(row, entity::mount::kChest, true);
-    const u32 sound = type == entity_type::kMule ? snd::kEntityMuleChest
-                      : entity::is_llama(type)   ? snd::kEntityLlamaChest
-                                                 : snd::kEntityDonkeyChest;
-    mob_play_sound(row, sound, 1.0f, (random_float() - random_float()) * 0.2f + 1.0f);
+    mob_play_sound(row, chest_equip_sound(ents_.type[row]), 1.0f, (random_float() - random_float()) * 0.2f + 1.0f);
     consume(pi, hand);
     renew_hold(ents_.slot[row]);
 }
@@ -755,8 +760,8 @@ void Game::close_mount_menus(u32 slot) {
     }
 }
 
-// The dispenser's behaviour of a chest: onto the first that is tame of those in the block before it that live, may have one and
-// have none (AbstractChestedHorse.getSlot(499): "setChest(true); createInventory()" - and nobody hears it).
+// EquipChestBehavior: onto the first that is tame of those in the block before it that live, may have one and
+// have none (AbstractChestedHorse.getSlot(499): "setChest(true); createInventory()"), and heard, in the middle of that block.
 bool Game::dispense_chest(proto::BlockPos front) {
     const world::Aabb box{
         {static_cast<double>(front.x), static_cast<double>(front.y), static_cast<double>(front.z)},
@@ -768,8 +773,11 @@ bool Game::dispense_chest(proto::BlockPos front) {
         if (!entity::is_chested_horse(ents_.type[row]) || !alive(row) || ents_.mount_bit(row, entity::mount::kChest) ||
             !ents_.horse_flag(row, entity::horse::kTame))
             continue;
+        const u32 sound = chest_equip_sound(ents_.type[row]);
         ents_.set_mount_bit(row, entity::mount::kChest, true);
         renew_hold(ents_.slot[row]);
+        play_sound(sound, cb::Sound::kSourceBlocks, front.x + 0.5, front.y + 0.5, front.z + 0.5, 1.0f,
+                   (random_float() - random_float()) * 0.2f + 1.0f);
         return true;
     }
     return false;

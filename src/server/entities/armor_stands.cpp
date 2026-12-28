@@ -69,10 +69,13 @@ bool Game::dispense_armor_stand(BlockPos at, u32 facing, const ItemStack& stack)
     if (!dispenser_may_use(stack)) return false;
     const u32 slot = hatch(kNone, stack, stand, at, false, false, &yaw);
     if (slot == kNone) return false;
-    if (told) return true;
     const u32 row = ents_.by_slot(slot);
-    ents_.head_yaw[row] = random_float() * 360.0f;  // (as of one put up by hand, above)
-    tracker_.created_as_it_is(row);
+    if (!told) {
+        ents_.head_yaw[row] = random_float() * 360.0f;  // (as of one put up by hand, above)
+        tracker_.created_as_it_is(row);
+    }
+    play_sound(gen::sound::kEntityArmorStandPlace, cb::Sound::kSourceBlocks, ents_.x[row], ents_.y[row], ents_.z[row], 0.75f,
+               0.8f);  // ArmorStandItem.playSound, of a dispenser's too
     return true;
 }
 

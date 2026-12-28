@@ -34,8 +34,8 @@ class SessionAuth {
     SessionAuth& operator=(const SessionAuth&) = delete;
 
     // Whether whoever has that name has said `server_id` to the session server: crypto::SessionKeys::authentication, which nobody
-    // else can. `done` runs on a worker thread; hop back with Reactor::run_on_loop. Returned is the request's number, for
-    // cancel().
+    // else can. The answer has a UUID and properties; its `name` is left empty. `done` runs on a worker thread; hop back with
+    // Reactor::run_on_loop. Returned is the request's number, for cancel().
     u64 verify(std::string username, std::string server_id, std::function<void(AuthResult&&)> done);
     // GameProfileRepository.findProfileByName: who has that name - of the server that knows it (Settings::profile_server), whose
     // address this one was made with then. It is told the name and nothing else. `ok` false: nobody - or, `unavailable`, no
@@ -55,7 +55,8 @@ class SessionAuth {
     std::unique_ptr<Pool> pool_;
 };
 
-// Parses a hasJoined response body. Exposed for tests.
-bool parse_profile_json(const std::string& body, AuthResult& out);
+// The body of an answer, a profile. `named`: it has to say whose name it is of - as one has to that was asked for a profile, and
+// hasJoined's does not (HasJoinedMinecraftServerResponse: an id, properties). Exposed for tests.
+bool parse_profile_json(const std::string& body, bool named, AuthResult& out);
 
 }  // namespace server

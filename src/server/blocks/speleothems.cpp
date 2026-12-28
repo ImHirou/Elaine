@@ -109,13 +109,15 @@ u32 Game::speleothem_thickness(const BlockInfo& block, BlockPos pos, u32 dir, bo
 // other way where only that holds it; a tip that merges with the one before it unless its placer sneaks; wet in
 // a source of water. An icicle is attached where it is the first of its column.
 BlockState Game::speleothem_for_placement(u32 pi, const BlockInfo& block, BlockPos at) const {
-    // getNearestLookingVerticalDirection().getOpposite(): "entity.getViewXRot(1) < 0 ? UP : DOWN", turned round
+    // getNearestLookingVerticalDirection().getOpposite(): "entity.getViewXRot(1) < 0 ? UP : DOWN", turned round. (It is asked of
+    // the player, and of nobody - a dispenser's - vanilla has an exception, which the dispenser takes for no.)
+    if (pi == kNone) return world::Section::kNoState;
     u32 dir = ents_.pitch[pi] < 0.0f ? world::kDown : world::kUp;
     if (!speleothem_holds(block, at, dir)) {
         dir = world::opposite(dir);
         if (!speleothem_holds(block, at, dir)) return world::Section::kNoState;
     }
-    return made(block, speleothem_thickness(block, at, dir, !players_[pi].shift), dir,
+    return made(block, speleothem_thickness(block, at, dir, !placer_sneaks(pi)), dir,
                 world::holds_water_source(state_for_client(at)), speleothem_starts(block, at, dir));
 }
 

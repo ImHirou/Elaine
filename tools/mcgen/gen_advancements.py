@@ -215,9 +215,10 @@ class _Wire:
             return self.text(v, where)
         if name == "minecraft:rarity":
             return self.varint(RARITIES.index(v))
-        if name == "minecraft:tooltip_display" and v.keys() <= {"hide_tooltip", "hidden_components"}:
+        if name == "minecraft:tooltip_display" and v.keys() <= {"split_lines", "hide_tooltip", "hidden_components"}:
             hidden = v.get("hidden_components", [])
-            return bytes([v.get("hide_tooltip", False)]) + self.varint(len(hidden)) + b"".join(self.varint(self.comp_ids[c]) for c in hidden)
+            return bytes([v.get("split_lines", True), v.get("hide_tooltip", False)]) + self.varint(len(hidden)) + b"".join(
+                self.varint(self.comp_ids[c]) for c in hidden)
         if name == "minecraft:banner_patterns" and all(set(layer) == {"pattern", "color"} for layer in v):
             return self.varint(len(v)) + b"".join(        # (a Holder: its id and one; nought would be one written out)
                 self.varint(self.pattern_ids[layer["pattern"]] + 1) + self.varint(DYES.index(layer["color"])) for layer in v)

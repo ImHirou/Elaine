@@ -28,6 +28,7 @@
 #include <cmath>
 
 #include "server/game.hpp"
+#include "world/block_sounds.hpp"
 
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
@@ -110,8 +111,10 @@ void Game::play_step(u32 row, phys::Body& b) {
     const u32 wading = wades ? horse_wades(row) : 0;
     const float loud = wades ? 0.3f : stroke ? std::min(how.swim_most, b.swim_volume * how.swim_scale) : how.volume;
     // (A sound that a data pack has written out may say itself how far it is heard: proto/sounds.hpp.)
-    const mobs::SoundSet* const says = how.set && UNLIKELY(written_sounds.size() != 0) ? sound_set(row) : nullptr;
-    const bool may_be_far = says && says->step != mobs::kNoSound && sound_reaches_as_it_says(says->step);
+    const bool written = UNLIKELY(written_sounds.size() != 0);
+    const mobs::SoundSet* const says = how.set && written ? sound_set(row) : nullptr;
+    const bool may_be_far = (says && says->step != mobs::kNoSound && sound_reaches_as_it_says(says->step)) ||
+                            (written && sound_reaches_as_it_says(world::sounds_of(b.step_on).step));
     const bool unheard = (cold && (cold->bits & entity::cold::kSilent)) ||
                          (loud <= kNearVolume && LIKELY(!may_be_far) && players_near(chunk_of(x), chunk_of(z)).players.empty());
     const u32 id = world::block_of(b.step_on);
@@ -129,13 +132,13 @@ void Game::play_step(u32 row, phys::Body& b) {
              loud, 1.0f + (random_float() - random_float()) * 0.4f);
         return;
     }
-    const world::BlockInfo& block = world::block_info_of(b.step_on);
+    const world::BlockSounds& block = world::sounds_of(b.step_on);
     switch (how.how) {
         case steps::kCube:  // SulfurCube.playStepSound: "if (!hasBodyItem()) super.playStepSound(pos, blockState)"
             if (!equipment(row, item::equip::kBody).empty()) break;
             [[fallthrough]];
         case steps::kBlock:  // Entity.playStepSound
-            play(block.step_sound, block.sound_volume * how.volume, block.sound_pitch);
+            play(block.step, block.volume * how.volume, block.pitch);
             break;
         case steps::kSound: {
             u32 sound = how.sound;
@@ -154,24 +157,24 @@ void Game::play_step(u32 row, phys::Body& b) {
             if (gen::state::kHolds[b.step_on] & gen::state::kLiquid) break;
             const BlockState above = world_.block(b.step_at[0], b.step_at[1] + 1, b.step_at[2]);
             const bool snowed = world::block_of(above) == world::block_of(static_cast<BlockState>(gen::block::kSnow));
-            const world::BlockInfo& type = snowed ? world::block_info_of(above) : block;
+            const BlockState heard_as = snowed ? above : b.step_on;
+            const world::BlockSounds& type = world::sounds_of(heard_as);
             if (gallops) {
                 // With somebody on it: five steps of its hooves on wood, then every third a gallop (Horse.playGallopSound: and
                 // one time in ten its breath), and nothing of the two between.
                 if (gallops > 5 && gallops % 3 == 0) {
-                    play(gen::sound::kEntityHorseGallop, type.sound_volume * how.volume, type.sound_pitch);
+                    play(gen::sound::kEntityHorseGallop, type.volume * how.volume, type.pitch);
                     if (ents_.type[row] == entity_type::kHorse && random_int(10) == 0)
-                        play(young ? gen::sound::kEntityBabyHorseBreathe : gen::sound::kEntityHorseBreathe,
-                             type.sound_volume * 0.6f, type.sound_pitch);
+                        play(young ? gen::sound::kEntityBabyHorseBreathe : gen::sound::kEntityHorseBreathe, type.volume * 0.6f,
+                             type.pitch);
                 } else if (gallops <= 5) {
-                    play(steps::kHorseStepWood, type.sound_volume * how.volume, type.sound_pitch);
+                    play(steps::kHorseStepWood, type.volume * how.volume, type.pitch);
                 }
                 break;
             }
-            const u32 sound = std::ranges::contains(steps::kHorseWood, type.place_sound) ? steps::kHorseStepWood
-                              : young                                                    ? how.other
-                                                                                         : how.sound;
-            play(sound, type.sound_volume * how.volume, type.sound_pitch);
+            // "blockSoundSetHolder.isPresent() && blockSoundSetHolder.get().is(BlockSoundSetTags.SOUNDS_WOODEN)"
+            const bool wood = gen::tag::has(gen::tag::block_sound_set::kSoundsWooden, world::sound_set_of(heard_as));
+            play(wood ? u32{steps::kHorseStepWood} : young ? how.other : how.sound, type.volume * how.volume, type.pitch);
             break;
         }
         default: break;  // kSilent
@@ -204,14 +207,16 @@ void Game::play_player_step(u32 pi, phys::Body& b) {
     if (UNLIKELY(heard == phys::kHeardNothing)) return;
     // Who walks alone is on the list by itself, and that is all there is to it. (Amethyst counts all the same.)
     const std::span<const u32> near = players_near(chunk_of(x), chunk_of(z)).players;
-    const bool unheard = near.empty() || (near.size() == 1 && near[0] == pi);
+    // (...unless a data pack has a step of its own that is heard further than the list goes.)
+    const bool far = UNLIKELY(written_sounds.size() != 0) && sound_reaches_as_it_says(world::sounds_of(b.step_on).step);
+    const bool unheard = !far && (near.empty() || (near.size() == 1 && near[0] == pi));
     const bool rings = heard != phys::kHeardSwim && base::among(steps::kCrystal, world::block_of(b.step_on));
     if (unheard ? LIKELY(!rings) : !may_be_heard(pi)) return;
     const auto play = [&](u32 sound, float volume, float pitch) {
         if (!unheard) play_sound_near(sound, gp::kEntity[entity_type::kPlayer].sound_source, x, y, z, volume, pitch, pi);
     };
-    const world::BlockInfo& block = world::block_info_of(b.step_on);
-    const auto muffled = [&] { play(block.step_sound, block.sound_volume * 0.05f, block.sound_pitch * 0.8f); };
+    const world::BlockSounds& block = world::sounds_of(b.step_on);
+    const auto muffled = [&] { play(block.step, block.volume * 0.05f, block.pitch * 0.8f); };
     if (heard != phys::kHeardStep) {  // Entity.playSwimSound - and of who walks in the water, the block behind it
         play(how.swim, b.swim_volume, 1.0f + (random_float() - random_float()) * 0.4f);
         if (heard == phys::kHeardSwim) return;
@@ -222,8 +227,8 @@ void Game::play_player_step(u32 pi, phys::Body& b) {
         const BlockState above = world_.block(b.step_at[0], b.step_at[1] + 1, b.step_at[2]);
         const u32 on = world::block_of(above);
         const bool both = base::among(steps::kCombinationStep, on);
-        const world::BlockInfo& first = both || base::among(steps::kInsideStep, on) ? world::block_info_of(above) : block;
-        play(first.step_sound, first.sound_volume * how.volume, first.sound_pitch);
+        const world::BlockSounds& first = both || base::among(steps::kInsideStep, on) ? world::sounds_of(above) : block;
+        play(first.step, first.volume * how.volume, first.pitch);
         if (both) muffled();
     }
     if (UNLIKELY(rings)) chime(pi, x, y, z, unheard, pi);

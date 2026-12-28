@@ -660,7 +660,7 @@ void finalize_kept(const NoiseWorld& world, WorldRandom& random, StartClimate& c
     bool made = false;
     if (type != world::kNoId && et::kInfo[type].mob && numbers == 3 && !of_an_igloo(doc.root())) {
         const Region::Pos at{floor_int(where[0]), floor_int(where[1]), floor_int(where[2])};
-        const QuartCell cell = zoom_cell(world.zoom_seed(), at.x, at.y, at.z);
+        const QuartCell cell = zoom_cell_of_chunk(world.zoom_seed(), at.x, at.y, at.z);
         const i32 lowest = world.level_min_y() >> 2, cells = static_cast<i32>(world.level_sections()) * 4;
         const u32 biome = climate.biome(cell.x, std::clamp(cell.y, lowest, lowest + cells - 1), cell.z);  // (Region::biome)
         // StructureCheck: "structureManager().getStructureWithPieceAt(pos, #cats_spawn_as_black)"

@@ -83,7 +83,7 @@ struct Again {
 Again again(const Bytes& file) {
     proto::Reader r(file.data(), file.size());
     ItemStack s;
-    Again out{item::read_kept(r, s), {}, {}};
+    Again out{item::read_kept(r, s, nullptr), {}, {}};
     if (out.verdict != Verdict::kOk) return out;
     EXPECT_TRUE(r.done());
     base::ByteBuf b;
@@ -294,7 +294,8 @@ TEST_F(PackLeaves, AListInAComponentLosesWhatIsGoneAndKeepsTheRest) {
     const Bytes tail = f32(1.0f) + vi(1) + Bytes{1};
     loses(comp::kTool, vi(3) + rule(soft, 5) + rule(stone, 2) + rule(soft, 7) + tail, vi(1) + rule(stone, 2) + tail);
     loses(comp::kTool, vi(1) + rule(soft, 5) + tail, vi(0) + tail);
-    const Bytes meal = f32(1.6f) + vi(1) + vi(1) + Bytes{1}, clears = vi(2);
+    const Bytes meal = f32(1.6f) + vi(1) + Bytes{1} + vi(1) + Bytes{1},
+                clears = vi(2);  // (a bool ahead of the sound: there is one)
     loses(comp::kConsumable, meal + vi(2) + (vi(1) + vi(0) + str("a:none")) + clears, meal + vi(1) + clears);
     loses(comp::kDeathProtection, vi(3) + clears + (vi(1) + vi(0) + str("a:none")) + clears, vi(2) + clears + clears);
     const auto shield = [&](const Bytes& of, const Bytes& by) {
@@ -303,7 +304,7 @@ TEST_F(PackLeaves, AListInAComponentLosesWhatIsGoneAndKeepsTheRest) {
     };
     const Bytes gone = Bytes{1} + vi(0) + str("a:none");
     loses(comp::kBlocksAttacks, shield(gone, gone), shield({0}, {0}));
-    const auto hat = [](const Bytes& who) { return vi(4) + vi(1) + Bytes{0, 0} + who + Bytes{1, 1, 1, 0, 0} + vi(1); };
+    const auto hat = [](const Bytes& who) { return vi(4) + Bytes{0, 0, 0} + who + Bytes{1, 1, 1, 0, 0, 0}; };  // (no sounds)
     loses(comp::kEquippable, hat(gone), hat({0}));
     const auto asks = [&](u32 n, const Bytes& components) {
         return vi(2) + Bytes{1} + stone + Bytes{0, 0} + vi(n) + components + vi(0) + Bytes{1} + stone + Bytes{0, 0} + vi(0) +

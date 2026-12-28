@@ -39,8 +39,8 @@ New files of `src/server/records/` and `tests/unit/records/` are found by CMake 
 a game** - whatever is a number of one of those is what a traveller may not carry (`dimensions.md`, "What crosses").
 
 On disk it is three runs of bytes near the end of the player's file (version 18; behind them stand the places of `Deeds`), each written and read by its own class and begun with a
-version of its own: one that cannot be read begins anew, and says so in the log, and takes nothing else with it. Ids in them are this data
-version's, as everywhere in that file.
+version of its own: one that cannot be read begins anew, and says so in the log, and takes nothing else with it. Ids in the statistics are those of the data
+version that wrote them, which they say (their version 2; `what-is-kept-on-disk.md`, "Files of an older version"): what was counted of a thing that is gone goes with it.
 
 ## What the options leave out
 

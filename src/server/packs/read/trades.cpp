@@ -30,25 +30,17 @@ namespace {
 
 constexpr std::string_view kTrades = "villager_trade", kSets = "trade_set";
 
-// What stands in a trade, all that lies in it (read/held.hpp).
-class Held : public HeldAgainst {
-  public:
-    explicit Held(std::string& why) : HeldAgainst(why, kTheContext) {}
-    using HeldAgainst::operator();
-    void operator()(const trades::StockedTrade::Price& p) { (*this)(p.count); }
-    void operator()(const trades::StockedTrade& t) {
-        (*this)(t.wants);
-        for (const auto& p : t.more) (*this)(p);
-        (*this)(t.max_uses), (*this)(t.discount), (*this)(t.xp);
-        for (const LootCondition& c : t.merchant) (*this)(c);
-        for (const ItemModifier& f : t.modifier) (*this)(f);
-    }
-
-  private:
-    // LootContextParamSets.VILLAGER_TRADE
-    static constexpr std::string_view kTheContext[] = {"minecraft:origin", "minecraft:this_entity",
-                                                       "minecraft:additional_cost_component_allowed"};
-};
+// What stands in a trade, all that lies in it (read/held.hpp; VillagerTrade.validate).
+bool holds(const trades::StockedTrade& t, std::string& why) {
+    HeldAgainst held(why, "villager_trade");
+    held(t.wants.count);
+    for (const auto& p : t.more) held(p.count);
+    held(t.max_uses), held(t.discount), held(t.xp);
+    const bool can_be = held.can_pass(t.merchant);
+    for (const ItemModifier& f : t.modifier)
+        if (held.names(f); can_be) held(f);
+    return held.good();
+}
 
 // "#a:b" as "minecraft:..." in full; "": it is no tag's name.
 std::string tag_named(yyjson_val* v) {
@@ -67,8 +59,8 @@ bool read_set(const Reading& r, const Element& e, trades::Stock::Set& out, std::
     if (!in.good()) return false;
     LootReading reading{nullptr, why};
     if (!read_number(reading, in.tag("amount"), true, out.amount)) return false;
-    Held held(why);  // (a TradeSet is not validated: of its number the names alone are asked)
-    held(out.amount, false);
+    HeldAgainst held(why, "villager_trade");
+    held.names(out.amount);  // (a TradeSet is not validated)
     if (!held.good() || !r.files.may().keep(of.size() * sizeof(u16) + sizeof out)) return false;
     out.tag = tag_named(in.json("trades"));
     out.trades.assign(of.begin(), of.end());
@@ -91,11 +83,10 @@ std::shared_ptr<const trades::Stock> read_stock(const Reading& r, bool jars) {
         if (!may.keep(sizeof(trades::StockedTrade))) return false;
         auto trade = std::make_shared<trades::StockedTrade>();
         if (!trades::read_trade(e.tag, *trade, why)) return false;
-        Held held(why);
-        held(*trade);
+        if (!holds(*trade, why)) return false;
         usize kept = trade->said.size() + trade->gives_patch.size();
         for (const TagRead& t : trade->tags) kept += sizeof t + t.members.size() * trades::kOfAMember;
-        if (!held.good() || !may.keep(kept)) return false;
+        if (!may.keep(kept)) return false;
         place(kTrades, e.id, made->trades, next_trade) = std::move(trade);
         return true;
     });

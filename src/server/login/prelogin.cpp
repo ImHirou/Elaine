@@ -366,7 +366,7 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         pre.request = auth_->verify(pre.name, keys.authentication, [this, rp, slot, gen](AuthResult&& res) {
             rp->run_on_loop([this, rp, slot, gen, res = std::move(res)]() {
                 Conn* conn = rp->lookup(slot, gen);
-                if (!conn || !conn->pre) return;  // gone while we were asking
+                if (!conn || !conn->pre) return;  // gone while we were asking, or sent away
                 Pre& p = *static_cast<Pre*>(conn->pre);
                 if (p.stage != Pre::Stage::Auth) return;
                 rp->is_ours(*conn, false);
@@ -377,8 +377,9 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
                                                : "multiplayer.disconnect.unverified_username");
                     return;
                 }
+                // (The name stays the one it said, whatever the answer calls it: authlib's hasJoinedServer, "new
+                // GameProfile(response.id(), profileName, ...)".)
                 p.uuid = res.uuid;
-                p.name = res.name;
                 p.props = res.props;
                 rp->send(*conn, cb::ApplyOptions{cb::connection_option::kEncryption});
                 p.stage = Pre::Stage::Apply;

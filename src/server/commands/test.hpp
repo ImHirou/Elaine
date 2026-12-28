@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// `/test`: TestCommand, TestFinder (net.minecraft.gametest.framework of the 26.3 jar). What runs the tests it finds is
+// `/test`: TestCommand, TestFinder (net.minecraft.gametest.framework of the 26.4 jar). What runs the tests it finds is
 // server/tests/runner.hpp. docs/conventions/game-tests.md.
 //
 // A line is carried out in the game of its source's level, where every test instance block it looks for by a place is; `locate`

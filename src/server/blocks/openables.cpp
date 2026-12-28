@@ -63,7 +63,7 @@ BlockState Game::openable_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
     switch (kind) {
         case block_flag::kPlaceGate: {  // the way the player looks, low between walls, open under a signal
             const bool powered = has_neighbour_signal(at);
-            const u32 facing = horizontal_direction(ents_.yaw[pi]);
+            const u32 facing = placer_looks(pi);
             const bool z_axis = facing <= world::kSouth;
             const bool in_wall =
                 z_axis ? is_wall(state_for_client(step(at, world::kWest))) || is_wall(state_for_client(step(at, world::kEast)))
@@ -79,7 +79,7 @@ BlockState Game::openable_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
                 facing = u.direction;
                 top = (static_cast<double>(u.pos.y) + static_cast<double>(u.cursor_y)) - static_cast<double>(at.y) > 0.5;
             } else {  // on a floor or under a ceiling: hinged towards the player
-                facing = world::opposite(horizontal_direction(ents_.yaw[pi]));
+                facing = world::opposite(placer_looks(pi));
                 top = u.direction != world::kUp;
             }
             const bool powered = has_neighbour_signal(at);
@@ -92,7 +92,7 @@ BlockState Game::openable_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
         default: {  // kPlaceDoor: the lower half. (That the block above gives way was asked before: Game::place_block.)
             const BlockPos above{at.x, at.y + 1, at.z};
             const bool powered = has_neighbour_signal(at) || has_neighbour_signal(above);
-            const u32 facing = horizontal_direction(ents_.yaw[pi]);
+            const u32 facing = placer_looks(pi);
             // DoorBlock.getHinge: away from the door beside it, towards the side with more of a wall,
             // else on the side of the block that was clicked.
             const u32 left = kCounterClockwise[facing], right = world::opposite(left);

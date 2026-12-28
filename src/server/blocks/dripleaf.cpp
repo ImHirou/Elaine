@@ -58,7 +58,7 @@ BlockState Game::big_dripleaf_for_placement(u32 pi, const BlockInfo&, BlockPos a
     const BlockState below = state_for_client({at.x, at.y - 1, at.z});
     const u32 kind = world::block_info_of(below).kind;
     const bool part = kind == block_kind::kBigDripleaf || kind == block_kind::kBigDripleafStem;
-    const u32 facing = part ? facing_of(below, kind) : world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth;
+    const u32 facing = part ? facing_of(below, kind) : world::opposite(placer_looks(pi)) - world::kNorth;
     return leaf_state(facing, world::holds_water_source(state_for_client(at)));
 }
 

@@ -185,7 +185,7 @@ void FeatureRows::Features::decorator(Record& its, ft::TreeDecorator& out) {
         for (usize i = 0; its.good() && i < all.size(); ++i) {
             const std::string_view said = yyjson_is_str(all[i].json) ? text_of(all[i].json) : std::string_view();
             const auto* const at = std::ranges::find(kDirections, said);
-            if (at == std::end(kDirections)) return its.no("Unknown element name:" + std::string(said) + " (directions)"), 0u;
+            if (at == std::end(kDirections)) return its.no("Unknown element name: " + std::string(said) + " (directions)"), 0u;
             packed |= static_cast<u32>(at - kDirections) << 3 * i;
         }
         return packed;
