@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+import gen_boots
 from mcgen import die
 from mobs.cubes import CUBEMOB, SHARED_GOALS
 
@@ -106,12 +107,13 @@ OPERATIONS = {"add_value": 0, "add_multiplied_base": 1, "add_multiplied_total": 
 
 
 def emit(j) -> str:
-    """kArchetypes, kGiven, kTouches and kSwallowed. An item is of one archetype at the most in the jar; what several of them make
+    """kArchetypes, kGiven, kTouches, kPlaces and kSwallowed. An item is of one archetype at the most in the jar; what several of them make
     of one cube (SulfurCube.matchingArchetypes gives all) is a row of its own, which a data pack's reader makes
     (server/packs/read/archetypes.cpp)."""
     names = j.data.entries("sulfur_cube_archetype")
     attributes = {n: e["protocol_id"] for n, e in j.static_regs["minecraft:attribute"]["entries"].items()}
     damage_types = j.data.entries("damage_type")
+    events = {n: e["protocol_id"] for n, e in j.static_regs["minecraft:game_event"]["entries"].items()}
     where = "tools/mcgen/mobs/sulfur_cube.py: "
 
     def sound(name: str) -> int:
@@ -121,8 +123,9 @@ def emit(j) -> str:
 
     given: list[str] = []
     touches: list[str] = []
+    places: list[str] = []
     # (The first is of no block, and of one that is of none: DEFAULT_KNOCKBACK_MODIFIERS, DEFAULT_SOUND_SETTINGS.)
-    rows = [f"    {{0, 0, 0, 0, false, false, 0, 0, {j.cfloat32(0.33)}, {j.cfloat32(0.06)}, "
+    rows = [f"    {{0, 0, 0, 0, 0, 0, false, false, 0, 0, {j.cfloat32(0.33)}, {j.cfloat32(0.06)}, "
             f"{sound('minecraft:entity.sulfur_cube.regular.hit')}, {sound('minecraft:entity.sulfur_cube.regular.push')}, "
             f"{j.cfloat32(0.2)}, {j.cfloat32(0.5)}}},  // nothing\n"]
     of_item: dict[int, int] = {}
@@ -143,9 +146,18 @@ def emit(j) -> str:
         if touch:
             touches.append(f"    {{{damage_types.index(touch['damage_type'])}, {str(touch['attribute_to_source']).lower()}, "
                            f"kAlways, {{{j.cfloat32(float(touch['amount']))}}}}},  // {short}\n")
+        goes = len(places)
+        for effect in it.get("location_based_effects", []):
+            said = where + f"{name}, location_based_effects"
+            if effect["effect"]["type"] != "minecraft:replace_disk" or not isinstance(effect["effect"]["radius"], (int, float)):
+                die(f"{said}: {effect} - a disk of ice alone, as wide as a number says, has code here (server/mobs/mob_sulfur_cube.cpp)")
+            offset, state, event = gen_boots.ice_disk(effect, said, j.game["blocks"], events)
+            places.append(f"    {{{i - 1}, true, {j.cfloat32(float(effect['effect']['radius']))}, "
+                          f"{{{', '.join(map(str, offset))}}}, {state}, {event}}},  // {short}\n")
         knock, heard = it["knockback_modifiers"], it["sound_settings"]
         rows.append(
-            f"    {{{first if len(given) > first else 0}, {burns if touch else 0}, {len(given) - first}, {int(bool(touch))}, "
+            f"    {{{first if len(given) > first else 0}, {burns if touch else 0}, {goes if len(places) > goes else 0}, "
+            f"{len(given) - first}, {int(bool(touch))}, {len(places) - goes}, "
             f"{str(it.get('buoyant', False)).lower()}, {str(bool(blast and blast['causes_fire'])).lower()}, "
             f"{blast['fuse'] if blast else 0}, {blast['power'] if blast else 0}, "
             f"{j.cfloat32(knock['horizontal_power'])}, {j.cfloat32(knock['vertical_power'])}, "
@@ -179,10 +191,23 @@ struct Touch {{
 }};
 inline constexpr Touch kTouches[] = {{
 {''.join(touches)}}};
+// SulfurCubeArchetype.locationBasedEffects, of all of them: which archetype has any, by the registry's number. Those of the jar's are
+// disks of ice, under one that stands on the ground and rides nothing (gen_boots.ice_disk): how wide, where from its feet, of what,
+// and the GameEvent. What a data pack's do is no row: it is run as what an enchantment does (packs::EnchantmentEffects::cubes).
+struct Place {{
+    unsigned short archetype;
+    bool disk;
+    float radius;
+    signed char offset[3];
+    unsigned short state;
+    unsigned char event;
+}};
+inline constexpr Place kPlaces[] = {{
+{''.join(places)}}};
 // SulfurCubeArchetype: what a block makes of the cube that has swallowed it.
 struct Archetype {{
-    unsigned given, touch;     // of kGiven: attribute_modifiers; of kTouches: contact_damage
-    unsigned short given_count, touch_count;
+    unsigned given, touch, place;  // of kGiven: attribute_modifiers; of kTouches: contact_damage; of kPlaces: location_based_effects
+    unsigned short given_count, touch_count, place_count;
     bool buoyant;
     bool causes_fire;          // explosion: ExplosionData
     int fuse, power;           // ...fuse - 0: it does not go off

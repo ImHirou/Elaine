@@ -387,7 +387,7 @@ TEST(Advancements, AnAdvancementIsSentAsItsCodecWritesIt) {
                          layer(pattern::kStripeMiddle, kBlack) + layer(pattern::kHalfHorizontal, kLightGray) +
                          layer(pattern::kCircle, kLightGray) + layer(pattern::kBorder, kBlack) + Bytes{component::kItemName} +
                          translated("block.minecraft.ominous_banner") + Bytes{component::kRarity, 1} +
-                         Bytes{component::kTooltipDisplay, 0, 1, component::kBannerPatterns};
+                         Bytes{component::kTooltipDisplay, 1, 0, 1, component::kBannerPatterns};
     Bytes hero = wire("adventure/hero_of_the_village");
     hero.resize(hero.size() - 8);  // (where it stands goes by a dozen siblings)
     const Bytes challenge = utf("minecraft:adventure/hero_of_the_village") + Bytes{1} +

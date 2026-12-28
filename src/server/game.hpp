@@ -4050,7 +4050,8 @@ class Game {
     bool on_quick_ground(u32 row);
     void tick_boots(u32 row);
     void run_boots(u32 row);
-    void lay_disk(u32 row, const proto::gen::combat::Disk& disk, u32 level);
+    // ReplaceDisk, of ice: under `row`, as far as `reach`, about the block that is `offset` from the one its feet are in.
+    void lay_disk(u32 row, i32 reach, const signed char (&offset)[3], world::BlockState state, u32 event);
     bool freezes_over(proto::BlockPos pos) const;
     void walk_effects(u32 row);
     phys::AttributeValues physics_values(u32 slot) const;

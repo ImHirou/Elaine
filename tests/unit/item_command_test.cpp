@@ -327,7 +327,8 @@ TEST(ItemModifiers, CountAndGoOnFromThere) {
     EXPECT_EQ(made("[{type:set_count,count:-4},{type:set_count,count:5,add:true}]", stone), "stone*5");
     EXPECT_EQ(made("{type:limit_count,limit:{min:2,max:4}}", stone), "stone*4");
     EXPECT_EQ(made("{type:limit_count,limit:{min:12}}", stone), "stone*12");
-    EXPECT_EQ(made("{type:limit_count,limit:{min:10,max:3}}", of("stone", 5)), "stone*3");  // ends that cross: the upper one
+    EXPECT_EQ(made("{type:limit_count,limit:{min:10,max:3}}", of("stone", 5)),
+              "stone*10");  // ends that cross: the lower one (IntLimit)
     EXPECT_EQ(made("{type:set_count,count:{type:constant,value:7}}", stone), "stone*7");
     EXPECT_EQ(made("{type:set_count,count:{type:uniform,min:2,max:5}}", stone, {{3}, {}}), "stone*5");
     EXPECT_EQ(made("{type:set_count,count:{type:binomial,n:4,p:0.5f}}", stone, {{}, {0.1f, 0.6f, 0.2f, 0.9f}}), "stone*2");

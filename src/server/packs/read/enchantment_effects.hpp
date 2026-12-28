@@ -22,4 +22,9 @@ inline constexpr usize kMostClouds = 64;
 std::shared_ptr<const EnchantmentDoes> read_enchantment_effects(const Reading& r, Record& its, bool own, Once& out,
                                                                 std::vector<std::string>& functions, std::string& why);
 
+// `location_based_effects` of the sulfur cube's archetype `its` (EnchantmentEffectComponents.validatedListCodec, of what
+// ENCHANTED_LOCATION has), as the `location_changed` of an enchantment: likewise.
+std::shared_ptr<const EnchantmentDoes> read_location_effects(const Reading& r, Record& its, bool own, Once& out,
+                                                             std::vector<std::string>& functions, std::string& why);
+
 }  // namespace server::packs

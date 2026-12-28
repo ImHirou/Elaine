@@ -19220,12 +19220,12 @@ def a_player_eats(srv: Server):
     settle(a, b)
     assert (b.food, b.saturation) == (20, 2.4000000953674316), (b.food, b.saturation)
     assert b.slots[HOTBAR] == plain("kApple", 2) and using() == 0
-    # The others hear it munch - seven times: six on the way and the last bite - and everyone the bite
-    # that FoodProperties plays, and the burp; the eater hears those two alone from the server.
+    # The others hear it munch - seven times: six on the way and the last bite -, the bite that FoodProperties plays, and the burp,
+    # all of it as a player's; the eater hears nothing of it from the server (Player.playSound: "except this").
     munching = [x for x in a.sounds[heard_a:] if x[0] == EAT]
-    assert len(munching) == 8 and [x[1] for x in munching].count(7) == 7 and munching[-1][1] == 6, munching
-    assert [x[0] for x in a.sounds[heard_a:]][-1] == BURP
-    assert [(x[0], x[1]) for x in b.sounds[heard_b:]] == [(EAT, 6), (BURP, 7)], b.sounds[heard_b:]
+    assert len(munching) == 8 and all(x[1] == 7 for x in munching), munching
+    assert [x[:2] for x in a.sounds[heard_a:]][-1] == (BURP, 7), a.sounds[heard_a:]
+    assert not [x for x in b.sounds[heard_b:] if x[0] in (EAT, BURP)], b.sounds[heard_b:]
     assert ("entity_event", 9) not in log_of(a, idb), "entity event 9 is the eater's own"
     # ---- what can always be eaten is; and what is left of a stew is a bowl, where the stew was
     b.send("set_carried_item", struct.pack(">h", 1))
@@ -46957,8 +46957,8 @@ def a_glass_bottle_is_filled_with_breath_or_water(srv: Server):
 
 @test(gamemode="survival")
 def water_makes_mud_of_dirt(srv: Server):
-    """PotionItem.useOn: a bottle of water used on dirt, coarse dirt or rooted dirt makes mud of it and is an empty bottle; one that is thrown
-    does as well where it is held to a block. Not from below, not on grass or stone, and not with a potion that is something else."""
+    """PotionItem.useOn: a bottle of water used on dirt, coarse dirt or rooted dirt makes mud of it and leaves an empty bottle (its
+    USE_REMAINDER); one that is thrown does as well where it is held to a block, and leaves nothing. Not from below, not on grass or stone, and not with a potion that is something else."""
     a, b, ida, idb = hurt_start(srv)
     b.ignore |= {"block_changed_ack", "block_update", "section_blocks_update"}
     x, y, z = math.floor(SPAWN[0]) + 3, int(SPAWN[1]), math.floor(SPAWN[2])
@@ -46989,8 +46989,7 @@ def water_makes_mud_of_dirt(srv: Server):
     heard, shown_ = len(a.sounds), len(a.particles)
     for slot, block in ((1, "dirt"), (2, "coarse_dirt"), (3, "rooted_dirt")):
         assert held_to(slot, block).get(at) == MUD, block
-    # (The first empty bottle is in the hand; the others go onto it.)
-    assert sum(s_[1] for s_ in server_menu(b) if s_ and s_[0] == I["kGlassBottle"]) == 3, server_menu(b)
+    assert server_menu(b)[37:40] == [plain("kGlassBottle"), None, None], server_menu(b)
     sounds = [s_[0] for s_ in a.sounds[heard:]]
     assert sounds.count(mc.SOUND["kEntityGenericSplash"]) == 3 and sounds.count(mc.SOUND["kItemBottleEmpty"]) == 3, sounds
     assert len([p for p in a.particles[shown_:] if p[0] == mc.PARTICLE["kSplash"]]) == 15, a.particles[shown_:]
