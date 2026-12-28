@@ -302,6 +302,12 @@ bool is_height(const Node& n) {
     const bool gradient = n.op == Op::kGradient || n.op == Op::kGradientRepeat || n.op == Op::kGradientMirror;
     return n.op == Op::kSliceXz || (gradient && n.axis == 1);
 }
+// How many layers of noise a function asks for itself.
+u32 layers_of(const Node& n) {
+    if (n.op != Op::kNoise && n.op != Op::kShiftB && n.op != Op::kShiftedXzNoise && n.op != Op::kShiftedXyzNoise) return 0;
+    return n.noise >= wg::kBlendedNoise ? wg::kBlendedMinLimit + wg::kBlendedMaxLimit + wg::kBlendedMain
+                                        : u32{wg::kNoises[n.noise].layers};
+}
 
 }  // namespace
 
@@ -352,7 +358,8 @@ CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
     least_.resize(nodes), most_.resize(nodes);
     tame_.resize(nodes), noisy_.resize(nodes), bent_.resize(nodes);
     step_of_.assign(nodes, kNone), flat_of_.assign(nodes, kNone);
-    height_of_.assign(nodes, 0), floors_.resize(nodes), walk_.resize(nodes);
+    height_of_[0].assign(nodes, 0), height_of_[1].assign(nodes, 0), floors_.resize(nodes), walk_.resize(nodes),
+        layers_.resize(nodes);
     for (u32 i = 0; i < nodes; ++i) {
         const Node& n = wg::kNodes[i];
         const Bound& its = bounds[i];
@@ -365,10 +372,10 @@ CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
             n.op == Op::kMin || n.op == Op::kMax || std::fabs(n.f0) < kWild;  // (of those two it is a figure of vanilla's)
         bool tame = own, noisy = n.op == Op::kNoise || !at_corners(n.op), bent = false;
         i64 floors = n.op == Op::kInterpolated ? n.i1 : 1;
-        u64 walk = 1;
+        u64 walk = 1, noises_in = layers_of(n);
         each_part(program, i, [&](u32 part) {
             if (part >= i) return;
-            walk += walk_[part];
+            walk += walk_[part], noises_in += layers_[part];
             tame &= least_[part] != -kEndless;
             noisy |= noisy_[part];
             bent |= bent_[part];
@@ -378,21 +385,18 @@ CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
         bent_[i] = bent || (n.op == Op::kContextBound && n.i0 == wg::kContextBeardifier);
         floors_[i] = static_cast<i32>(floors);
         walk_[i] = is_flat(n) || is_height(n) ? 1 : static_cast<u32>(std::min(walk, u64{1} << 30));
+        layers_[i] = static_cast<u32>(std::min(noises_in, u64{1} << 30));
     }
 
-    // The cells: of the size that most of the interpolated functions have, of those that a cell here can be of.
-    u32 sizes[2][2] = {};
+    // The cells: as small as the smallest of the interpolated functions', of those that a cell here can be of. A larger one's
+    // hold some of these each. (Any other is sampled block by block.)
     std::vector<bool> seen(nodes);
-    find_cells(preset.final_density, seen, sizes);
+    find_cells(preset.final_density, seen);
     for (u32 i = 0; i < preset.veins; ++i) {
-        find_cells(wg::kOreVeins[preset.first_vein + i].density, seen, sizes);
-        find_cells(wg::kOreVeins[preset.first_vein + i].richness, seen, sizes);
+        find_cells(wg::kOreVeins[preset.first_vein + i].density, seen);
+        find_cells(wg::kOreVeins[preset.first_vein + i].richness, seen);
     }
-    u32 most = 0;
-    cell_xz = 4, cell_y = 8;
-    for (const i32 xz : {4, 8})
-        for (const i32 y : {8, 4})
-            if (const u32 of = sizes[xz == 8][y == 8]; of > most) most = of, cell_xz = xz, cell_y = y;
+    if (cell_xz == 0) cell_xz = 4, cell_y = 8;
     cell_xz_inv = 1.0f / static_cast<float>(cell_xz), cell_y_inv = 1.0f / static_cast<float>(cell_y);
     DCHECK(height_ % 16 == 0 && 16 % cell_y == 0);  // (NoiseSettings.guardY)
     cells = height_ / cell_y;
@@ -408,14 +412,15 @@ CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
 }
 
 // Which cells the interpolated functions of a function have, as far as no other cells lie over them.
-void CellPlans::find_cells(u32 node, std::vector<bool>& seen, u32 (&sizes)[2][2]) const {
+void CellPlans::find_cells(u32 node, std::vector<bool>& seen) {
     if (seen[node]) return;
     seen[node] = true;
     const Node& n = wg::kNodes[node];
     if (n.op == Op::kInterpolated) {
-        if ((n.i0 == 4 || n.i0 == 8) && (n.i1 == 4 || n.i1 == 8)) ++sizes[n.i0 == 8][n.i1 == 8];
+        if ((n.i0 != 4 && n.i0 != 8) || (n.i1 != 4 && n.i1 != 8) || least_[node] == most_[node]) return;
+        cell_xz = cell_xz == 0 ? n.i0 : std::min(cell_xz, n.i0), cell_y = cell_y == 0 ? n.i1 : std::min(cell_y, n.i1);
     } else if (!is_flat(n) && !is_height(n)) {
-        each_part(Program::in_place(), node, [&](u32 part) { find_cells(part, seen, sizes); });
+        each_part(Program::in_place(), node, [&](u32 part) { find_cells(part, seen); });
     }
 }
 
@@ -424,6 +429,23 @@ bool CellPlans::rests_on_floors(i32 floors) const {
     for (i32 slab = 1; slab < slabs(); ++slab)
         if (floor_mod(min_y_ + slab * kSlab * cell_y, floors) != 0) return false;
     return true;
+}
+
+// How many cells a function takes by themselves in the time that a whole piece of a chunk's cells takes: with a few layers of
+// noise hardly more than a dozen, for most of a cell is then what a question costs, and with two hundred of them half of all
+// there are.
+u32 CellPlans::enough_of(u32 node) const {
+    // (Nanoseconds, about: of a question, of a layer of noise at a place, and of a block that is mixed from the corners around
+    // it.)
+    constexpr double kAsked = 1500, kLayer = 2.5, kMixed = 0.7;
+    const Node& n = wg::kNodes[node];
+    const auto takes = [&](i32 wide, i32 high) {
+        const auto corners = [](i32 blocks, i32 cell) { return static_cast<double>((blocks + cell - 1) / cell + 1); };
+        const double blocks = static_cast<double>(wide) * wide * high, noise = kLayer * layers_[node] + 1;
+        if (n.op != Op::kInterpolated) return kAsked + blocks * noise;
+        return kAsked + corners(wide, n.i0) * corners(wide, n.i0) * corners(high, n.i1) * noise + blocks * kMixed;
+    };
+    return static_cast<u32>(takes(16, std::min(cells, kSlab) * cell_y) / takes(cell_xz, cell_y)) + 1;
 }
 
 // The values of a function of the height: `count` of them, so many blocks apart. Where they stand in `heights`.
@@ -456,6 +478,13 @@ u16 CellPlans::step_of(u32 node) {
     if (n.op == Op::kCache || n.op == Op::kBlendDensity) return step_of_[node] = step_of(n.a);
     if (n.op == Op::kContextBound)
         return n.i0 == wg::kContextBeardifier ? leaf(Leaf::kBeard, node, 0) : (step_of_[node] = step_of(n.a));
+    // (What can be one number alone is that number, however many functions it is made of: packs carry noughts along that an older
+    // version of the game had a use for, interpolated between cells.)
+    if (least_[node] == most_[node]) {
+        const u16 at = leaf(Leaf::kConstant, node, 0);
+        steps[at].f0 = least_[node];
+        return at;
+    }
     if (n.op == Op::kConstant) return leaf(Leaf::kConstant, node, 0);
     if (is_flat(n)) {
         layers.push_back(static_cast<u16>(node));
@@ -470,9 +499,13 @@ u16 CellPlans::step_of(u32 node) {
             }
         return leaf(Leaf::kHeight, node, table);
     }
-    if (n.op == Op::kInterpolated && n.i0 == cell_xz && n.i1 == cell_y) {
+    if (n.op == Op::kInterpolated && (n.i0 == cell_xz || n.i0 == 2 * cell_xz) && (n.i1 == cell_y || n.i1 == 2 * cell_y) &&
+        n.i0 <= 8 && n.i1 <= 8) {
+        const Size size{static_cast<u8>(n.i0 / cell_xz), static_cast<u8>(n.i1 / cell_y)};
         std::vector<bool> seen(std::size(wg::kNodes));
-        find_flats(n.a, seen);
+        find_flats(n.a, seen, size.high);
+        sizes.push_back(size);
+        if (bent_[node]) bent_inputs.push_back(static_cast<u16>(input.size()));
         input.push_back(static_cast<u16>(node));
         looks_.push_back(64 + 4 * static_cast<u32>(std::count(seen.begin(), seen.end(), true)));
         return leaf(Leaf::kInput, node, static_cast<u32>(input.size() - 1));
@@ -480,7 +513,7 @@ u16 CellPlans::step_of(u32 node) {
     // (A slice through what structures add is of the height alone, and of the chunk.)
     if (!at_corners(n.op) || n.op == Op::kNoise || is_height(n)) {
         if (!rests_on_floors(floors_[node])) return why = "its cells lie across one another", kNone;
-        sampled.push_back({static_cast<u16>(node), floors_[node]});
+        sampled.push_back({static_cast<u16>(node), floors_[node], enough_of(node)});
         return leaf(Leaf::kSampled, node, static_cast<u32>(sampled.size() - 1));
     }
     CellStep s;
@@ -508,26 +541,28 @@ u16 CellPlans::step_of(u32 node) {
 
 // What an interpolated function reads that does not depend on the height, or on nothing else; and whether what there is no way
 // for at corners can be sampled there.
-void CellPlans::find_flats(u32 node, std::vector<bool>& seen) {
+void CellPlans::find_flats(u32 node, std::vector<bool>& seen, u32 high) {
     if (seen[node]) return;
     seen[node] = true;
     const Node& n = wg::kNodes[node];
-    if (bent_[node]) return void(why = "a structure bends the corners of its cells");
+    if (bent_[node] && (is_flat(n) || is_height(n))) return void(why = "a structure bends what a square of chunks shares");
     if (is_flat(n)) {
         if (flat_of_[node] == kNone) flat_of_[node] = static_cast<u16>(flat.size()), flat.push_back(static_cast<u16>(node));
         return;
     }
     if (is_height(n)) {
         // (By corners, one more than there are cells. As it is asked for piece by piece: with room for a vector behind it.)
-        if (height_of_[node] == 0)
-            height_of_[node] = height_table(node, cells + 1, cell_y) + 1, heights.resize(heights.size() + 8);
+        if (u32& at = height_of_[high - 1][node]; at == 0) {
+            const i32 y = static_cast<i32>(high) * cell_y;
+            at = height_table(node, height_ / y + 1, y) + 1, heights.resize(heights.size() + 8);
+        }
         return;
     }
     if (!at_corners(n.op)) {
         if (!rests_on_floors(floors_[node])) why = "its cells lie across one another";
         return;
     }
-    each_part(Program::in_place(), node, [&](u32 part) { find_flats(part, seen); });
+    each_part(Program::in_place(), node, [&](u32 part) { find_flats(part, seen, high); });
 }
 
 // ---------------------------------------------------------------------------- corners
@@ -537,6 +572,7 @@ struct CornerGrid::Batch {
     i32 columns;
     const u32* places;  // of each, its place in the square (for what does not depend on the height)
     Columns at;
+    u32 high;  // the input's cells, in the plan's
 };
 
 void CornerGrid::begin(const CellPlans& plans, Sampler& sampler, i32 floor, i32 min_y, i32 cells, i32 chunk_x, i32 chunk_z,
@@ -548,6 +584,7 @@ void CornerGrid::begin(const CellPlans& plans, Sampler& sampler, i32 floor, i32 
     from_ = (min_y - floor) / plans.cell_y;
     chunk_x_ = chunk_x;
     chunk_z_ = chunk_z;
+    bent_ = false;
     around_ = 16 / plans.cell_xz + 1;
     side_ = chunks * (around_ - 1) + 1;
     corners_ = cells + 1;
@@ -569,14 +606,31 @@ void CornerGrid::begin(const CellPlans& plans, Sampler& sampler, i32 floor, i32 
     }
 }
 
-// The corners around a chunk, `places` filled in.
-CornerGrid::Batch CornerGrid::batch(i32 chunk_x, i32 chunk_z, u32* places) const {
-    for (i32 z = 0; z < around_; ++z)
-        for (i32 x = 0; x < around_; ++x) places[x + z * around_] = place(chunk_x, chunk_z, x, z);
-    return {around_ * around_,
+// The corners around an input's cells of a chunk, `places` filled in.
+CornerGrid::Batch CornerGrid::batch(u32 input, i32 chunk_x, i32 chunk_z, u32* places) const {
+    const CellPlans::Size size = plans_->sizes[input];
+    const i32 across = around(input), xz = plans_->cell_xz * size.wide;
+    for (i32 z = 0; z < across; ++z)
+        for (i32 x = 0; x < across; ++x) places[x + z * across] = place(chunk_x, chunk_z, x * size.wide, z * size.wide);
+    return {across * across,
             places,
-            {around_, corners_, around_, chunk_x * 16, min_y_, chunk_z * 16, plans_->cell_xz, plans_->cell_y, plans_->cell_xz,
-             stride_, nullptr}};
+            {across, corners(input), across, chunk_x * 16, min_y_, chunk_z * 16, xz, plans_->cell_y * size.high, xz, stride_,
+             nullptr},
+            size.high};
+}
+
+void CornerGrid::begin_chunk(Sampler& sampler, i32 chunk_x, i32 chunk_z, bool bent) {
+    sampler_ = &sampler;
+    if (LIKELY(plans_->bent_inputs.empty())) return;
+    if (bent_) forget_bent(bent_x_, bent_z_);
+    bent_ = bent, bent_x_ = chunk_x, bent_z_ = chunk_z;
+    if (bent_) forget_bent(chunk_x, chunk_z);
+}
+
+void CornerGrid::forget_bent(i32 chunk_x, i32 chunk_z) {
+    for (const u16 input : plans_->bent_inputs)
+        for (i32 z = 0; z < around_; ++z)
+            for (i32 x = 0; x < around_; ++x) have_[input][place(chunk_x, chunk_z, x, z)] = 0;
 }
 
 void CornerGrid::forget(u32 input) {
@@ -586,10 +640,10 @@ void CornerGrid::forget(u32 input) {
 
 void CornerGrid::want(u32 input, i32 chunk_x, i32 chunk_z, const u64* need) {
     // A noise is computed for eight corners at a time, so eight are what is asked for.
-    const u64 whole = low_bits(corners_);
     u64 missing[kMostAround * kMostAround];
     u32 places[kMostAround * kMostAround];
-    Batch b = batch(chunk_x, chunk_z, places);
+    Batch b = batch(input, chunk_x, chunk_z, places);
+    const u64 whole = low_bits(b.at.size_y);
     u64 any = 0;
     for (i32 c = 0; c < b.columns; ++c) any |= missing[c] = whole_vectors(need[c]) & whole & ~have_[input][places[c]];
     if (any == 0) return;
@@ -611,7 +665,7 @@ void CornerGrid::want(u32 input, i32 chunk_x, i32 chunk_z, const u64* need) {
 
 void CornerGrid::limits(u32 input, i32 chunk_x, i32 chunk_z, const u64* need, float* least, float* most) {
     u32 places[kMostAround * kMostAround];
-    Batch b = batch(chunk_x, chunk_z, places);
+    Batch b = batch(input, chunk_x, chunk_z, places);
     forget(input);
     const Scratch::Mark mark = scratch_.mark();
     limit(wg::kNodes[plans_->input[input]].a, need, least, most, b);
@@ -648,14 +702,14 @@ void CornerGrid::sample(u32 node, const u64* need, float* out, const Batch& b) {
     for (i32 c = 0; c < b.columns; ++c) some |= need[c];
     if (some == 0) return;
     const i32 low = plans_->floors(node) == 1 ? std::countr_zero(some) : 0,
-              high = std::min(63 - std::countl_zero(some), corners_ - 1);
-    const Volume v{around_,    high - low + 1,  around_,        b.at.min_x,     min_y_ + low * plans_->cell_y,
-                   b.at.min_z, plans_->cell_xz, plans_->cell_y, plans_->cell_xz};
+              high = std::min(63 - std::countl_zero(some), b.at.size_y - 1), around = b.at.size_x;
+    const Volume v{around,     high - low + 1, around,      b.at.min_x, min_y_ + low * b.at.step_y,
+                   b.at.min_z, b.at.step_x,    b.at.step_y, b.at.step_z};
     const Scratch::Mark mark = scratch_.mark();
     float* const got = scratch_.take(v.size());
     sampler_->volume(node, got, v);
     for (i32 c = 0; c < b.columns; ++c)
-        std::copy_n(got + v.index(c % around_, 0, c / around_), v.size_y, out + static_cast<usize>(c) * stride_ + low);
+        std::copy_n(got + v.index(c % around, 0, c / around), v.size_y, out + static_cast<usize>(c) * stride_ + low);
     scratch_.release(mark);
 }
 
@@ -681,7 +735,7 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
         return each([&](usize at, i32 c, u32) { store(out + at, all(flat[b.places[c]])); });
     }
     if (is_height(n)) {
-        const float* const column = plans_->corner_heights(node) + from_;
+        const float* const column = plans_->corner_heights(node, b.high) + from_ / static_cast<i32>(b.high);
         return each([&](usize at, i32, u32 which) { store(out + at, load(column + which * 8)); });
     }
     const Scratch::Mark mark = scratch_.mark();
@@ -689,6 +743,11 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
     switch (n.op) {
         case Op::kConstant: each([&](usize at, i32, u32) { store(out + at, all(n.f0)); }); break;
         case Op::kContextBound:
+            if (n.i0 == wg::kContextBeardifier && bent_)
+                sample(node, need, out, b);
+            else
+                eval(n.a, need, out, b);
+            break;
         case Op::kBlendDensity: eval(n.a, need, out, b); break;
         case Op::kNoise: {
             each([&](usize at, i32, u32) { store(out + at, _mm256_setzero_ps()); });
@@ -708,7 +767,7 @@ void CornerGrid::eval(u32 node, const u64* need, float* out, Batch& b) {
             // (Eight at a time, as noise is computed: whoever asks next asks for the others of them.)
             u64 missing[kMost];
             for (i32 c = 0; c < b.columns; ++c)
-                missing[c] = whole_vectors(need[c] & ~have[static_cast<usize>(c)]) & low_bits(corners_);
+                missing[c] = whole_vectors(need[c] & ~have[static_cast<usize>(c)]) & low_bits(b.at.size_y);
             if (some(missing)) {
                 float* got = buffer();
                 eval(n.a, missing, got, b);
@@ -913,6 +972,7 @@ void CornerGrid::limit(u32 node, const u64* need, float* least, float* most, Bat
         });
     }
     const auto first = [&](usize at) { return Span{load(least + at), load(most + at)}; };
+    // (What structures add has no noise in it: it is worked out, above.)
     if (n.op == Op::kCache || n.op == Op::kBlendDensity || n.op == Op::kContextBound) return limit(n.a, need, least, most, b);
     if (!plans_->tame(node)) return each([&](usize) { return wide(node); });
     if (has_span(n.op)) {
@@ -1027,13 +1087,17 @@ const ChunkCells::Layer& ChunkCells::layer(u32 which) {
     return l;
 }
 
-// The corners around some cells.
-void ChunkCells::corners_of(const u64* cells, u64* corners) const {
-    const i32 around = grid_->around();
+// The corners around some cells: those of an input's own cells that they lie in.
+void ChunkCells::corners_of(u32 input, const u64* cells, u64* corners) const {
+    const CellPlans::Size size = plans_->sizes[input];
+    const i32 around = grid_->around(input);
     std::fill_n(corners, around * around, u64{0});
-    for (i32 z = 0; z < across_; ++z)
-        for (i32 x = 0; x < across_; ++x) {
-            const u64 mine = cells[x + z * across_], both = mine | mine << 1;
+    for (i32 cz = 0; cz < across_; ++cz)
+        for (i32 cx = 0; cx < across_; ++cx) {
+            const i32 x = cx / size.wide, z = cz / size.wide;
+            u64 mine = cells[cx + cz * across_];
+            if (UNLIKELY(size.high == 2)) mine = _pext_u64(mine | mine >> 1, 0x5555555555555555ull);
+            const u64 both = mine | mine << 1;
             for (const i32 to : {x + z * around, x + 1 + z * around, x + (z + 1) * around, x + 1 + (z + 1) * around})
                 corners[to] |= both;
         }
@@ -1059,9 +1123,10 @@ ALWAYS_INLINE void write(ChunkCells::Bounds& to, i32 i, const Span& span, u64 mi
 // the frame of every step that reads others, one within the other.)
 [[gnu::noinline]] void ChunkCells::bound_input(u32 input, const u64* missing, const u64* kept, Bounds* out) {
     constexpr i32 kMost = CornerGrid::kMostAround * CornerGrid::kMostAround;
-    const i32 around = grid_->around();
+    const CellPlans::Size size = plans_->sizes[input];
+    const i32 around = grid_->around(input);
     u64 corners[kMost];
-    corners_of(missing, corners);
+    corners_of(input, missing, corners);
     float can_be_least[kMost * Columns::kHeights + 8], can_be_most[kMost * Columns::kHeights + 8];
     if (by_limits_)
         grid_->limits(input, chunk_x_, chunk_z_, corners, can_be_least, can_be_most);
@@ -1075,14 +1140,20 @@ ALWAYS_INLINE void write(ChunkCells::Bounds& to, i32 i, const Span& span, u64 mi
     // units in the last place: three times `p0 + alpha * (p1 - p0)`, then a step added up to seven times.
     for (i32 c = 0; c < columns_; ++c)
         for (u32 v = vectors_of(missing[c]); v; v &= v - 1) {
-            const i32 i = std::countr_zero(v) * 8, x = c % across_, z = c / across_;
+            const i32 i = std::countr_zero(v) * 8, x = c % across_ / size.wide, z = c / across_ / size.wide;
+            // Of the column of an input's cells eight of the plan's from the i-th on lie in: what is at the foot of each, or its
+            // head.
+            const auto of = [&](const float* corner) {
+                if (LIKELY(size.high == 1)) return load(corner + i);
+                return _mm256_permutevar8x32_ps(load(corner + i / 2), _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3));
+            };
             __m256 least = all(1e30f), most = all(-1e30f);
             for (const i32 to : {0, 1, 2, 3}) {
-                const float *low = column(can_be_least, x + (to & 1), z + (to >> 1)) + i,
-                            *high = column(can_be_most, x + (to & 1), z + (to >> 1)) + i;
+                const float *low = column(can_be_least, x + (to & 1), z + (to >> 1)),
+                            *high = column(can_be_most, x + (to & 1), z + (to >> 1));
                 // (A column has a corner more than it has cells.)
-                least = _mm256_min_ps(least, _mm256_min_ps(load(low), load(low + 1)));
-                most = _mm256_max_ps(most, _mm256_max_ps(load(high), load(high + 1)));
+                least = _mm256_min_ps(least, _mm256_min_ps(of(low), of(low + 1)));
+                most = _mm256_max_ps(most, _mm256_max_ps(of(high), of(high + 1)));
             }
             const __m256 room = _mm256_mul_ps(_mm256_add_ps(absolute(least), absolute(most)), all(1e-5f));
             write(out[c], i, {_mm256_sub_ps(least, room), _mm256_add_ps(most, room)}, missing[c], kept[c]);
@@ -1315,7 +1386,7 @@ const float* ChunkCells::work_out(u32 at, i32 column, i32 cell) {
             if (s.by_make || !(known_[at].of[column] >> cell & 1)) {
                 u64 need[kMostColumns] = {}, corners[CornerGrid::kMostAround * CornerGrid::kMostAround];
                 need[column] = u64{1} << cell;
-                corners_of(need, corners);
+                corners_of(s.which, need, corners);
                 grid_->want(s.which, chunk_x_, chunk_z_, corners);
             }
             interpolate(s.which, column, cell, out);
@@ -1438,8 +1509,8 @@ const float* ChunkCells::work_out(u32 at, i32 column, i32 cell) {
     }
 }
 
-// A function there is no other way for: its volume over the cell - or, once a quarter of the cells have asked, over all of them,
-// which is what vanilla does and not much dearer.
+// A function there is no other way for: its volume over the cell - or, once enough of them have asked, over all of them, which is
+// what vanilla does.
 void ChunkCells::sample(const Step& s, i32 column, i32 cell, float* out) {
     const CellPlans::Sampled& its = plans_->sampled[s.which];
     const i32 xz = plans_->cell_xz, ys = plans_->cell_y, x0 = column % across_ * xz, z0 = column / across_ * xz;
@@ -1450,7 +1521,7 @@ void ChunkCells::sample(const Step& s, i32 column, i32 cell, float* out) {
     i32 up;
     Scratch& scratch = sampler_->scratch();
     const Scratch::Mark mark = scratch.mark();
-    if (whole.known || its.floors > kFarFloors || ++whole.asked > static_cast<u32>(columns_ * cells_) / 4) {
+    if (whole.known || its.floors > kFarFloors || ++whole.asked > its.enough) {
         v = {16, cells_ * ys, 16, chunk_x_ * 16, grid_->min_y(), chunk_z_ * 16};
         if (!whole.known) {
             whole.values.resize(v.size());
@@ -1473,32 +1544,41 @@ void ChunkCells::sample(const Step& s, i32 column, i32 cell, float* out) {
 }
 
 // InterpolatedFunction.Sampler.fillCell: from the eight corners along z, along x, and up each column in equal steps, each
-// the one before plus the step.
+// the one before plus the step. (A cell of the plan's may be a part of the input's: then it is that part of what fills it.)
 void ChunkCells::interpolate(u32 input, i32 column, i32 cell, float* out) const {
-    const i32 xz = plans_->cell_xz, x = column % across_, z = column / across_;
-    const float* p00 = grid_->column(input, chunk_x_, chunk_z_, x, z) + cell;
-    const float* p10 = grid_->column(input, chunk_x_, chunk_z_, x + 1, z) + cell;
-    const float* p01 = grid_->column(input, chunk_x_, chunk_z_, x, z + 1) + cell;
-    const float* p11 = grid_->column(input, chunk_x_, chunk_z_, x + 1, z + 1) + cell;
+    const CellPlans::Size size = plans_->sizes[input];
+    const i32 xz = plans_->cell_xz, ys = plans_->cell_y, wide = size.wide, high = size.high;
+    const i32 cx = column % across_, cz = column / across_, x = cx / wide, z = cz / wide, y = cell / high;
+    const float* p00 = grid_->column(input, chunk_x_, chunk_z_, x, z) + y;
+    const float* p10 = grid_->column(input, chunk_x_, chunk_z_, x + 1, z) + y;
+    const float* p01 = grid_->column(input, chunk_x_, chunk_z_, x, z + 1) + y;
+    const float* p11 = grid_->column(input, chunk_x_, chunk_z_, x + 1, z + 1) + y;
     const i32 layer = xz * xz;
+    // Where in its own cell this one begins; and what a block is of that.
+    const __m256i in_x = _mm256_set1_epi32(cx % wide * xz), in_z = _mm256_set1_epi32(cz % wide * xz);
+    const i32 under = cell % high * ys;
+    const __m256 xz_inv = all(plans_->cell_xz_inv / static_cast<float>(wide)),
+                 y_inv = all(plans_->cell_y_inv / static_cast<float>(high));
     // Eight blocks of a layer at a time: two rows of four, or one of eight.
     for (i32 strip = 0; strip < layer; strip += 8) {
         const __m256i lane = _mm256_add_epi32(_mm256_set1_epi32(strip), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
         const __m256i shift = _mm256_set1_epi32(xz == 4 ? 2 : 3);
-        const __m256 alpha_x =
-            _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(lane, _mm256_set1_epi32(xz - 1))), all(plans_->cell_xz_inv));
-        const __m256 alpha_z = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_srlv_epi32(lane, shift)), all(plans_->cell_xz_inv));
+        const __m256i at_x = _mm256_add_epi32(_mm256_and_si256(lane, _mm256_set1_epi32(xz - 1)), in_x);
+        const __m256i at_z = _mm256_add_epi32(_mm256_srlv_epi32(lane, shift), in_z);
+        const __m256 alpha_x = _mm256_mul_ps(_mm256_cvtepi32_ps(at_x), xz_inv),
+                     alpha_z = _mm256_mul_ps(_mm256_cvtepi32_ps(at_z), xz_inv);
         const auto mix = [](__m256 alpha, __m256 a, __m256 b) {
             return _mm256_add_ps(a, _mm256_mul_ps(alpha, _mm256_sub_ps(b, a)));
         };
         const auto level = [&](i32 up) {
             return mix(alpha_x, mix(alpha_z, all(p00[up]), all(p01[up])), mix(alpha_z, all(p10[up]), all(p11[up])));
         };
-        const __m256 low = level(0), high = level(1);
-        const __m256 step = _mm256_mul_ps(_mm256_sub_ps(high, low), all(plans_->cell_y_inv));
-        __m256 v = low;
+        const __m256 foot = level(0), head = level(1);
+        const __m256 step = _mm256_mul_ps(_mm256_sub_ps(head, foot), y_inv);
+        __m256 v = foot;
+        for (i32 i = 0; i < under; ++i) v = _mm256_add_ps(v, step);
         float* to = out + strip;
-        for (i32 y = 0; y < plans_->cell_y; y += 4, to += 4 * layer) {  // (a cell is four high, or eight)
+        for (i32 i = 0; i < ys; i += 4, to += 4 * layer) {  // (a cell is four high, or eight)
             store(to, v), v = _mm256_add_ps(v, step);
             store(to + layer, v), v = _mm256_add_ps(v, step);
             store(to + 2 * layer, v), v = _mm256_add_ps(v, step);

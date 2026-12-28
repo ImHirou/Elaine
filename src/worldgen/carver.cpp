@@ -541,7 +541,7 @@ void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes
             bool has_grass = false;
             i32 air_from = 0, cell_floor = INT32_MAX;
             for (i32 y = std::min(top, terrain.max_y()); y >= bottom; --y) {
-                if (UNLIKELY(y > noise_top) && y <= aquifer.skips_above()) continue;
+                if (UNLIKELY(y > noise_top) && y <= aquifer.vanilla_skips_above()) continue;
                 if (y < cell_floor) {
                     air_from = aquifer.air_from(min_x + x, y, min_z + z);
                     cell_floor = Aquifer::cell_floor(y);

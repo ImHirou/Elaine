@@ -374,6 +374,7 @@ void TerrainArea::begin_chunk(const NoiseWorld& world, Sampler& sampler, i32 x, 
             beard->add_parts(parts, min_x, min_y + lowest * ys, min_z, high, bend);
             s.beard.first = lowest, s.beard.added = bend;
         }
+        s.corners.begin_chunk(sampler, x, z, beard != nullptr);
         s.cells.begin(plans, s.corners, sampler, world.min_y(), x, z, highest >= lowest ? &s.beard : nullptr);
     }
 }

@@ -90,6 +90,31 @@ class Twins {
         }
     }
 
+    // Chunks of a square, that are made from what they share (TerrainArea), each with other structures about it or with none: the
+    // ones that each is by itself.
+    void expect_same_square(std::mt19937& random, i32 cx, i32 cz, i32 side) {
+        const NoiseWorld& world = *of_[0];
+        if (world.height() <= 0) return;
+        const u32 sections = world.level_sections();
+        std::vector<u16> own(sections * 64);
+        Sampler climate(world.noises()), sampler[2] = {Sampler(of_[0]->noises()), Sampler(of_[1]->noises())};
+        TerrainArea area;
+        area.begin(world, sampler[0], cx, cz, side);
+        for (i32 i = 0; i < side * side; ++i) {
+            const i32 x = cx + i % side, z = cz + i / side;
+            const Beard beard = some_beard(random, x, z);
+            const bool bent = i % 2 == 0;  // (every other one, so that each has a neighbour of the other kind made before it)
+            fill_biome_grid(climate, world.generation(), x, z, world.level_min_y(), sections, *grid_[0], own.data());
+            for (u32 k = 0; k < 2; ++k) {
+                made_[k]->begin(*of_[k], x, z);
+                NoiseChunk chunk(*of_[k], sampler[k], x, z, bent ? &beard : nullptr, k == 0 ? &area : nullptr);
+                fill_from_noise(chunk, *made_[k]);
+                build_surface(*of_[k], chunk, *grid_[0], *made_[k]);
+            }
+            ASSERT_NO_FATAL_FAILURE(expect_same(*made_[0], *made_[1])) << "chunk " << i << " of a square";
+        }
+    }
+
   private:
     const NoiseWorld* of_[2];
     std::unique_ptr<Terrain> made_[2], filled_[2] = {std::make_unique<Terrain>(), std::make_unique<Terrain>()},

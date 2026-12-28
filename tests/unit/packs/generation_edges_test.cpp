@@ -119,6 +119,7 @@ struct GenerationEdges : PackNumbers {
                 twins.expect_same_chunk(random, cx, cz, e.bent);
                 if (HasFailure()) ADD_FAILURE() << "in chunk " << cx << ", " << cz;
             }
+            if (e.bent && !HasFailure()) twins.expect_same_square(random, -3, -3, 3), twins.expect_same_square(random, 40, -7, 4);
         }
     }
 };
@@ -173,6 +174,20 @@ TEST_F(GenerationEdges, APillarMayStandOverTheNoise) {
     hold(edges);
 }
 
+// ...and a cave may be dug through it: where vanilla's aquifer has no answer over the noise (it ends the server) the block stays,
+// up to the height that vanilla asks it no more, whichever way the chunk is made.
+TEST_F(GenerationEdges, APillarOverTheNoiseIsDugAlike) {
+    Edge e{"caves through pillars over the noise"};
+    e.its.noise = R"({"min_y":-64,"height":128})";
+    e.its.source = R"({"type":"fixed","biome":"eroded_badlands"})";
+    e.its.density = cells(of_two("add", noise("cave_cheese"), slope(0, 90, 1.0, -0.5))), e.its.level = "35", e.its.sea = 61;
+    e.its.aquifers =
+        aquifers(noise("aquifer_barrier"), noise("aquifer_fluid_level_floodedness"), noise("aquifer_fluid_level_spread"), "35");
+    e.its.rule = where(kOverTheLevel, "terracotta");
+    e.chunks = 150;
+    hold({e}, 0, 256);
+}
+
 // ...and its blocks are in none of the volumes that the veins were asked for: each is asked about by itself, and what a cache has
 // of it then is what somebody else asked that cache for.
 TEST_F(GenerationEdges, AVeinOfAPillarIsAskedAboutByItself) {
@@ -199,7 +214,12 @@ TEST_F(GenerationEdges, WhatStructuresAddIsAChunksOwn) {
     Edge column{"a column of what they add"};
     column.its.density = of_two("add", ground, slice("x", 5, slice("z", 5, kBeard)));
     column.bent = true, column.reach = 0, column.chunks = 8;
-    std::vector<Edge> edges{column};
+    // (And added within cells, whose corners a chunk's neighbours have as well, with other structures about them: as
+    // terralith's.)
+    Edge corners{"what they add at the corners of cells"};
+    corners.its.density = cells(of_two("add", of_two("add", noise("cave_cheese"), slope(-64, 100, 0.3, -0.5)), kBeard));
+    corners.bent = true, corners.reach = 0;
+    std::vector<Edge> edges{column, corners};
     for (u32 which = 0; which < 4; ++which) {
         Edge e{"aquifers by what they add", {}, false, true};
         const std::string bent = of_two("mul", "20", kBeard);
@@ -261,6 +281,51 @@ TEST_F(GenerationEdges, ACellMayBeAsHighAsTheWorld) {
         choice(cells(of_two("add", slope(0, 384, 1, 1 + rise), flat), 4, 384), "-1", number(1 + rise + 2.1e-5), "1", "-1");
     e.chunks = 1;
     hold({e}, 0, 384);
+}
+
+// The cells of a world are as small as the smallest that a function of it is interpolated in, and a larger one's hold some of
+// those: a part of a cell is what fills that part of the whole one, each block of it by as many steps from its foot.
+TEST_F(GenerationEdges, CellsMayLieWithinLargerOnes) {
+    std::vector<Edge> edges;
+    const auto part = [&](const char* of, double scale, i32 xz, i32 y) {
+        return cells(of_two("mul", "0.37", noise(of, scale, 1.3 * scale)), xz, y);
+    };
+    static constexpr i32 kSizes[][2] = {{4, 4}, {4, 8}, {8, 4}, {8, 8}};
+    for (u32 which = 0; which < 4; ++which) {
+        Edge e{"cells within cells"};
+        std::string all = slope(-64, 160, 0.7, -0.7);
+        // (Each of the four sizes left out once: then the smallest there is is another.)
+        for (u32 i = 0; i < 4; ++i)
+            if (i != which)
+                all = of_two("add", all, part(i % 2 ? "cave_cheese" : "cave_layer", 1.0 + i, kSizes[i][0], kSizes[i][1]));
+        e.its.density = choice(all, "-0.1", "0.1", part("cave_entrance", 2, 8, 8), all);
+        e.its.level = "90";
+        e.its.rule = in_turn({where(kOverTheLevel, "dirt"), vein("tuff", of_two("add", "0.1", part("ore_veininess", 1, 4, 8)))});
+        e.its.aquifers = aquifers(noise("aquifer_barrier"), noise("aquifer_fluid_level_floodedness"),
+                                  noise("aquifer_fluid_level_spread"), "90");
+        e.bent = true;
+        edges.push_back(e);
+    }
+    // (What structures add at the corners of larger ones; and cells of a size that has no way of its own.)
+    Edge bent = edges[0];
+    bent.what = "larger cells that structures bend";
+    bent.its.density =
+        of_two("add", cells(of_two("add", of_two("add", noise("cave_cheese"), slope(-64, 100, 0.3, -0.5)), kBeard), 8, 8),
+               part("cave_layer", 1, 4, 4));
+    bent.reach = 0;
+    edges.push_back(bent);
+    Edge other = edges[0];
+    other.what = "cells of sixteen blocks among them";
+    other.its.density = of_two("add", part("cave_layer", 3, 16, 2), other.its.density);
+    edges.push_back(other);
+    hold(edges);
+    Worlds worlds(*this, {});
+    std::string why;
+    const u32 preset = worlds.add(edges[1].its.json(), -64, 384, why), sampled = worlds.add(edges[5].its.json(), -64, 384, why);
+    worlds.put();
+    EXPECT_TRUE(worldgen::NoiseWorld(7, preset).cells().sampled.empty());
+    EXPECT_EQ(worldgen::NoiseWorld(7, preset).cells().cell_xz, 4);
+    EXPECT_FALSE(worldgen::NoiseWorld(7, sampled).cells().sampled.empty());
 }
 
 // Which sign a nought has is no matter, as long as nobody divides by it: such a world goes the plain way.
