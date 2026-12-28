@@ -81,6 +81,16 @@ def _worlds_join(w: _PacksWorld, **args) -> tuple:
     return a, joined
 
 
+def _worlds_refused(w: _PacksWorld, **args) -> str:
+    """What a server says that does not start."""
+    try:
+        w.start(**args)
+    except RuntimeError as e:
+        w.srv = None
+        return str(e)
+    raise AssertionError(f"it has started with {args}")
+
+
 @test()
 def worlds_a_packs_dimensions_are_there():
     """Three dimensions of a pack - layers, nothing, every state there is -: the login names them behind the world's own, a thread runs each, a line
@@ -395,15 +405,10 @@ def worlds_the_settings_of_a_flat_one_are_read_as_vanilla_writes_them():
                     + "\nlevel-type=minecraft\\:flat\nmotd=A \\u00A7cred\\u00A7r one\n")
     try:
         with _PacksWorld() as w:
-            for wrong, why in (("{layers", "is no JSON object"), ("3;minecraft:bedrock,2*minecraft:dirt;1", "is no JSON object"), ("[]", "is no JSON object")):
+            for wrong in ("{layers", "3;minecraft:bedrock,2*minecraft:dirt;1", "[]"):
                 written(wrong)
-                try:
-                    w.start(config=path, level_type=None)
-                except RuntimeError as e:
-                    w.srv = None
-                    assert "generator-settings" in str(e) and why in str(e), e
-                else:
-                    raise AssertionError(f"it has started with {wrong}")
+                said = _worlds_refused(w, config=path, level_type=None)
+                assert "generator-settings is no JSON object" in said, said
                 assert not os.path.exists(os.path.join(w.path, "world.json")), wrong
             written(json.dumps(says))
             assert os.path.getsize(path) > 8000
@@ -463,3 +468,79 @@ def worlds_a_new_world_is_of_the_preset_that_is_named():
         assert joined["login"]["dimensions"] == [DIMS_OVERWORLD, DIMS_NETHER, DIMS_END] and joined["login"]["is_flat"], joined["login"]
         assert {a.block_at((3, y, 5)) for y in range(-64, -61)} == {B["kTuff"]} and _worlds_biomes(a, joined, (0, 0)) == {"minecraft:taiga"}
         a.close()
+
+
+@test()
+def worlds_what_a_world_is_made_of_is_settled_as_it_is_made():
+    """What generator-settings says is read though a pack's dimension/overworld.json is ahead of it: what is wrong in it is said while the world is made, and
+    is no reason not to start on the day the pack goes. A pack that says `flat` anew with the ground of the normal one makes a world of that. And a
+    world.json that has lost what it says of the dimensions, or of the numbers of what packs brought, is not opened: other ground would lie beside what is there."""
+    B = mc.BLOCK
+    kept = lambda w: os.path.join(w.path, "world.json")                          # noqa: E731
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {"minecraft/dimension/overworld.json": _worlds_flat([(2, "gold_block")], "minecraft:desert")})
+        a, joined = _worlds_join(w, generator_settings=json.dumps({"biome": "minecraft:desert"}))
+        assert a.block_at((3, -63, 5)) == B["kGoldBlock"] and joined["login"]["is_flat"], joined["login"]
+        a.close()
+        log = w.stop()
+        assert re.search("ERROR.*generator-settings: .*No key layers", log), log
+        shutil.rmtree(os.path.join(w.path, "datapacks", "p"))
+        a, joined = _worlds_join(w)
+        assert [a.block_at((3, y, 5)) for y in range(-64, -59)] == [B["kBedrock"], B["kDirt"], B["kDirt"], B["kGrassBlock"], AIR]
+        a.close()
+    with _PacksWorld() as w:
+        normal = _worlds_noise("minecraft:overworld", "minecraft:overworld", {"type": "minecraft:multi_noise", "preset": "minecraft:overworld"})
+        _ground_pack(w.path, "p", {"minecraft/worldgen/world_preset/flat.json": {"dimensions": {
+            DIMS_OVERWORLD: normal, "x:moon": _worlds_flat([(2, "end_stone")], "minecraft:the_end")}}})
+        a, joined = _worlds_join(w, level_type=":flat", level_seed="1")
+        assert joined["login"]["dimensions"] == [DIMS_OVERWORLD, "x:moon"] and not joined["login"]["is_flat"], joined["login"]
+        a.close()
+        w.stop()
+        with open(kept(w)) as f:
+            whole = json.load(f)
+        assert whole["format"] == 3 and whole["dimensions"][DIMS_OVERWORLD] == "generator" and whole["generator"]["type"] == "noise", whole
+        lost = {"registries": "does not say which", "dimensions": "is not what this server writes"}
+        for what, why in [*lost.items(), (DIMS_OVERWORLD, lost["dimensions"])]:
+            less = json.loads(json.dumps(whole))
+            del (less if what in lost else less["dimensions"])[what]
+            with open(kept(w), "w") as f:
+                json.dump(less, f)
+            said = _worlds_refused(w)
+            assert why in said, said
+            with open(kept(w)) as f:
+                assert json.load(f) == less, "it has written what it does not open"
+
+
+@test()
+def worlds_a_vanilla_world_of_a_preset_is_taken_over():
+    """An import takes the dimensions that a world was made with (world_gen_settings.dat, WorldDimensions.CODEC): x:moon is in no pack, only there; the nether is
+    of layers; and an end is not named, so there is none. What lies in their regions is there, and beyond it each goes on as it was made; so too at the next
+    start, out of this server's own files."""
+    import gzip
+    B = mc.BLOCK
+    has = [DIMS_OVERWORLD, DIMS_NETHER, "x:moon"]
+
+    def flat(of: str, block: str, biome: str) -> dict:
+        its = _worlds_flat([(1, "minecraft:bedrock"), (2, block)], biome, of)
+        its["generator"]["settings"].update(features=mc.Byte(0), lakes=mc.Byte(0))
+        return its
+    with _PacksWorld() as w:
+        anvil_world(w.path)
+        with open(os.path.join(w.path, "data", "minecraft", "world_gen_settings.dat"), "wb") as f:
+            f.write(gzip.compress(anvil_named({"DataVersion": mc.META["world_version"], "data": {"seed": mc.Long(42), "generate_structures": mc.Byte(1), "dimensions": {
+                DIMS_OVERWORLD: flat(DIMS_OVERWORLD, "minecraft:sandstone", "minecraft:desert"),
+                DIMS_NETHER: flat(DIMS_NETHER, "minecraft:netherrack", "minecraft:crimson_forest"),
+                "x:moon": flat(DIMS_OVERWORLD, "minecraft:end_stone", "minecraft:the_end")}}})))
+        anvil_region(os.path.join(w.path, "dimensions", "x", "moon", "region", "r.0.0.mca"),
+                     {(x, z): anvil_chunk(x, z, ground="minecraft:gold_block") for x in range(2) for z in range(2)})
+        for start in ("taken over", "its own"):
+            a, joined = _worlds_join(w)
+            assert joined["login"]["dimensions"] == has and joined["login"]["is_flat"], (start, joined["login"])
+            _worlds_goes(a, "x:moon", 8.5, -59.0, 8.5)
+            assert [a.block_at((8, y, 8)) for y in (-64, -63, -62, -61, -60)] == [B["kBedrock"], *[B["kGoldBlock"]] * 3, AIR], start      # (what was there)
+            assert [a.block_at((-3, y, 8)) for y in (-64, -63, -62, -61)] == [B["kBedrock"], *[B["kEndStone"]] * 2, AIR], start           # (what is made)
+            _worlds_goes(a, DIMS_NETHER, 0.5, 5.0, 0.5)
+            assert [a.block_at((0, y, 0)) for y in range(4)] == [B["kBedrock"], *[B["kNetherrack"]] * 2, AIR], start
+            assert said_one(a, f"execute in {DIMS_END} run list") == failure(tr("argument.dimension.invalid", DIMS_END))
+            a.close()
+            w.stop()

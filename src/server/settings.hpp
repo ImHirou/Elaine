@@ -71,6 +71,8 @@ struct Settings {
     // `minecraft:flat`, `minecraft:amplified`... or `minecraft:normal` (the overworld's terrain with everything its
     // biomes put into it: src/worldgen), which is the default, as it is vanilla's.
     std::string level_type = "minecraft:normal";
+    // ...in full, "minecraft:flat" of `flat` and of `:flat` (Identifier.tryParse); "": it is no identifier.
+    std::string preset() const;
     // generator-settings: of a flat one what it is of (FlatLevelGeneratorSettings' JSON: `{"layers": [...], "biome": ...}`); of
     // any other nothing.
     std::string generator_settings;

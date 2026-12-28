@@ -59,7 +59,8 @@ Its `generator` says what makes the world where the files have nothing: the over
 noise, or void), `structures` - the list the world was made with, the nether's and the end's among them - and
 `nether_and_end`: the nether and the end have their terrain. Absent, they are the void - a world from before they were
 made here, an imported one, one made with `generate-nether-and-end=false` - and stay it: nothing turns it on for a
-world that is there, whose chunks would end at a wall of what came later.
+world that is there, whose chunks would end at a wall of what came later. **Of a world that has `dimensions` those are ahead of
+it** (format 3: `data-packs.md`, "Dimensions"; an imported flat world is one).
 
 **What is of a dimension that the server leaves out** (`dimensions.nether`, `dimensions.end`) nobody opens, and it stays as it is: its directory; what
 `world.json` has of it, which the hub writes again as it read it (`time.games`, `world_border`; the world's spawn, if that lies there:

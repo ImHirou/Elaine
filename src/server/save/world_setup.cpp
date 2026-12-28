@@ -28,26 +28,26 @@ i64 random_seed() {
     return static_cast<i64>(static_cast<u64>(device()) << 32 | device());
 }
 
-// What generates a world that is made new: `level-type`, a world preset by name
-// (DedicatedServerProperties.WorldDimensionData.create).
-bool new_generator(const Settings& s, WorldInfo& out, std::string& err) {
-    const std::string type = s.level_type.find(':') == std::string::npos ? "minecraft:" + s.level_type : s.level_type;
-    // (WorldPresets: every preset has the nether and the end of a normal world beside its overworld.)
+// What generates a world that is made new, as far as this server says it in its own words. (What `level-type` comes to was found
+// as the packs were read, for it may be a pack's: server/packs/made_with.hpp.)
+void new_generator(const Settings& s, WorldInfo& out) {
+    // (WorldPresets: every preset of the jar's has the nether and the end of a normal world beside its overworld.)
     out.nether_and_end = s.generate_nether_and_end;
     out.generate_structures = s.generate_structures;
     const base::Bits structures = s.generate_structures ? worldgen::own_structures() : base::Bits();
-    // (`level-type` was looked for among the presets as the packs were read, for it may be a pack's: server/packs/start.cpp.)
-    const bool of_a_preset =
-        std::ranges::any_of(out.kept.made_with, [](const auto& one) { return one.first == "minecraft:overworld"; });
-    if (type == "minecraft:flat" && !of_a_preset) {  // (as WorldInfo begins; the structures are its nether's and its end's)
+    if (out.begins_flat.value_or(s.preset() ==
+                                 "minecraft:flat")) {  // (as WorldInfo begins; the structures are its nether's and its end's)
         if (out.nether_and_end) out.structures = structures;
-        return true;
+        return;
     }
     out.flat = false;
     out.noise = true;
     out.sea_level = worldgen::settings::kPresets[worldgen::settings::preset::kOverworld].sea_level;
     out.structures = structures;
-    return true;
+}
+// ...and in a word for the log, whoever says it: "flat", "noise" or "void".
+const char* made_of(const WorldInfo& world) {
+    return world.is_flat() ? "flat" : world.has_terrain(kDimensions[kOverworldDimension]) ? "noise" : "void";
 }
 
 // `seeded`: whether the file names the world's seed (one written before worlds had seeds does not).
@@ -486,7 +486,9 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         }
     }
     const auto text_value = [&](const std::string& s) { return yyjson_mut_strncpy(doc, s.data(), s.size()); };
-    if (!kept.numbers.of.empty()) {  // (packs::KeptNumbers: what the numbers in the world's files mean)
+    // (packs::KeptNumbers: what the numbers in the world's files mean. Of a world that says its dimensions there is a word of it
+    // in any case: a file that has lost it is known by that.)
+    if (!kept.numbers.of.empty() || !kept.made_with.empty()) {
         yyjson_mut_val* registries = yyjson_mut_obj_add_obj(doc, root, "registries");
         for (const packs::KeptNumbers::Of& of : kept.numbers.of) {
             yyjson_mut_val* registry = yyjson_mut_obj(doc);
@@ -499,12 +501,8 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     if (!kept.generation.empty()) yyjson_mut_obj_add_val(doc, root, "generation", text_value(kept.generation));
     if (!kept.made_with.empty()) {
         yyjson_mut_val* dimensions = yyjson_mut_obj_add_obj(doc, root, "dimensions");
-        for (const auto& [name, stem] : kept.made_with) {
-            yyjson_doc* its = yyjson_read(stem.data(), stem.size(), 0);  // (it was read, or this would not run)
-            yyjson_mut_obj_add(dimensions, text_value(name),
-                               its ? yyjson_val_mut_copy(doc, yyjson_doc_get_root(its)) : yyjson_mut_null(doc));
-            yyjson_doc_free(its);
-        }
+        for (const auto& [name, stem] : kept.made_with)  // (each in a line: a list of climates is of megabytes)
+            yyjson_mut_obj_add(dimensions, text_value(name), yyjson_mut_rawncpy(doc, stem.data(), stem.size()));
     }
     yyjson_mut_val* packs = yyjson_mut_obj_add_obj(doc, root, "data_packs");
     for (const auto& [key, ids] : {std::pair{"enabled", &kept.packs.enabled}, std::pair{"disabled", &kept.packs.disabled}}) {
@@ -669,7 +667,7 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
     out.biome = static_cast<u16>(proto::reg::worldgen_biome::kPlains);
     if (s.level_name.empty()) {
         if (!worldgen::parse_seed(s.level_seed, out.seed)) out.seed = random_seed();
-        if (!new_generator(s, out, err)) return false;
+        new_generator(s, out);
         LOG_INFO("level-name is empty: the world is not kept");
         return true;
     }
@@ -695,11 +693,7 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
         bool seeded = false;
         if (!read_meta(meta, out, seeded, err)) return false;
         note_heights(out, true);
-        LOG_INFO("world %s: %s generator%s", out.dir.c_str(),
-                 out.flat    ? "flat"
-                 : out.noise ? "noise"
-                             : "void",
-                 out.imported ? ", imported from vanilla" : "");
+        LOG_INFO("world %s: %s generator%s", out.dir.c_str(), made_of(out), out.imported ? ", imported from vanilla" : "");
         if (!seeded) out.seed = random_seed();  // a world from before worlds had seeds: it has this one from now on
         // (A world of terrain from before such worlds had a spawn gets one when the game begins: Game::find_spawn.)
         if ((seeded && !out.once.numbered && !out.once.generation_is_new) || !out.writes) return true;
@@ -716,9 +710,9 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
         if (!import_world(out.dir, workers, out, err)) return false;
         note_heights(out, false);
     } else {
-        if (!new_generator(s, out, err)) return false;
+        new_generator(s, out);
         note_heights(out, false);
-        LOG_INFO("world %s: a new %s world", out.dir.c_str(), out.flat ? "flat" : "noise");
+        LOG_INFO("world %s: a new %s world", out.dir.c_str(), made_of(out));
         if (!out.writes) return true;
     }
     return write_meta(meta, out, err);
