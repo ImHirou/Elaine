@@ -362,7 +362,8 @@ src/server/packs/  **The data packs** (docs/conventions/data-packs.md, which has
               are on), metadata.* (`pack.mcmeta`), files.* (the files of a pack: a folder, an archive, the program's own), own.* (the pack `vanilla`),
               resources.* (all of them laid over one another), kinds.* (the folders vanilla reads, when, and whether this server does), pattern.*
               (Java's regular expressions, for filters), json.*, functions.*, templates.* (where the packs' structures lie), reader.* and library.*
-              (what is read into a Library), allowance.hpp (what one reading may cost), start.* (the start), keeper.* (the hub's part), packs.*
+              (what is read into a Library), allowance.hpp (what one reading may cost), start.* (the start), made_with.* (what a world is made with - its
+              dimensions, out of `level-type`, world.json or a vanilla world's settings -, laid beneath the packs), keeper.* (the hub's part), packs.*
               (a game's part: `load`, `tick`, lines that wait), timers.* (what `/schedule` has put off), fingerprint.* (what packs say of world generation, in one word that a
               world keeps);
               reading.* (what the reader of a kind is given, and how it says what is wrong), record.* (a record as vanilla's codec reads one out of JSON,
@@ -549,7 +550,8 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               (feature_dump.cpp: src/worldgen decorating in an order it is given), and structure_probe.py, which is
               feature_probe.py for a world with structures: what starts where, what refers to it, what a structure makes
               (structure_dump.cpp: what src/worldgen says of structures, asked without a server) - and, as `locate`, asks
-              both servers where the nearest of every structure is, and, as `herds`, compares the animals new chunks are made with, as `people`, who lives in the structures of new chunks, and, as `spawns`,
+              both servers where the nearest of every structure is, generation_speed.py, which times how both make new chunks, and same_land.py, which says how much of two
+              worlds of a seed is the same (vanilla's own two differ, by the order their chunks are asked for in) - and, as `herds`, compares the animals new chunks are made with, as `people`, who lives in the structures of new chunks, and, as `spawns`,
               who comes by itself in a trial chamber and in a fortress; entity_probe.py, which has one bot watch another (part
               `steps`: what is heard of a player that walks; parts `frames` and `paintings`, whose script is placed_steps.py: what hangs on a block); end_probe.py, which starts both servers in a world of one seed and compares what happens in the
               middle of the end - crystals, the fight, the way home, the gateways; gone_probe.py, which starts a world twice, the second time without its data pack, and asks what
