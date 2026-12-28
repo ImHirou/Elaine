@@ -2874,7 +2874,7 @@ class Game {
     void boat_turns_rider(u32 row, u32 rider);                  // AbstractBoat.positionRider, behind Entity's
     bool boat_eyes_in_water(u32 row) const;                     // isEyeInFluid(WATER): then nobody gets in
     double dry_below(u32 vehicle) const;                        // modifyPassengerFluidInteractionBox: phys::World::fluid_from
-    void boat_moved(u32 row, double dy, bool on_ground);        // checkFallDamage, of a move its rider's client said
+    void boat_moved(u32 row);                                   // checkFallDamage's "lastYd", where its tick has not said it
     Used use_boat(u32 pi, const ItemStack& held, u32 hand);     // BoatItem.use
     bool dispense_boat(proto::BlockPos pos, u32 facing, const ItemStack& stack);  // BoatDispenseItemBehavior; false: dropped
     u32 make_boat(u32 type, const double at[3], float yaw, const ItemStack& stack);

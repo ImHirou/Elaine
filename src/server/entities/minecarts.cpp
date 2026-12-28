@@ -164,9 +164,17 @@ void Game::tick_minecart(u32 slot, u32 row) {
     // (What follows may hurt it, move it, remove it, and move the rows and the records: everything is asked for anew.)
     const auto here = [&] { return (row = ents_.resolve(self)) != kNone; };
     if (phys::Body& body = movers_[slot].body; UNLIKELY(body.landed)) {
-        body.landed = false;
+        // (As a rule twice: from as high as it had fallen before this tick, and from as high as this tick took it - phys::Body::
+        // landed_before.)
+        const world::BlockState on = body.landed_on;
         const BlockPos at{body.landed_at[0], body.landed_at[1], body.landed_at[2]};
-        fall_on(row, body.landed_on, at, body.landed_distance, false);
+        const double fell = body.landed_distance, before = std::exchange(body.landed_before, 0.0);
+        body.landed = false;
+        if (before > 0.0) {
+            fall_on(row, on, at, before, false);
+            if (!here()) return;
+        }
+        fall_on(row, on, at, fell, false);
         if (!here()) return;
     }
     bool acted = false;  // an activator rail did something to it, or may at any time

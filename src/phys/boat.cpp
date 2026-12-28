@@ -198,20 +198,24 @@ void boat_float(World& w, Motion& m, Body& b, BoatWay& way) {
 
 void boat_move(World& w, Motion& m, Body& b, BoatWay& way) {
     boat_float(w, m, b, way);
-    // checkFallDamage's "lastYd = getDeltaMovement().y", in the middle of the move: before anything it ran into is taken off
-    // that, and nothing of one that a cobweb held ("if (stuckSpeedMultiplier.lengthSqr() > 1.0E-7) ...
-    // setDeltaMovement(Vec3.ZERO)").
-    const double* s = b.stuck;
-    way.last_yd = UNLIKELY(s[0] * s[0] + s[1] * s[1] + s[2] * s[2] > 1.0e-7) && !b.no_physics ? 0.0 : m.vel[1];
     move(w, kBoat, m, b, m.vel[0], m.vel[1], m.vel[2]);
 }
 
-void boat_fall(const World& w, const Motion& m, Body& b, double dy, bool on_ground) {
-    if (on_ground) {
-        b.fall_distance = 0;
-    } else if (dy < 0 && !(w.wet && water_at(w, floor_i(m.pos[0]), floor_i(m.pos[1]) - 1, floor_i(m.pos[2])))) {
-        b.fall_distance = b.fall_distance - static_cast<double>(static_cast<float>(dy));
-    }
+namespace {
+constexpr Kind kSeated = [] {  // (a boat that sits on something)
+    Kind k = kBoat;
+    k.lands = false;
+    return k;
+}();
+}  // namespace
+
+void boat_effects(World& w, Motion& m, Body& b, BoatWay& way, const double old_pos[3], bool rowed, bool sits) {
+    apply_effects_from_blocks(w, UNLIKELY(sits) ? kSeated : kBoat, m, b, old_pos, !rowed);
+    if (LIKELY(!rowed && !b.no_physics)) way.last_yd = m.vel[1];
+}
+
+void boat_effects_again(World& w, Motion& m, Body& b, const double old_pos[3]) {
+    apply_effects_over(w, kBoat, m, b, old_pos, false);
 }
 
 Fate boat_tick(World& w, Motion& m, Body& b, BoatWay& way) {
@@ -221,8 +225,8 @@ Fate boat_tick(World& w, Motion& m, Body& b, BoatWay& way) {
     if (UNLIKELY(shot_base_tick(w, kBoat, m, b) == Fate::kGone)) return Fate::kGone;
     const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
     boat_move(w, m, b, way);
-    apply_effects_from_blocks(w, kBoat, m, b, old_pos);
-    apply_effects_from_blocks(w, kBoat, m, b, old_pos);
+    boat_effects(w, m, b, way, old_pos, false, false);
+    boat_effects_again(w, m, b, old_pos);
     return Fate::kStays;
 }
 

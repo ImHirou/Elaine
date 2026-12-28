@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Entity physics: where an entity that moves by itself is the next tick.
 //
-// A port of the parts of vanilla (26.3) that decide it, each read from the jar:
+// A port of the parts of vanilla (26.4) that decide it, each read from the jar:
 //   Entity.move, collide (world/collide.*), setOnGroundWithMovement / checkSupportingBlock,
-//   getOnPos, getBlockSpeedFactor, checkFallDamage, restituteMovementAfterCollisions,
+//   getOnPos, getBlockSpeedFactor, restituteMovementAfterCollisions,
 //   applyEffectsFromBlocks / checkInsideBlocks (BlockGetter.forEachBlockIntersectedBetween),
+//   updateFallDistanceAndCheckFallDamage, checkFallDamage (behind the effects),
 //   makeStuckInBlock, moveTowardsClosestSpace, push                      ->  move(), effects, push_impulse()
 //   ItemEntity.tick                                                      ->  item_tick()
 //   PrimedTnt.tick                                                       ->  tnt_tick()
@@ -17,7 +18,7 @@
 //   jumpInLiquid), moveRelative / getInputVector, getFrictionInfluencedSpeed ->  living_begin(), living_move();
 //                                                                            with nobody steering: living_tick()
 //   WebBlock / HoneyBlock.entityInside, SlimeBlock.stepOn                ->  inside the effects
-//   Entity.updateFluidInteraction, EntityFluidInteraction.update, CurrentAccumulator.applyTo,
+//   Entity.updateFluidInteraction, EntityFluidInteraction.update, applyCurrentsTo, getFallDistanceMultiplier,
 //   FlowingFluid.getFlow (world/fluid.*); ItemEntity.setFluidMovement; LivingEntity.travelInFluid,
 //   travelInWater, travelInLava, getFluidFallingAdjustedMovement, jumpOutOfFluid, and
 //   travelInWater of the classes that have their own (Kind::water_travel), Squid.travel (Kind::drifts)   ->  in a fluid
@@ -103,6 +104,9 @@ struct Kind {
     // (The game's to set.) It carries somebody, and is of #can_float_while_ridden - a horse, a camel: a fluid that is deep enough
     // bears it (LivingEntity.floatInLiquidWhileRidden).
     bool floats_ridden = false;
+    // (The game's to set.) Who sits on it is a mob that it goes by ("hasControllingPassenger()"): it gets out of a fluid at a
+    // wall without a jump of its own (jumpOutOfFluid).
+    bool driven = false;
     // ---- what its attributes say, as getAttributeValue answers (AttributeValues): a living
     // entity's own. What is not alive has none, and is moved as by these - which are the values
     // that change nothing.
@@ -145,7 +149,7 @@ struct Kind {
     u8 bubbles = 0;  // kBubbles*
     // ---- what is ridden and does not live
     float air_drag = 0.98f;  // Entity.getAirDrag(): what a bounce loses of it (restituteMovementAfterCollisions)
-    bool boat = false;       // AbstractBoat.checkFallDamage: how it falls, and that it lands on nothing (phys::boat_fall)
+    bool boat = false;       // AbstractBoat.checkFallDamage: it lands, and that is all (Entity's asks the block it lands on)
     // ---- what is heard of it as it moves (gen::steps::kRows has them by type)
     bool steps = false;        // Entity.getMovementEmission().emitsAnything(): else nothing below is counted (nor of who sneaks)
     u8 flaps = 0;              // gen::physics::kFlaps*: when its wings are told of, in the air (isFlapping, onFlap)
@@ -366,9 +370,6 @@ inline constexpr u8 kHeardNothing = 4;                        // ...and a step t
 inline constexpr u8 kHitGround = 1;  // GameEvent.HIT_GROUND: it had fallen, and came down (on fell_on)
 inline constexpr u8 kBounced = 2;    // GameEvent.BOUNCE
 inline constexpr u8 kFlapped = 4;    // GameEvent.FLAP
-// Body::fall_over: a fall ended with no landing - where the body is as the call returns, or, of a player's way (player_moved),
-// where that began: a fast fall looks ahead for what breaks it, before it goes there.
-inline constexpr u8 kFallOver = 1, kFallOverAhead = 2;
 // Body::hurts: what a tick found that hurts something alive, each once a tick.
 inline constexpr u8 kHurtInWall = 1;      // Entity.isInWall: its eyes are inside a block that suffocates
 inline constexpr u8 kHurtBelowWorld = 2;  // Entity.checkBelowWorld: more than 64 blocks under the lowest
@@ -408,9 +409,11 @@ struct Body {
     u16 jump_boost = 0;       // ...and jump boost likewise: LivingEntity.getJumpBoostPower is a tenth of a block a tick a level
     bool needs_sync = false;  // Entity.needsSync: set here; whoever tells the viewers takes it
     bool sync_position = false;  // Entity.syncPosition (a bounce): the same
-    // ---- in a fluid: EntityFluidInteraction as of the entity's last look around it
-    bool in_water = false;   // Entity.wasTouchingWater: isInWater()
-    bool first_tick = true;  // Entity.firstTick: until its first base tick is over (never, for what has none: TNT)
+    // ---- in a fluid: EntityFluidInteraction as of the entity's last look around it. (By the fluid, as isInWater and isInLava
+    // ask: "isInFluid(FluidIds.WATER)". Who asks by a tag asks fluid_height_of, eyes_in_fluid.)
+    bool in_water = false;       // isInWater()
+    bool touched_water = false;  // ...and water that a block it has passed through since holds (Tracker.touchedWhileMoving)
+    bool first_tick = true;      // Entity.firstTick: until its first base tick is over (never, for what has none: TNT)
     // Entity.doWaterSplashEffect ran this tick - set here; whoever makes the sound takes it - and
     // when: kSplashedBefore it moved (where the tick began), kSplashedAfter. With the sound's
     // volume, which is made of the velocity it had at that moment.
@@ -418,12 +421,13 @@ struct Body {
     // Entity.applyMovementEmissionAndPlaySound: a step was due as it moved (Entity.walkingStepSound, on step_on) or a
     // stroke in water (waterSwimSound, as loud as swim_volume) - set here; whoever makes the sound takes it.
     u8 heard = 0;
-    u8 happened = 0;   // k*: a game event each, set here; whoever posts them takes it
-    u8 fall_over = 0;  // Entity.resetFallDistance ran (kFallOver, kFallOverAhead) - set here, but for a fall that `landed` ends:
-                       // the keeper of a player takes it (ServerPlayer.resetFallDistance), nobody else asks
+    u8 happened = 0;  // k*: a game event each, set here; whoever posts them takes it
+    // Entity.resetFallDistance ran - set here, but for a fall that `landed` ends: the keeper of a player takes it
+    // (ServerPlayer.resetFallDistance), nobody else asks
+    bool fall_over = false;
     float splash_volume = 0;
-    double water_height = 0;  // getFluidHeight(FluidTags.WATER): how far over its feet water stands
-    double lava_height = 0;   // ...and lava. isInLava() is "not its first tick, and this is not nothing"
+    double water_height = 0;  // Tracker.height: how far over its feet water stands
+    double lava_height = 0;   // ...and lava. isInLava() is "this is not nothing"
     float move_dist = 0;      // Entity.moveDist: six tenths of the way it went, over the ground or up a ladder...
     float next_step = 1;      // Entity.nextStep: ...and how far it is when a step is due
     // ---- fire: lit by the lava it is in, put out by water. What burning does to something that
@@ -443,7 +447,8 @@ struct Body {
     u16 soul_fire = 0;
     // ---- what else a tick does to what has health (a living entity's), said likewise.
     u8 hurts = 0;                // kHurt*
-    bool eyes_in_water = false;  // EntityFluidInteraction: its eyes were in water when it last looked
+    bool eyes_in_water = false;  // Tracker.eyesInside: its eyes were in water when it last looked (isUnderWater)
+    bool eyes_in_lava = false;   // ...in lava
     // (The game's to set.) Spider.isClimbing: it ran into something as its last tick moved it; a player's, and of what flies
     // by itself (gen::physics::Flight::grips): LivingEntity.onClimbable, by the block it is in.
     bool climbs = false;
@@ -456,15 +461,14 @@ struct Body {
     // (The game's to set, before the tick and behind the thought.) Drowned.wantsToSwim() of one that has its AI: under water it
     // swims then (kWaterSwims), and no current carries it.
     bool wants_to_swim = false;
-    bool crouches = false;  // Entity.isCrouching, of a mob that has no pose for it: a fox that stalks (the game's to set)
-    bool swimming = false;  // Entity.isSwimming, of a mob: set by its base tick, for its viewers too
-    bool was_eyes_in_water = false;   // Entity.wasEyeInWater: its eyes were in water as its base tick began (isUnderWater)
-    bool stroked = false;             // it has been moved by its own thought in this tick (phys::stroke)
-    bool flap_due = false;            // (the game's to set, of Kind::flaps by the count of its ticks) this is one of those
-    bool hangs = false;               // Bat.isResting: it hangs from the block over it, and goes nowhere (the game's to set)
-    bool holds_still = false;         // Camel.refuseToMove: it lies, or is on its way down or up (the game's to set)
-    bool discard_friction = false;    // LivingEntity.discardFriction: a long jump keeps the speed it has (the game's to set)
-    bool in_powder_snow = false;      // Entity.isInPowderSnow, as this tick's blocks left it
+    bool crouches = false;          // Entity.isCrouching, of a mob that has no pose for it: a fox that stalks (the game's to set)
+    bool swimming = false;          // Entity.isSwimming, of a mob: set by its base tick, for its viewers too
+    bool stroked = false;           // it has been moved by its own thought in this tick (phys::stroke)
+    bool flap_due = false;          // (the game's to set, of Kind::flaps by the count of its ticks) this is one of those
+    bool hangs = false;             // Bat.isResting: it hangs from the block over it, and goes nowhere (the game's to set)
+    bool holds_still = false;       // Camel.refuseToMove: it lies, or is on its way down or up (the game's to set)
+    bool discard_friction = false;  // LivingEntity.discardFriction: a long jump keeps the speed it has (the game's to set)
+    bool in_powder_snow = false;    // Entity.isInPowderSnow, as this tick's blocks left it
     bool was_in_powder_snow = false;  // Entity.wasInPowderSnow: as the tick before left it
     bool leather_boots =
         false;  // set by its keeper: it wears leather boots, and walks on powder snow (canEntityWalkOnPowderSnow)
@@ -508,6 +512,11 @@ struct Body {
     world::BlockState landed_on = 0;
     i32 landed_at[3] = {0, 0, 0};  // ...and where that block is (FarmlandBlock.fallOn makes dirt of it)
     double landed_distance = 0;
+    double landed_before =
+        0;  // ...of a cart, which comes down twice in one tick (cart_run): how far it had fallen the first time
+    // How far up or down it was taken by moves that `last` has no more room for, and that applyEffectsFromBlocks has not counted
+    // yet: a piston's or a lid's, before its own tick moved it.
+    double went_before = 0;
     // Entity.movementThisTick and finalMovementsThisTick. Vanilla keeps two lists; the first
     // only ever holds what move() recorded this tick and is emptied into the second before
     // anything reads either, so one array does: `moves` says that last[0] is this tick's and
@@ -571,8 +580,8 @@ struct World {
     // level's to know). Asked where a move has ended, of who grips (Kind::grips). Null: Body::climbs is as it was handed over.
     bool (*climbs_at)(void* level, i32 x, i32 y, i32 z) = nullptr;
     void* level = nullptr;
-    // Which portals do not break the fall of a player who comes by them (ClipContext.Block.FALLDAMAGE_RESETTING).
-    world::FallsThrough falls_through = world::FallsThrough::kNetherPortals;
+    // ServerPlayer.isFallDamageResettingPortal, of the nether's: "getGameRules().get(PLAYERS_NETHER_PORTAL_DEFAULT_DELAY) == 0".
+    bool nether_portals_break_falls = false;
     // EntityGetter.getEntityCollisions(who moves, area): the box of everybody who is a wall to it (Entity.canBeCollidedWith: a
     // shulker that lives, a boat) and in `area`, put behind what `out` holds. Null where there is nobody of the sort in all
     // the dimension: then a move asks no more than that. `mover` (the game's word for who moves) is no wall to itself.
@@ -603,7 +612,8 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
 // and rises. True: it rises, and is not at rest.
 bool float_on_lava(World& w, const Kind& k, Motion& m, Body& b);
 // ...and of what a client steers (Kind::steered), behind that: it is where the client says, `went` from where it was, and stands
-// there or does not (setOnGroundWithMovement, doCheckFallDamage of ServerGamePacketListenerImpl.handleMoveVehicle).
+// there or does not (setOnGroundWithMovement, updateFallDistanceAndCheckFallDamageForClientControlledEntity of
+// ServerGamePacketListenerImpl.handleMoveVehicle).
 void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double went[3], bool on_ground);
 
 // What a client says of a place, held against the way the server goes there for itself
@@ -633,8 +643,16 @@ world::Who who_is(const Kind& k, const Motion& m, const Body& b);
 // it, and what a piston moves is where that is just now.
 bool fits(World& w, const Kind& k, const Motion& m, const Body& b, float height);
 // Entity.applyEffectsFromBlocks(): what the blocks it passed through this tick, and the one it
-// stands on, do to it. `old_pos`: Entity.oldPosition(), where it was when the tick began.
-void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);
+// stands on, do to it - and then, how far it has fallen by that way, and whether it came down
+// (updateFallDistanceAndCheckFallDamage: Body::landed). `old_pos`: Entity.oldPosition(), where it was when the tick began.
+// `falls`: "isLocalInstanceAuthoritative()" - of what a client moves its fall is that client's to say.
+void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3], bool falls = true);
+// Entity.applyEffectsFromBlocks(from, position()): over that way alone; what it was moved by stays for its tick to ask again.
+// (...and AbstractBoat's second look, "applyEffectsFromBlocks(List.of(new Movement(oldPosition(), position())), false)":
+// `falls` false.)
+void apply_effects_over(World& w, const Kind& k, Motion& m, Body& b, const double from[3], bool falls = true);
+// Entity.updateFallDistanceAndCheckFallDamage(movementY, onGround(), ...) by itself (a cart's: AbstractMinecart.move).
+void fell(World& w, const Kind& k, const Motion& m, Body& b, double movement_y);
 // Entity.applyEffectsFromBlocksForLastMovements()
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b);
 // The cells that are not air and that its box was in on its way of this tick, once each and in the order applyEffectsFromBlocks
@@ -737,9 +755,10 @@ inline constexpr u32 kPlayerLegs = 4;
 // `from`, and its client says it is at m.pos now, on the ground or not (`yaw`: how it was turned before that
 // packet). The jump that is read from it; Entity.move, by what is in its way - which is nothing, of an honest one, whose own
 // world stopped it already -: the way that counts and the step it may take (Body::heard),
-// its look ahead of a fast fall, the leg (Entity.movementThisTick: `leg`; one of nothing, where it did not get anywhere);
+// the leg (Entity.movementThisTick: `leg`; one of nothing, where it did not get anywhere);
 // whether the client is believed (`check`). If it is, setOnGroundWithMovement, and
-// doCheckFallDamage - the splash as it comes into water, a fall that ended (Body::landed) - and no fall is left to
+// updateFallDistanceAndCheckFallDamageForClientControlledEntity - what broke its fall on the way there, how far it fell, a fall
+// that ended (Body::landed) - and no fall is left to
 // one that went up. If not it is at `from`, still, and a fall is over there if its client says that it stands.
 // m.vel: its velocity on the server (OwnWay), before and after; m.pos is not changed.
 // True: it was a jump (ServerPlayer.jumpFromGround), which costs something - and gave it a velocity its viewers are to
@@ -788,8 +807,9 @@ void falling_move(World& w, Motion& m, Body& b);
 // height up ("getY() + getEyeHeight() / 2.0"), or null for nobody - and one that is in a block with
 // nobody to follow is shot out of it; the move, the blocks' effects, friction, and a bounce off the
 // ground. Not its value's business: merging, age, who picks it up, what lava does to it.
-// `random_float(rng)`: RandomSource.nextFloat(), drawn in lava and for one stuck in a block.
-Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random_float)(void*), void* rng);
+// `random_float(rng)`: RandomSource.nextFloat(), drawn for one stuck in a block. `together`: Entity.setSynchronizedRandomSeed's
+// ("getUUID().getLeastSignificantBits() ^ level().getGameTime()") - lava throws it by that, for its clients to do the same.
+Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, i64 together, float (*random_float)(void*), void* rng);
 // LivingEntity.tick for a living entity nobody steers: aiStep with no input - the velocity cut
 // off below 0.003, travelInAir (move, then gravity and friction) or travelInFluid - and the
 // blocks' effects. Not pushEntities: that takes the others (push_impulse below).
@@ -853,11 +873,25 @@ struct StraightWay {
     proto::gen::tag::Block avoided{};        // (asked of one that is careful alone)
 };
 bool way_is_free(const World& w, const Kind& k, const double from[3], const double travel[3], const StraightWay& how);
-// Entity.isUnderWater(): "wasEyeInWater && isInWater()".
-constexpr bool under_water(const Body& b) { return b.was_eyes_in_water && b.in_water; }
+// Entity.isUnderWater(): "fluidInteraction.isEyeInFluid(FluidIds.WATER)".
+constexpr bool under_water(const Body& b) { return b.eyes_in_water; }
+// EntityFluidInteraction.getFluidHeight(tag), isEyeInFluid(tag): of the fluids it is in, those of a tag - `tag`: its bit in
+// fluid::kFlags (kInWater, kInLava, kFloatable, kSwimmable), which a pack may set otherwise.
+ALWAYS_INLINE bool fluid_has(u32 family, u8 tag) { return (world::fluid::kFlags[world::fluid::kSourceOf[family]] & tag) != 0; }
+ALWAYS_INLINE double fluid_height_of(const Body& b, u8 tag) {
+    double height = 0.0;
+    if (UNLIKELY(b.water_height > 0) && fluid_has(world::fluid::kWaterFamily, tag)) height = b.water_height;
+    if (UNLIKELY(b.lava_height > height) && fluid_has(world::fluid::kLavaFamily, tag)) height = b.lava_height;
+    return height;
+}
+ALWAYS_INLINE bool eyes_in_fluid(const Body& b, u8 tag) {
+    return (UNLIKELY(b.eyes_in_water) && fluid_has(world::fluid::kWaterFamily, tag)) ||
+           (UNLIKELY(b.eyes_in_lava) && fluid_has(world::fluid::kLavaFamily, tag));
+}
 // ...of a Mob whose tag says NoAI: aiStep without travel (LivingEntity.isEffectiveAi answers no) - it is not
-// moved, and the blocks it is in still do to it what they do.
-void living_stay(World& w, const Kind& k, Motion& m, Body& b);
+// moved, and the blocks it is in still do to it what they do. (And of one that a player steers, whose client says how far it
+// fell: `falls` false, "isLocalInstanceAuthoritative()".)
+void living_stay(World& w, const Kind& k, Motion& m, Body& b, bool falls = true);
 // ...of who has no mind: what living_tick does behind living_begin.
 void living_drift(World& w, const Kind& k, Motion& m, Body& b);
 
