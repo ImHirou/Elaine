@@ -873,7 +873,8 @@ void Game::look_at(u32 row, double x, double y, double z, bool from_eyes, u32 at
     set_head_yaw(row, ents_.yaw[row]);
     // LivingEntity.lookAt: "yBodyRot = yHeadRot" - its body with its head, which goes back to where the body is turned
     // (LookControl): it is what holds a mob to the place. (What only turns it - a rotation - leaves its body.)
-    if (ai::Mind* m = mind_of(ents_.slot[row])) m->body_yaw = ents_.head_yaw[row];
+    // "if (target instanceof Mob mob) mob.disableLookControlThisTick()": and the tick that follows leaves it as it is.
+    if (ai::Mind* m = mind_of(ents_.slot[row])) m->body_yaw = ents_.head_yaw[row], m->bits |= ai::kLookHeld;
     if (row >= players_.size()) return;
     if (at_slot == kNone)
         send(row, cb::PlayerLookAt{from_eyes, x, y, z});
@@ -895,6 +896,8 @@ void Game::force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch
         set_head_yaw(row, y);
     }
     ents_.pitch[row] = std::clamp(std::fmod(x, 360.0f), -90.0f, 90.0f);
+    // Mob.forceSetRotation: "disableLookControlThisTick()": the tick that follows leaves it as it is.
+    if (ai::Mind* m = mind_of(ents_.slot[row])) m->bits |= ai::kLookHeld;
     if (row < players_.size()) send(row, cb::PlayerRotation{yaw, relative_yaw, pitch, relative_pitch});
 }
 

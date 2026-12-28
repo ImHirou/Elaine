@@ -671,6 +671,49 @@ TEST(Mind, ANavigationKeepsThePathItHas) {
     EXPECT_TRUE(mind.nav.done());
 }
 
+// PathNavigation.moveTo: "if (pathChanged) resetStuckCheck()" - one that is told with every tick to go where it goes already has a
+// hundred ticks for it all the same; and advancePath: every node that is passed gives it as many again.
+TEST(Mind, WhoIsToldAgainWhereToGoIsStuckAllTheSame) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -2; cx <= 2; ++cx)
+        for (i32 cz = -2; cz <= 2; ++cz) dim.ticking(cx, cz);
+    ai::PathScratch scratch;
+    ai::PathPool pool;
+    ai::Mind mind;
+    ai::nav_init(mind.nav, 16.0);
+    ai::Self self{};
+    self.x = 0.5, self.y = -60.0, self.z = 0.5;
+    self.width = 0.6f, self.height = 1.95f, self.max_up_step = 0.6f, self.follow_range = 16.0f;
+    self.on_ground = true, self.max_fall = 3;
+    self.malus = proto::gen::mobs::kMalus[0];
+    self.who.somebody = true, self.who.bottom = self.y;
+    ai::NavEnv env{dim, scratch, pool, 100};
+    // (Slow enough that no node of its way is overdue before that: three times "distance / speed * 20" ticks.)
+    mind.steer.speed = 0.1f;
+    const auto told = [&] {
+        return ai::nav_move_to(mind, self, env, ai::nav_create_path(mind, self, env, {8, -60, 0}, 0), 1.0);
+    };
+    const auto lasts = [&](u32 most) {  // the ticks until its path is given up, told anew with each
+        for (u32 tick = 1; tick <= most; ++tick) {
+            ++env.game_time;
+            ai::nav_tick(mind, self, env);
+            if (!mind.nav.path) return tick;
+            EXPECT_TRUE(told());
+        }
+        return most + 1;
+    };
+    ASSERT_TRUE(told());
+    ASSERT_GT(mind.nav.path->count, 6u);
+    EXPECT_EQ(lasts(300), 102u);  // (the tick in which it passes the node it stands on, and a hundred and one without one)
+    // ...and of one that has come a block further after sixty of them, which passes a node, a hundred from there.
+    mind.nav.has_target = false;
+    ASSERT_TRUE(told());
+    EXPECT_EQ(lasts(60), 61u);
+    self.x = 1.5;
+    EXPECT_EQ(lasts(300), 102u);  // (the tick in which it passes it, and those)
+}
+
 // ...wherever in the air it is: over the world as under it there is nothing to walk through on the way to what is there. (A
 // player is where its client says, twenty million blocks up if it says so, and whoever is after it asks again whenever it has
 // moved. The heights here are as far as a number goes: a cell at a time that is minutes.)
