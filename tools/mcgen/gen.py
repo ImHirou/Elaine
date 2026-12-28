@@ -730,14 +730,14 @@ FLUID_FACT_FLAGS = [
 # proto::gen::fluid::kFlags, by fluid state.
 FLUID_STATE_FLAGS = [
     ("kIsSource", "FluidState.isSource()"),
-    ("kIsFalling", "its FALLING property: the fluid came from above"),
+    ("kIsFalling", "FluidState.isFalling(): no source, and of amount 8"),
     ("kInWater", "FluidState.is(FluidTags.WATER)"),
     ("kInLava", "FluidState.is(FluidTags.LAVA)"),
     ("kFloatable", "FluidState.is(FluidTags.ENTITY_FLOATABLE): what can float swims up in it"),
 ]
-# Fluid.isSame: a fluid and its flowing kind are one family. proto::gen::fluid::kFamily, kFlowingOf, kSourceOf.
-FLUID_FAMILIES = [("kWaterFamily", "minecraft:water", "minecraft:flowing_water"),
-                  ("kLavaFamily", "minecraft:lava", "minecraft:flowing_lava")]
+# What flows (FlowingFluid): since 26.4 a fluid is its source and its flow both - the properties SOURCE and LEVEL of its states -, so a family is one fluid.
+# proto::gen::fluid::kFamily, kFlowingOf, kSourceOf.
+FLUID_FAMILIES = [("kWaterFamily", "minecraft:water"), ("kLavaFamily", "minecraft:lava")]
 
 EXCEPTIONS_FOR_CONNECTION = ("minecraft:barrier", "minecraft:carved_pumpkin", "minecraft:jack_o_lantern", "minecraft:melon",
                              "minecraft:pumpkin")  # Block.isExceptionForConnection; and LeavesBlock, #shulker_boxes
@@ -1391,7 +1391,7 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         die("kWallAbove: a full block does not cover a wall's every test shape, or air covers one")
 
     # ---- fluids: the FluidState a block state holds, by its id (Fluid.FLUID_STATE_REGISTRY), and
-    # what each of those is. A flowing fluid and its source are one family (Fluid.isSame) of two fluids.
+    # what each of those is. A state is of a fluid, a source or not, and of a level: a source of another level than 8 is a state nobody makes.
     fluid_col = cols["fluid_state"]
     if {f["name"]: f["id"] for f in game["fluids"]["fluids"]} != fluid_ids:
         die("gamedata/fluids.json and registries.json disagree on the fluid registry")
@@ -1399,14 +1399,13 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         die("state::kFluid, fluid::kFlags and state::kFluidFacts are one byte each")
     fsbit = {name: 1 << i for i, (name, _) in enumerate(FLUID_STATE_FLAGS)}
     family_of: dict[str, int] = {}
-    for k, (_, source, flowing) in enumerate(FLUID_FAMILIES):
-        family_of[source] = family_of[flowing] = k
-        for f in game["fluids"]["fluids"]:
-            if f["name"] in (source, flowing) and (f.get("source"), f.get("flowing")) != (source, flowing):
-                die(f"{f['name']}: its source and its flowing fluid are not {source} and {flowing}")
+    for k, (_, name) in enumerate(FLUID_FAMILIES):
+        family_of[name] = k
+    if sorted(family_of) != sorted(f["name"] for f in game["fluids"]["fluids"] if f["flows"]):
+        die("the fluids that flow are not those of FLUID_FAMILIES")
     fluid_type, fluid_amount, fluid_flags, fluid_legacy = [], [], [], []
-    flowing_of = [[[0] * 9 for _ in range(2)] for _ in FLUID_FAMILIES]   # [family][falling][amount]
-    source_of = [[0, 0] for _ in FLUID_FAMILIES]                          # [family][falling]
+    flowing_of = [[0] * 9 for _ in FLUID_FAMILIES]   # [family][amount]
+    source_of = [0 for _ in FLUID_FAMILIES]          # [family]
     for fs in fluid_states:
         fid, fam, falling = fluid_ids[fs["fluid"]], family_of.get(fs["fluid"]), int(bool(fs.get("falling", False)))
         if fs["empty"] != (fid == 0) or fs["empty"] != (fam is None):
@@ -1414,15 +1413,12 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         if abs(fs["own_height"] - fs["amount"] / 9.0) > 1e-6:
             die(f"fluid state {fs['id']}: FlowingFluid.getOwnHeight is not amount / 9 any more")
         if fam is not None:
-            _, source, flowing = FLUID_FAMILIES[fam]
-            if fs["source"] and (fs["fluid"] != source or fs["amount"] != 8):
-                die(f"fluid state {fs['id']}: a source that is not {source} with amount 8")
-            if not fs["source"] and (fs["fluid"] != flowing or not 1 <= fs["amount"] <= 8):
-                die(f"fluid state {fs['id']}: a flowing fluid that is not {flowing} with an amount of 1..8")
-            if fs["source"]:
-                source_of[fam][falling] = fs["id"]
-            else:
-                flowing_of[fam][falling][fs["amount"]] = fs["id"]
+            if not 1 <= fs["amount"] <= 8 or bool(falling) != (not fs["source"] and fs["amount"] == 8):
+                die(f"fluid state {fs['id']}: FlowingFluid.isFalling is not 'no source, of amount 8' any more")
+            if not fs["source"]:
+                flowing_of[fam][fs["amount"]] = fs["id"]
+            elif fs["amount"] == 8:      # (FlowingFluid.makeDefaultState: SOURCE, LEVEL 8)
+                source_of[fam] = fs["id"]
         fluid_type.append(fid)
         fluid_amount.append(fs["amount"])
         fluid_flags.append((fsbit["kIsSource"] if fs["source"] else 0) | (fsbit["kIsFalling"] if falling else 0))
@@ -1436,24 +1432,25 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
     for flag, tag in (("kInWater", "water"), ("kInLava", "lava"), ("kFloatable", "entity_floatable")):
         for i, f in enumerate(tags.column("fluid::kFlags", fsbit[flag], [("fluid", tag, fsbit[flag]), (None, None, 0)], {"fluid": fluid_type})):
             fluid_flags[i] |= f
-    if any(0 in fam[f][1:] for fam in flowing_of for f in (0, 1)) or any(0 in fam for fam in source_of):
-        die("gamedata/fluids.json: a family without a fluid state for some amount, falling or not")
+    if any(0 in fam[1:] for fam in flowing_of) or 0 in source_of or any(
+            f["default_state"] != source_of[family_of[f["name"]]] for f in game["fluids"]["fluids"] if f["flows"]):
+        die("gamedata/fluids.json: a fluid without a state for some amount, or whose default state is not its source of level 8")
     for i in range(n):
         if fluid_legacy[fluid_col[i]] != st["fluid_legacy_block"][i]:
             die(f"state {i}: its fluid state's legacy block is not what blockdata.json says removeBlock leaves")
-    for k, (_, source, _) in enumerate(FLUID_FAMILIES):
+    for k, (_, source) in enumerate(FLUID_FAMILIES):
         # LiquidBlock.getFluidState: level 0 the source, 1..7 flowing with 8 - level, 8 and more falling.
         liquid = game["blocks"].get(source)
         if not liquid or liquid["class"][0] != "LiquidBlock" or [(q["name"], q["stride"], len(q["values"])) for q in liquid[
                 "properties"]] != [("level", 1, 16)]:
             die(f"{source}: the block of the fluid is no LiquidBlock with one property, level 0..15")
         for level in range(16):
-            want = source_of[k][0] if level == 0 else flowing_of[k][0][8 - level] if level < 8 else flowing_of[k][1][8]
+            want = source_of[k] if level == 0 else flowing_of[k][8 - level if level < 8 else 8]
             if fluid_col[liquid["first_state"] + level] != want:
                 die(f"{source}[level={level}]: LiquidBlock.getFluidState is not what the flow's port takes it for")
         # What the flow makes - a source, 1..7 of it flowing, a falling column - is a block state
         # that holds exactly that again (FlowingFluid.getLegacyLevel).
-        for made in [source_of[k][0], flowing_of[k][1][8]] + flowing_of[k][0][1:8]:
+        for made in [source_of[k]] + flowing_of[k][1:9]:
             if fluid_col[fluid_legacy[made]] != made:
                 die(f"fluid state {made}: its legacy block holds another fluid state")
 
@@ -1712,27 +1709,26 @@ namespace proto::gen::fluid {
     fl.append(f"inline constexpr unsigned kStateCount = {len(fluid_states)};\n\n// kFlags[fluid state]\n")
     for name, why in FLUID_STATE_FLAGS:
         fl.append(f"inline constexpr unsigned char {name} = 0x{fsbit[name]:02X};  // {why}\n")
-    fl.append("\n// Fluid.isSame: the family of a fluid, kNoFamily for the empty one.\n")
-    for k, (name, source, flowing) in enumerate(FLUID_FAMILIES):
-        fl.append(f"inline constexpr unsigned char {name} = {k};  // {source}, {flowing}\n")
+    fl.append("\n// The fluids that flow, counted from nought (FluidState.is(Fluid) of one of them); kNoFamily for the empty one.\n")
+    for k, (name, fluid) in enumerate(FLUID_FAMILIES):
+        fl.append(f"inline constexpr unsigned char {name} = {k};  // {fluid}\n")
     fl.append(f"inline constexpr unsigned char kNoFamily = 0xFF;\ninline constexpr unsigned kFamilies = {len(FLUID_FAMILIES)};\n")
     fl.append("inline constexpr unsigned char kFamily[kCount] = {" + ", ".join(
         str(family_of.get(name, "kNoFamily")) for name in sorted(fluid_ids, key=fluid_ids.get)) + "};\n\n")
     fl.append("// FluidState.getType(): the fluid, by fluid state.\ninline constexpr unsigned char kType[kStateCount] = {\n" +
               carray(fluid_type) + "};\n")
-    fl.append("// FluidState.getAmount(): 1..8 of a flowing fluid, 8 of a source. Its own height is amount / 9.0f\n"
+    fl.append("// FluidState.getAmount(): its LEVEL, 1..8 (8 of every source that is made). Its own height is amount / 9.0f\n"
               "// (FlowingFluid.getOwnHeight).\ninline constexpr unsigned char kAmount[kStateCount] = {\n" + carray(fluid_amount) + "};\n")
     fl.append("inline constexpr unsigned char kFlags[kStateCount] = {\n" + carray(fluid_flags) + "};\n")
     fl.append("// FluidState.createLegacyBlock(): the block state that is this fluid and nothing else - what is\n"
               "// left of a block that held it (Level.removeBlock), what a flow puts where it arrives.\n"
               "inline constexpr unsigned short kLegacy[kStateCount] = {\n" + carray(fluid_legacy, 16) + "};\n")
-    fl.append("// FlowingFluid.getFlowing(amount, falling) and getSource(falling), as fluid states:\n"
-              "// kFlowingOf[family][falling][amount] (amount 1..8), kSourceOf[family][falling].\n"
-              "inline constexpr unsigned char kFlowingOf[kFamilies][2][9] = {\n")
+    fl.append("// FlowingFluid.getFlowing(amount) and getSource(), as fluid states: kFlowingOf[family][amount] (1..8: that of 8 falls), kSourceOf[family].\n"
+              "inline constexpr unsigned char kFlowingOf[kFamilies][9] = {\n")
     for fam in flowing_of:
-        fl.append("    {" + ", ".join("{" + ", ".join(str(x) for x in row) + "}" for row in fam) + "},\n")
-    fl.append("};\ninline constexpr unsigned char kSourceOf[kFamilies][2] = {" + ", ".join(
-        "{" + ", ".join(str(x) for x in fam) + "}" for fam in source_of) + "};\n\n}  // namespace proto::gen::fluid\n")
+        fl.append("    {" + ", ".join(str(x) for x in fam) + "},\n")
+    fl.append("};\ninline constexpr unsigned char kSourceOf[kFamilies] = {" + ", ".join(str(x) for x in source_of) +
+              "};\n\n}  // namespace proto::gen::fluid\n")
 
     o = [hdr, "".join(fl), """
 // Per block state tables, indexed by state id. One byte (or two) per state and one table per
