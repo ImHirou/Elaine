@@ -42,6 +42,10 @@
 
 #include PROTO_GEN_ITEMS_HPP
 
+namespace world::older {
+class Numbers;  // world/older.hpp
+}
+
 namespace item {
 
 namespace component = proto::gen::component;
@@ -90,8 +94,9 @@ class Patches {
     // length-prefixed - from `r`. kOk: `out` is the patch (0 for an empty one) and the caller
     // owns one reference. Otherwise `out` is 0; after kUnsupported the reader stands behind the
     // patch, as it does after kOk.
-    // `of_file`: it stands in a file of ours, whose numbers are the world's (item::read_kept).
-    Verdict read_untrusted(proto::Reader& r, PatchId& out, bool of_file = false);
+    Verdict read_untrusted(proto::Reader& r, PatchId& out);
+    // ...as it stands in a file of ours, whose numbers are the world's, and those of the version that wrote it (item::read_kept).
+    Verdict read_kept(proto::Reader& r, PatchId& out, const world::older::Numbers* old);
 
     ALWAYS_INLINE void retain(PatchId id) { ++slots_[id]->refs; }
     ALWAYS_INLINE void release(PatchId id) {
@@ -147,6 +152,7 @@ class Patches {
     Verdict assemble(const Slot* slots, std::span<const u8> values, PatchId& out);
 
   private:
+    Verdict read(proto::Reader& r, PatchId& out, bool of_file, const world::older::Numbers* old);
     struct Patch {  // followed by Entry[entries] (sorted by type), then u8[wire_len]
         u32 refs;
         u32 hash;
@@ -212,7 +218,9 @@ enum class Known : u8 {
 // One value of component `type` as a client sent it (the bytes its StreamCodec reads), read
 // and appended as vanilla would write the value it decoded - the decoders of components.cpp, the
 // one place that knows what a value may be. kUnsupported: a component, or a value, that is not read.
-Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known = Known::kNothing);
+// `old`: it stands in a file that an older version wrote (read_kept).
+Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known = Known::kNothing,
+                    const world::older::Numbers* old = nullptr);
 // ...and one that has been read before (Known::kAll), where it lies in another's bytes: `in` is behind it then. It has no
 // length: a value in a value is as long as reading it takes.
 Verdict skip_value(u32 type, proto::Reader& in);

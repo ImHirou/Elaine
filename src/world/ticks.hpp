@@ -37,12 +37,11 @@
 
 #include "base/buf.hpp"
 #include "world/chunk.hpp"
+#include "world/older.hpp"
 
 namespace world {
 
-// The types of the fluids' list: a fluid's id in BuiltInRegistries.FLUID - empty, flowing_water,
-// water, flowing_lava, lava. A flowing fluid and its source are two types: a tick is for the
-// one it was scheduled for (ServerLevel.tickFluid: FluidState.is(type)).
+// The types of the fluids' list: a fluid's id in BuiltInRegistries.FLUID. (Until 26.4 a flowing fluid and its source were two.)
 inline constexpr u32 kFluidTickTypes = fluid::kCount;
 
 // TickPriority: EXTREMELY_HIGH (-3) .. EXTREMELY_LOW (3).
@@ -90,6 +89,10 @@ struct SavedTick {
 // ...and a chunk's worth of them in the form LevelTicks::write gives, appended to `out`: in the
 // order they are handed in, which is the order they will run in where nothing else decides. `high`: ticks_need_height.
 void write_saved_ticks(std::span<const SavedTick> ticks, base::ByteBuf& out, bool high = false);
+// The ticks of a chunk that an older version wrote, before anybody has asked whether they are any: the block or the fluid of each
+// as it is numbered now, in place. Two that were of a fluid and of its flow are of one afterwards, and where both stand in one
+// place the first counts (LevelTicks::read). A number that never was one is none of now either.
+void retype_saved_ticks(std::span<u8> bytes, const older::Numbers& old, older::Kind kind);
 // The ticks of a chunk of `height` blocks that ticks_valid() passed, each `up` blocks higher (or lower), and those that are in
 // none of `new_height` blocks then left out: of a world whose dimension begins elsewhere now, or ends.
 void move_saved_ticks(std::span<const u8> bytes, i32 up, u32 new_height, base::ByteBuf& out);
