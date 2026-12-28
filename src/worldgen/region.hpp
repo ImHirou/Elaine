@@ -116,7 +116,8 @@ class Region {
     // What a block that is set costs: here, and in a level that ticks, where it is set once more, lit and told (kLiveSet: one by
     // itself in the air is three microseconds, measured on a server with builds beside it).
     static constexpr i64 kSet = 8, kLiveSet = 512;
-    // What the game does once for each when the chunk is a chunk of the world: a block that looks at its neighbours, an entity.
+    // What the game does once for each when the chunk is a chunk of the world: a block that looks at its neighbours, an entity -
+    // or a block entity, which is less work and as much to keep.
     static constexpr i64 kMark = 64, kEntity = 1024;
     void set_costs(i64 n) { set_costs_ = n; }
     // Vanilla ends in an exception here (a number is drawn below nought, of a list of none): nothing more comes of this feature.
@@ -403,7 +404,7 @@ class Region {
     u16 biome_around(i32 x, i32 y, i32 z) const;
     NOINLINE void log_write(i32 x, i32 y, i32 z, u16 state);
     void update_height(world::GenChunk& chunk, u32 slot, u32 type, i32 x, i32 y, i32 z, u16 state);
-    void put_placeholder(world::GenChunk& chunk, u32 at);
+    void put_placeholder(world::GenChunk& chunk, u32 at, bool another);
     void drop_block_entity(world::GenChunk& chunk, u32 at);
     bool tick_is_new(u64 key);
 

@@ -8,7 +8,7 @@ the end's, an end gateway). **A command reaches into every dimension** (step 7):
 and `execute in` makes any of them its level. A
 player is in the dimension its file says, a newcomer in the one the world's spawn is in, and the nether and the end
 have the terrain of their own generators (`generate-nether-and-end`; a world from before that, or an import, keeps
-what it had, over nothing). This file is what the three are built to. Build it in the order of "The order to build it in", and
+what it had, over nothing - but for one of layers, which an import goes on with: `data-packs.md`, "Dimensions"). This file is what the three are built to. Build it in the order of "The order to build it in", and
 keep the file true as the work changes it - the names of things that do not exist yet (a `Traveller` that is an
 entity, `Pull`...) are proposals, the rules are not. What is built is marked **(built)** where it is described, with
 the file it is in; what was built otherwise than first written here says so, and why.
@@ -929,9 +929,8 @@ The whole list. Each is the decision's price, not a gap to be closed later.
 17. With `allow_entering_nether_using_portals` off, a player whose own place to come back to is in the nether and good is sent back into the
    end by its exit portal, for the place is another game's to look at; vanilla does not let them leave.
 18. Two dimensions that draw from one random sequence in the same moment draw from two forks of it; one at a time is vanilla's sequence.
-19. Of data packs' dimensions (`data-packs-design.md`, part 1; the user's word of 2026-12-27): there are twenty-eight at the most; one of terrain is
-   384 blocks high at the most, so far; its type is named and not written out in its file, which no client can be
-   told; and who was in one whose pack is gone comes to the world's spawn - in vanilla to the spawn's level, at the numbers they had where they were.
+19. Of data packs' dimensions (`data-packs-design.md`, part 1; the user's word of 2026-12-27): there are twenty-eight at the most; the type
+   of one is named and not written out in its file, which no client can be told; and who was in one whose pack is gone comes to the world's spawn - in vanilla to the spawn's level, at the numbers they had where they were.
 
 What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and
 their order; every id a client is told.
@@ -1055,7 +1054,11 @@ with four. **The game's three, and whatever is no taller, pay nothing for the ot
 - A tick that is scheduled has twelve bits for its height in memory; in a file nine, as ever, up to 512 blocks.
 - **A client** reads heights of `ceillog2(height + 1)` bits, and takes no more than two megabytes of sections. A chunk no packet holds is told from its highest section
   down, and what lies lower is air to the client (`chunk_codec.hpp`); vanilla closes the connection.
-- Tests: `TallWorld` holds each way to the ordinary one, the same blocks further up; the scenarios `tall_*`; `compare.py records_probe -k tall_ --pack tools/vanilla/packs/tall`.
+- **Terrain** is as high as its noise is and lies where that lies: a level may be higher than its noise (`Preset::level_height`, `height`), and over and under it is air. The
+  generator's rooms go by the level (`Terrain`, `BiomeGrid`, `GenChunk::make`), and what a chunk of it costs goes by the noise.
+- Tests: `TallWorld` holds each way to the ordinary one, the same blocks further up; the scenarios `tall_*`; `compare.py records_probe -k tall_ --pack tools/vanilla/packs/tall`;
+  `compare.py terrain_probe --height=-2032:4064` (the game's own functions over a noise as high as that; with four numbers the level's and then the noise's), or `--pack`;
+  `feature_probe.py pack <feature_dump> --height=-2032:4064` (the game's features in such a world).
 
 **A server without some of them** (built: `dimensions.nether`, `dimensions.end` of `elaine.json`; `docs/config.md`). Which it runs is a
 `server::DimensionSet`, made once (`dimensions_of`) and known to the mail, which every owner asks: `Game::there_`, `Hub::games_`. The table, the indices and the

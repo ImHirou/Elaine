@@ -55,6 +55,8 @@ class NoiseWorld {
     // WorldGenerationContext.getGenDepth, from min_y() up: what the carvers go by. (More than height() where the noise of a
     // pack's settings begins under its dimension.)
     i32 gen_depth() const { return preset_->gen_depth; }
+    // ChunkGenerator.getGenDepth: how high its settings say it is, whatever of that lies in the dimension.
+    i32 generator_depth() const { return preset_->height + preset_->noise_under + preset_->noise_over; }
     // The dimension's own (LevelHeightAccessor): what a chunk has sections for, and features and
     // structures go by. The nether and the end are twice as tall as their noise.
     i32 level_min_y() const { return preset_->level_min_y; }

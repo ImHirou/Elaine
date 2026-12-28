@@ -55,6 +55,12 @@ bool to_tag(yyjson_val* value, base::ByteBuf& out, std::string& why);
 // fields stand in the order in which its codec writes them.
 std::string component_json(nbt::Tag tag);
 
+// ...of any other tag that a codec has written: its fields as they stand there, and a byte that is 0 or 1 a boolean as well, for
+// whatever is a flag has to be one.
+std::string json_of(nbt::Tag tag);
+// A value as it was read, with no blank in it; "null" of none.
+std::string minified(yyjson_val* value);
+
 // Gson's JsonWriter with an indent of two blanks (setIndent("  ")): a member and an element a line, nothing behind the last.
 std::string indented(std::string_view json);
 

@@ -59,7 +59,9 @@ struct Game::Slots {
             kNone,
             kPending,  // it names a loot table with a map to somewhere that is still looked for (Game::unpack_loot)
         };
-        Is look();
+        // `make`: one that should be there and is not is made (block_entity_at) - not where stacks are being filled, for those
+        // may lie in one that would move.
+        Is look(bool make = true);
         bool has(i32 number) override;
         ItemStack get(i32 number) override;
         bool set(i32 number, ItemStack stack) override;

@@ -1090,8 +1090,7 @@ bool Decorator::place_huge_fungus(const ft::Fungus& fungus, FeatureRandom& rando
     if (world::block_of(region.block(origin.x, origin.y - 1, origin.z)) != world::block_of(fungus.base)) return false;
     i32 total = 4 + random.next_int(10);  // Mth.nextInt(random, 4, 13)
     if (random.next_int(12) == 0) total *= 2;
-    if (!fungus.planted && origin.y + total + 1 >= region.world().height())
-        return false;  // chunkGenerator.getGenDepth(): the noise's
+    if (!fungus.planted && origin.y + total + 1 >= region.world().generator_depth()) return false;
     bool huge = false;
     if (!fungus.planted) huge = random.next_float() < 0.06f;
     if (!region.pay(total * 49 * 4)) return false;
@@ -1751,13 +1750,28 @@ bool Decorator::place_freeze_top_layer(Pos origin) {
 
 namespace {
 
-// A feature that took more than one may, or that vanilla would have ended in an exception for: once a minute, for a pack that has
-// one has it in every chunk.
-void warn_of_stopped(u32 placed, Pos at) {
-    static constinit std::atomic<u64> next{0};  // (shared on purpose: said once by whichever worker finds it)
+// Once a minute, for a pack that has one of these has it in every chunk. (`next` is shared on purpose: it is said by whichever
+// worker finds it.)
+bool due_to_say(std::atomic<u64>& next) {
     const u64 now = base::now_ns();
     u64 due = next.load(std::memory_order_relaxed);
-    if (now < due || !next.compare_exchange_strong(due, now + 60'000'000'000ull, std::memory_order_relaxed)) return;
+    return now >= due && next.compare_exchange_strong(due, now + 60'000'000'000ull, std::memory_order_relaxed);
+}
+
+// A layer of a flat world for which nothing was left, and with it all that lie above.
+void warn_of_layers(i32 y, Pos at) {
+    static constinit std::atomic<u64> next{0};
+    if (due_to_say(next))
+        LOG_WARN(
+            "The layers from y %d up are not laid in the chunk at %d, %d: what is under them takes all the work that a chunk "
+            "may. (Said once a minute at the most)",
+            y, at.x >> 4, at.z >> 4);
+}
+
+// A feature that took more than one may, or that vanilla would have ended in an exception for.
+void warn_of_stopped(u32 placed, Pos at) {
+    static constinit std::atomic<u64> next{0};
+    if (!due_to_say(next)) return;
     const std::string_view name = ft::kPlacedNames[placed];
     LOG_WARN(
         "The feature %.*s was not placed to its end in the chunk at %d, %d: it takes more work than one may, or draws a "
@@ -1785,7 +1799,8 @@ void Decorator::decorate() {
         const auto fill = [&] {
             constexpr u32 kTopLayerModification = 10;  // GenerationStep.Decoration
             if (UNLIKELY(!fills_.empty()) && step == kTopLayerModification)
-                for (const Fill& f : fills_) place_fill_layer(f.height, f.state, origin);
+                for (const Fill& f : fills_)
+                    if (!place_fill_layer(f.height, f.state, origin)) return warn_of_layers(origin.y + f.height, origin);
         };
         if (step >= order_.steps()) {
             fill();

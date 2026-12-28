@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
         } else if (what == 'T') {
             auto& chunk = chunks[{x, z}];
             if (chunk) continue;
-            chunk = std::make_unique<world::GenChunk>();
+            chunk.reset(world::GenChunk::make(sections));
             generator.make_base(x, z, around_of(x, z), *chunk);
             referenced.insert({x, z});
         } else if (what == 'L') {

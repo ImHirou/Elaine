@@ -908,44 +908,18 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
             }
             warn_of_rules(rules);
         }
-    // The overworld's generator (data/minecraft/world_gen_settings.dat). A flat world is made as
-    // it was made there; for vanilla's terrain there is no generator here.
+    // What makes the world's dimensions is known by now (packs/made_with.hpp: take_over). Of an overworld that noise made nothing
+    // is made here beyond what was explored, and so WorldInfo says it of any: the void. The seed is in the same file
+    // (WorldGenSettings.CODEC: the fields of WorldOptions beside the dimensions).
     info.flat = false;
     info.sea_level = 63;  // data/minecraft/worldgen/noise_settings/overworld.json
     info.biome = static_cast<u16>(proto::reg::worldgen_biome::kTheVoid);
     std::vector<u8> gen_bytes;
     nbt::Doc gen_doc;
     if (read_nbt_gz(dir + "/data/minecraft/world_gen_settings.dat", gen_bytes, gen_doc)) {
-        // WorldGenSettings.CODEC: the fields of WorldOptions - the seed first - beside the dimensions.
         if (const nbt::Tag seed = gen_doc.root().get("data").get("seed"); seed.numeric()) info.seed = seed.as_long();
         if (const nbt::Tag any = gen_doc.root().get("data").get("generate_structures"); any.numeric())
             info.generate_structures = any.as_double() != 0;
-        const nbt::Tag generator = gen_doc.root().get("data").get("dimensions").get("minecraft:overworld").get("generator");
-        if (generator.type == nbt::kCompound && text(generator.get("type")) == "minecraft:flat") {
-            const nbt::Tag settings = generator.get("settings"), layers = settings.get("layers");
-            std::vector<world::FlatGenerator::Layer> made;
-            bool ok = layers.type == nbt::kList;
-            if (ok) {
-                for (const nbt::Tag layer : layers.elements()) {
-                    const u32 block = world::find_block(text(layer.get("block")));
-                    // "Codec.intRange(0, DimensionType.Y_SIZE).fieldOf("height")": a number, and no layer without one
-                    const nbt::Tag thick = layer.get("height");
-                    const i32 height = thick.numeric() ? thick.as_int() : -1;
-                    if (block == world::kNoId || height < 0 || height > 4064) {
-                        ok = false;
-                        break;
-                    }
-                    made.push_back({world::block_info(block).default_state, static_cast<u32>(height)});
-                }
-            }
-            const u32 biome = world::find_biome(text(settings.get("biome")));
-            if (ok) {
-                info.flat = true;
-                info.layers = std::move(made);
-                info.sea_level = -63;  // FlatLevelSource.getSeaLevel()
-                info.biome = static_cast<u16>(biome == world::kNoId ? proto::reg::worldgen_biome::kPlains : biome);
-            }
-        }
     }
 
     // The regions: every r.X.Z.mca of a dimension's blocks or of its entities, of every dimension

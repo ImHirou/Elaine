@@ -394,7 +394,7 @@ bool Game::DataAccess::set_moving_piston(Game& g, u32 data, nbt::Tag tag) {
 }
 
 bool Game::DataAccess::set_block(Game& g, BlockPos p, nbt::Tag tag, Text& why) {
-    const world::BlockEntityRef* ref = g.world_.block_entity(p.x, p.y, p.z);
+    const world::BlockEntityRef* ref = g.block_entity_at(p);
     if (!ref) {
         why = tr("commands.data.block.invalid");
         return false;

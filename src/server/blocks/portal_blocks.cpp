@@ -320,11 +320,9 @@ Gateway* Game::gateway_of(u32 gadget) {
 }
 
 Gateway* Game::gateway_at(BlockPos pos) {
-    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
-    if (!ref || (ref->data & kOpaqueBlockEntity) ||
-        world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind != block_kind::kEndGateway)
-        return nullptr;
-    return gateway_of(ref->data);
+    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind != block_kind::kEndGateway) return nullptr;
+    const world::BlockEntityRef* ref = block_entity_at(pos);
+    return ref && !(ref->data & kOpaqueBlockEntity) ? gateway_of(ref->data) : nullptr;
 }
 
 void Game::new_gateway(u32 gadget) {

@@ -41,6 +41,7 @@ bool Game::Land::matches(Game& g, const cmd::BlockArg& filter, BlockPos at, worl
     if (filter.nbt.empty()) return true;
     nbt::Doc want, has;
     base::ByteBuf saved;
+    g.block_entity_at(at);
     return g.save_block_entity(at.x, at.y, at.z, saved) == Saved::kOk &&
            want.parse(filter.nbt, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
            has.parse({saved.data, saved.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&

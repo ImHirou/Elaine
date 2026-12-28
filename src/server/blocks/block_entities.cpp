@@ -200,8 +200,9 @@ bool Game::chest_blocked(BlockPos pos) const {
 
 // RandomizableContainer.getLootTable() != null: the chest is still to be filled.
 bool Game::has_loot_table(u32 chest) const {
+    if (LIKELY(chests_[chest].keep == kNone)) return false;  // (asked of every hopper in every tick: no Doc is made for that)
     nbt::Doc doc;
-    return chests_[chest].keep != kNone && kept_entry(chests_[chest].keep, "LootTable", doc);
+    return static_cast<bool>(kept_entry(chests_[chest].keep, "LootTable", doc));
 }
 
 // RandomizableContainerBlockEntity.canOpen says no to a spectator while the chest names its table:
@@ -843,8 +844,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 const BlockState os = world_.block(other.x, other.y, other.z);
                 if (world::block_of(os) == world::block_of(state)) {  // combineWithNeigbour: the same block
                     const ChestState o = chest_state(os);
-                    const world::BlockEntityRef* obe = world_.block_entity(other.x, other.y, other.z);
                     if (o.type != kSingle && o.type != c.type && o.facing == c.facing) {
+                        const world::BlockEntityRef* obe = block_entity_at(other);  // (`be` is not asked again)
                         // (A half that is kept as the tag it came with keeps the pair shut.)
                         if (chest_blocked(other) || (obe && (obe->data & kOpaqueBlockEntity))) return Used::kSuccess;
                         // The right half is the first 27 slots (DoubleBlockCombiner.BlockType.FIRST).

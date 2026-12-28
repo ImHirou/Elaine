@@ -1,6 +1,7 @@
 # Options of this server's own: elaine.json
 
-`server.properties` is vanilla's, with its keys and their meaning. What this server can do that vanilla has no word for stands in a file of
+`server.properties` is vanilla's, with its keys and their meaning, and is read as vanilla reads it (`java.util.Properties`): a backslash stands before a colon of a
+value, or before itself (`C:\\worlds`), and at the end of a line that goes on in the next. A file that is there and cannot be read stops the start. What this server can do that vanilla has no word for stands in a file of
 its own beside it, `elaine.json`: mostly, what it can leave out.
 
 - The file is written at the first start, with every option at its default. One that is there is never changed: an option that a newer

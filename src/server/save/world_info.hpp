@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -123,10 +124,10 @@ struct WorldKept {
     packs::KeptNumbers numbers;                // ...and which number each entry has that they ever added to a registry
     std::string generation;                    // ...and what they said of world generation (packs/fingerprint.hpp)
     std::vector<ScheduledFunction> scheduled;  // TimerQueue: what `/schedule` has put off
-    // The dimensions that the world was made with, where they are others than this server says in its own words (WorldInfo::flat,
-    // noise, nether_and_end): WorldGenSettings' `dimensions`, each by its name as LevelStem.CODEC has it, in JSON - "null": the
-    // world has none of that name, one of the nether and the end. A data pack's `dimension/` is ahead of them.
-    // (server/packs/start.cpp lays them beneath all packs.)
+    // The dimensions that the world was made with, where one of them is another than this server says in its own words
+    // (WorldInfo::flat, noise, nether_and_end): WorldGenSettings' `dimensions`, each by its name as LevelStem.CODEC has it, in
+    // JSON. The overworld is always among them; what else may stand there in the place of a stem, and who reads all this:
+    // server/packs/made_with.hpp. A data pack's `dimension/` is ahead of them.
     std::vector<std::pair<std::string, std::string>> made_with;
 
     // ...and of each dimension, by its index: of those too that no game is of - one that the server leaves out, one whose data
@@ -179,6 +180,9 @@ struct WorldInfo {
     // (world::EmptyGenerator) - what lies beyond the chunks of an imported vanilla world.
     bool flat = true;
     bool noise = false;
+    // Which of the two a world begins with that is made new, as far as this server says it in its own words: what `level-type`
+    // comes to, by the presets that there are (packs/made_with.hpp). Nothing: nobody has looked at the packs (a test).
+    std::optional<bool> begins_flat;
     // The nether and the end have their terrain (worldgen::NoiseGenerator of their presets, from the same seed),
     // whatever makes the overworld's. Not so: they are the void - a world from before this server made them, an
     // imported one, one made with generate-nether-and-end=false.

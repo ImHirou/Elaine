@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/settings.hpp"
 
+#include <yyjson.h>
+
 #include <algorithm>
 #include <charconv>
-#include <cstdio>
+#include <cstdlib>
 #include <string_view>
 
+#include "base/platform.hpp"
 #include "nbt/snbt.hpp"
+#include "proto/identifier.hpp"
 #include "proto/wire.hpp"
+#include "server/packs/json.hpp"
 
 namespace server {
 
@@ -46,36 +51,62 @@ bool parse_bool(std::string_view v, bool& out) {
     return true;
 }
 
-// java.util.Properties.load, of a value as the file has it: "\:" is a colon - which is how a file that vanilla has written has
-// every colon, '=', '#' and '!' in it -, "\u00e9" a letter. (Of the password alone: it has to be the one vanilla lets in with.)
-// It may have blanks behind it, and a file that is no UTF-8 is ISO 8859-1 (Settings.loadFromFile): here it is the value that
-// says.
-std::string password_of(std::string_view line) {
-    while (line.ends_with('\n') || line.ends_with('\r')) line.remove_suffix(1);
-    line.remove_prefix(line.find('=') + 1);
-    line.remove_prefix(std::min(line.find_first_not_of(" \t\f"), line.size()));
-    std::string latin;
-    if (proto::utf16_units(line) < 0) {
-        for (const char c : line) {
-            const u8 b = static_cast<u8>(c);
-            if (b >= 0x80) latin += static_cast<char>(0xC0 | b >> 6);
-            latin += static_cast<char>(b >= 0x80 ? 0x80 | (b & 0x3F) : b);
+// ---- a file of java.util.Properties
+//
+// What vanilla has written is not what it reads as: every colon, '=', '#' and '!' of a value has a backslash before it. And what
+// somebody wrote by hand may be any of the rest: a line that ends with a backslash goes on in the next, a key ends at the first
+// '=', ':' or blank that has none before it, "\u00e9" is a letter.
+
+constexpr bool blank(char c) { return c == ' ' || c == '\t' || c == '\f'; }
+
+// Properties.LineReader.readLine: the next line that is no comment and not empty, with those that it goes on in, of however many
+// letters. False: there is none.
+bool next_line(std::string_view& left, std::string& line) {
+    line.clear();
+    bool blanks = true, goes_on = false, backslash = false;  // skipWhiteSpace, appendedLineBegin, precedingBackslash
+    while (!left.empty()) {
+        const char c = left.front();
+        left.remove_prefix(1);
+        const bool ends = c == '\n' || c == '\r';
+        if (blanks) {
+            if (blank(c) || (ends && !goes_on)) continue;
+            blanks = goes_on = false;
         }
-        line = latin;
+        if (line.empty() && (c == '#' || c == '!')) {
+            left.remove_prefix(std::min(left.find_first_of("\r\n"), left.size()));
+            blanks = true;
+        } else if (!ends) {
+            line += c;
+            backslash = c == '\\' && !backslash;
+        } else if (line.empty()) {
+            blanks = true;
+        } else if (!backslash) {
+            return true;
+        } else {
+            line.pop_back();
+            blanks = goes_on = true, backslash = false;
+            if (c == '\r' && left.starts_with('\n')) left.remove_prefix(1);
+        }
     }
-    const std::string_view v = line;
+    if (backslash) line.pop_back();
+    return !line.empty();
+}
+
+// Properties.loadConvert. False: it is no such file ("Malformed \uxxxx encoding.").
+bool without_backslashes(std::string_view v, std::string& out) {
     std::string mutf8;
     for (usize i = 0; i < v.size(); ++i) {
         if (v[i] != '\\') {
             mutf8 += v[i];
             continue;
         }
-        if (++i == v.size()) break;  // (a line that goes on in the next: not read)
-        u32 unit = 0;
-        if (v[i] == 'u' && v.size() - i > 4 &&
-            std::from_chars(v.data() + i + 1, v.data() + i + 5, unit, 16).ptr == v.data() + i + 5) {
+        if (++i == v.size()) break;  // (none is the last: next_line)
+        if (v[i] == 'u') {
+            u32 unit = 0;
+            const char* const digits = v.data() + i + 1;
+            if (v.size() - i < 5 || std::from_chars(digits, digits + 4, unit, 16).ptr != digits + 4) return false;
             i += 4;
-            if (unit < 0x80) {
+            if (unit != 0 && unit < 0x80) {
                 mutf8 += static_cast<char>(unit);
             } else if (unit < 0x800) {
                 mutf8 += static_cast<char>(0xC0 | unit >> 6);
@@ -95,7 +126,38 @@ std::string password_of(std::string_view line) {
             default: mutf8 += v[i]; break;
         }
     }
-    return nbt::to_utf8(mutf8);  // (a letter beyond the BMP is written as its two halves)
+    out = nbt::to_utf8(mutf8);  // (a letter beyond the BMP is written as its two halves)
+    return true;
+}
+
+// Properties.load0, of one line.
+bool key_and_value(std::string_view line, std::string& key, std::string& value) {
+    usize end = 0;
+    for (bool backslash = false; end < line.size(); ++end) {
+        const char c = line[end];
+        if (!backslash && (c == '=' || c == ':' || blank(c))) break;
+        backslash = c == '\\' && !backslash;
+    }
+    usize from = end;
+    for (bool separated = false; from < line.size(); ++from) {
+        if (blank(line[from])) continue;
+        if (separated || (line[from] != '=' && line[from] != ':')) break;
+        separated = true;
+    }
+    return without_backslashes(line.substr(0, end), key) && without_backslashes(line.substr(from), value);
+}
+
+// Settings.loadFromFile: a file that is no UTF-8 is ISO 8859-1.
+std::string as_utf8(std::string bytes) {
+    if (proto::utf16_units(bytes) >= 0) return bytes;
+    std::string out;
+    out.reserve(bytes.size() + bytes.size() / 8);
+    for (const char c : bytes) {
+        const u8 b = static_cast<u8>(c);
+        if (b >= 0x80) out += static_cast<char>(0xC0 | b >> 6);
+        out += static_cast<char>(b >= 0x80 ? 0x80 | (b & 0x3F) : b);
+    }
+    return out;
 }
 
 bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& err) {
@@ -156,13 +218,27 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
     else if (k == "level-seed")
         s.level_seed = std::string(v);
     else if (k == "level-type") {
-        // DedicatedServerProperties: lower case; and a server.properties has its colons escaped.
+        // DedicatedServerProperties: lower case. (And without a backslash, for whoever types here what stands in the file.)
         s.level_type.clear();
         for (const char c : v)
             if (c != '\\') s.level_type.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c));
-    } else if (k == "generator-settings")
-        s.generator_settings = v == "{}" ? std::string() : std::string(v);
-    else if (k == "generate-structures")
+    } else if (k == "generator-settings") {
+        // "GsonHelper.parse(!s.isEmpty() ? s : "{}")": of what is no JSON object vanilla does not start, whatever its world is
+        // of; and what stands behind one it does not look at.
+        packs::Json json;
+        std::string why;
+        s.generator_settings.clear();
+        if (!v.empty() && (!json.parse(v, why, true) || !yyjson_is_obj(json.root()))) {
+            err = "generator-settings is no JSON object" + (why.empty() ? std::string() : " (" + why + ")") + ": '" +
+                  std::string(v.substr(0, 200)) + "'";
+            return false;
+        }
+        if (usize length = 0; yyjson_obj_size(json.root()) != 0) {
+            char* const text = yyjson_val_write(json.root(), 0, &length);
+            if (text) s.generator_settings.assign(text, length);
+            std::free(text);
+        }
+    } else if (k == "generate-structures")
         ok = parse_bool(v, s.generate_structures);
     else if (k == "generate-nether-and-end")
         ok = parse_bool(v, s.generate_nether_and_end);
@@ -257,21 +333,37 @@ u32 net_threads_for(const Settings& s, u32 processors) {
     return std::clamp<u32>(std::min((s.seats() + 249) / 250, processors / 4), 1, kMostNetThreads);
 }
 
+std::string Settings::preset() const {
+    proto::Identifier id;
+    return proto::parse_identifier(level_type, id) ? std::string(id.ns) + ":" + std::string(id.path) : std::string();
+}
+
 bool load_properties(const std::string& path, Settings& s, std::string& err) {
-    std::FILE* f = std::fopen(path.c_str(), "r");
-    if (!f) return true;
-    char line[4096];
-    bool ok = true;
-    while (ok && std::fgets(line, sizeof line, f)) {
-        std::string_view l = trim(line);
-        if (l.empty() || l.front() == '#' || l.front() == '!') continue;
-        const auto eq = l.find('=');
-        if (eq == std::string_view::npos) continue;
-        const std::string_view key = trim(l.substr(0, eq)), value = trim(l.substr(eq + 1));
-        ok = key == "rcon.password" ? set_key(s, key, password_of(line), err) : set_key(s, key, value, err);
+    // (One that is there and cannot be read is no reason to go on as if nobody had said anything.)
+    constexpr i64 kMost = 64 << 20;
+    const base::File f = base::open_file(path.c_str(), base::kOpenRead);
+    if (f < 0) {
+        if (base::file_missing()) return true;
+        err = path + " cannot be read: " + base::file_error();
+        return false;
     }
-    std::fclose(f);
-    return ok;
+    const i64 size = base::file_size(f);
+    std::string bytes(static_cast<usize>(std::clamp<i64>(size, 0, kMost)), '\0');
+    const bool read = size >= 0 && size <= kMost && base::pread_all(f, reinterpret_cast<u8*>(bytes.data()), bytes.size(), 0);
+    if (!read) err = path + (size > kMost ? " is larger than any such file" : " cannot be read: " + base::file_error());
+    base::close_file(f);
+    if (!read) return false;
+    bytes = as_utf8(std::move(bytes));
+    std::string line, key, value;
+    for (std::string_view left = bytes; next_line(left, line);) {
+        if (!key_and_value(line, key, value)) {
+            err = path + ": Malformed \\uxxxx encoding: " + line.substr(0, 200);
+            return false;
+        }
+        // (Java keeps the blanks behind a value. Of the password so does this: it has to be the one that vanilla lets in with.)
+        if (!set_key(s, key, key == "rcon.password" ? std::string_view(value) : trim(value), err)) return false;
+    }
+    return true;
 }
 
 bool apply_args(int argc, char** argv, Settings& s, std::string& config_path, std::string& err) {

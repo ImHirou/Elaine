@@ -95,7 +95,7 @@ bool import_region(const std::string& mca, const std::string& entities_mca, i32 
 void import_poi_chunk(nbt::Tag root, i32 cx, i32 cz, std::vector<world::poi::Record>& out);
 
 // The vanilla world in `dir` (which has a level.dat): the chunks of each of its dimensions into
-// `info.chunk_dir(dimension)`, its generator and spawn into `info`.
+// `info.chunk_dir(dimension)`, its seed and spawn into `info`. (What its dimensions are was asked before: packs/made_with.hpp.)
 bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& info, std::string& err);
 
 }  // namespace server

@@ -262,7 +262,7 @@ bool Game::bees_stay_in(BlockPos pos) const {
 
 Hive* Game::hive_at(BlockPos pos) {
     if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind != block_kind::kBeehive) return nullptr;
-    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    const world::BlockEntityRef* ref = block_entity_at(pos);
     return ref && !(ref->data & kOpaqueBlockEntity) ? hive_of(ref->data) : nullptr;
 }
 

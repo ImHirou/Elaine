@@ -35,8 +35,9 @@ class Stems {
     Stems(const Reading& r, Once& out, ReadDimensions& into, bool kept = true) : r_(r), out_(out), into_(into), kept_(kept) {}
 
     // The dimension of the number `at`, which is called so, into its row. One of the three has the preset of its number, any
-    // other one more. False, and the record has what is wrong.
-    bool read(Record& in, u32 at, std::string_view name);
+    // other one more. False, and the record has what is wrong. `settings`: it is one of layers that `generator-settings` has
+    // described (read_flat_settings).
+    bool read(Record& in, u32 at, std::string_view name, bool settings = false);
     // One of the three of which no pack has a file: it is what it was, but for its type, which one may have said anew. False,
     // with `why`: nothing can be of that.
     bool stays(u32 at, std::string& why) const;
@@ -45,7 +46,6 @@ class Stems {
     void noise(Record& generator, u32 at, DimensionRow& row);
     void without_noise(u32 at, DimensionRow& row);
     void has_preset(u32 at, DimensionRow& row, const proto::gen::worldgen::Preset& preset);
-    bool made_so_high(u32 type, std::string& why) const;
     const proto::gen::dimension::Type& type_of(u32 type) const;
 
     const Reading& r_;
@@ -54,7 +54,10 @@ class Stems {
     const bool kept_;
 };
 
-// FlatLevelGeneratorSettings.CODEC, of the record that is one.
-void read_flat_settings(const Reading& r, Once& made, Record& in, world::FlatSettings& out);
+// FlatLevelGeneratorSettings.CODEC, of the record that is one. `settings`: it is what `generator-settings` says, of which vanilla
+// takes what there is of it - "resultOrPartial(LOGGER::error)" -: a layer that is none is left out, layers that are too high all
+// together are as high as they may be, and a flag that is none is not set; the log says so. Without a list of layers it is
+// nothing.
+void read_flat_settings(const Reading& r, Once& made, Record& in, world::FlatSettings& out, bool settings = false);
 
 }  // namespace server::packs

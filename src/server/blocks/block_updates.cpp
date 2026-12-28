@@ -183,23 +183,11 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         placing_moved_ = moved;
         on_place(state, pos, old);
     }
-    // EntityBlock.newBlockEntity - if the block is still the one that was set, and has none yet.
-    if (still && old_block != new_block &&
-        (chest_kind(now.kind) || now.kind == block_kind::kFurnace || sign_kind(now.kind) || now.kind == block_kind::kConduit ||
-         gadget_kind(now.kind)) &&
-        world::block_of(world_.block(pos.x, pos.y, pos.z)) == new_block && !(kept && world_.block_entity(pos.x, pos.y, pos.z))) {
-        const u32 data = chest_kind(now.kind)               ? new_chest(pos)
-                         : sign_kind(now.kind)              ? new_sign(pos)
-                         : now.kind == block_kind::kConduit ? new_conduit(pos)
-                         : gadget_kind(now.kind)            ? new_gadget(pos)
-                                                            : new_furnace(pos, cooker_of(now.block_entity));
-        world_.add_block_entity(pos.x, pos.y, pos.z, now.block_entity, data);
-        if (sign_kind(now.kind)) show_sign(data);  // (what a client is shown of it: an empty sign's text)
-        if (shown_gadget(now.kind)) show_decor(pos);
-        if (now.kind == block_kind::kShelf) show_shelf(pos);       // (ShelfBlockEntity.getUpdateTag is never empty)
-        if (now.kind == block_kind::kCampfire) show_items(pos);    // (nor is CampfireBlockEntity's)
-        if (now.kind == block_kind::kDecoratedPot) show_pot(pos);  // (an empty tag, which goes out all the same)
-    }
+    // EntityBlock.newBlockEntity - if the block is still the one that was set, and has none yet. (A copper chest keeps the one it
+    // had; and whoever heard of the block just now may have asked for it already: block_entity_at.)
+    if (still && old_block != new_block && now.block_entity != gen::kNoBlockEntity &&
+        world::block_of(world_.block(pos.x, pos.y, pos.z)) == new_block && !world_.block_entity(pos.x, pos.y, pos.z))
+        new_block_entity(pos, now);
     // Back in Level.setBlock: the rest happens only if the block is what was asked for - onPlace
     // may have made it something else, with a setBlock of its own (a TNT that went off).
     if (still && world_.block(pos.x, pos.y, pos.z) == state) {
@@ -224,6 +212,31 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         free_block_entity(gone_kind, gone);
     }
     return true;
+}
+
+bool Game::new_block_entity(BlockPos pos, const world::BlockInfo& info) {
+    const u32 kind = info.kind;
+    if (!chest_kind(kind) && kind != block_kind::kFurnace && !sign_kind(kind) && kind != block_kind::kConduit &&
+        !gadget_kind(kind))
+        return false;
+    const u32 data = chest_kind(kind)               ? new_chest(pos)
+                     : sign_kind(kind)              ? new_sign(pos)
+                     : kind == block_kind::kConduit ? new_conduit(pos)
+                     : gadget_kind(kind)            ? new_gadget(pos)
+                                                    : new_furnace(pos, cooker_of(info.block_entity));
+    world_.add_block_entity(pos.x, pos.y, pos.z, info.block_entity, data);
+    if (sign_kind(kind)) show_sign(data);  // (what a client is shown of it: an empty sign's text)
+    if (shown_gadget(kind)) show_decor(pos);
+    if (kind == block_kind::kShelf) show_shelf(pos);       // (ShelfBlockEntity.getUpdateTag is never empty)
+    if (kind == block_kind::kCampfire) show_items(pos);    // (nor is CampfireBlockEntity's)
+    if (kind == block_kind::kDecoratedPot) show_pot(pos);  // (an empty tag, which goes out all the same)
+    return true;
+}
+
+[[gnu::noinline, gnu::cold]] bool Game::make_missing(BlockPos pos) {
+    if (pos.y < world_.min_y() || pos.y > world_.max_y() || !world_.find(pos.x >> 4, pos.z >> 4)) return false;
+    const BlockState state = world_.block(pos.x, pos.y, pos.z);
+    return (st::kFlags[state] & st::kBlockEntity) && new_block_entity(pos, world::block_info_of(state));
 }
 
 // Level.removeBlock(pos, false): what stays is the block of the fluid the state held.

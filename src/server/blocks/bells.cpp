@@ -93,7 +93,7 @@ BlockState Game::bell_update(BlockState state, const BlockInfo& info, BlockPos p
 // BellBlock.attemptToRing and BellBlockEntity.onHit: it swings for the side it was struck on (`dir`; its facing
 // where nobody struck it) - a block event - and is heard. False where it has no block entity of its own.
 bool Game::ring_bell(BlockPos pos, u32 dir, u32 by) {
-    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    const world::BlockEntityRef* ref = block_entity_at(pos);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
     const u32 gadget = ref->data;
     if (dir == kNone) {

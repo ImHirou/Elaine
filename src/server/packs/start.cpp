@@ -4,7 +4,6 @@
 #include <yyjson.h>
 
 #include <algorithm>
-#include <cstdlib>
 #include <filesystem>
 #include <optional>
 #include <set>
@@ -20,6 +19,7 @@
 #include "server/packs/followed.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
+#include "server/packs/made_with.hpp"
 #include "server/packs/read/dimensions.hpp"
 #include "server/packs/read/template_rows.hpp"
 #include "server/packs/reader.hpp"
@@ -106,29 +106,6 @@ bool numbers_of(yyjson_val* said, KeptNumbers& out) {
     return std::ranges::adjacent_find(out.of, {}, &KeptNumbers::Of::registry) == out.of.end();
 }
 
-std::string text_written(yyjson_val* value) {
-    usize length = 0;
-    char* const text = yyjson_val_write(value, 0, &length);
-    std::string out = text ? std::string(text, length) : "null";
-    std::free(text);
-    return out;
-}
-
-// world.json's `dimensions` (WorldKept::made_with): "x:moon": {"type": ..., "generator": {...}}. False: it is not what this
-// server writes.
-bool made_with_of(yyjson_val* said, WorldKept& out) {
-    if (!said) return true;
-    if (!yyjson_is_obj(said) || yyjson_obj_size(said) > kMostDimensions) return false;
-    usize i, n;
-    yyjson_val *key, *stem;
-    yyjson_obj_foreach(said, i, n, key, stem) {
-        proto::Identifier id;
-        if (!proto::parse_identifier(text_of(key), id) || (!yyjson_is_obj(stem) && !yyjson_is_null(stem))) return false;
-        out.made_with.emplace_back(std::string(id.ns) + ":" + std::string(id.path), text_written(stem));
-    }
-    return true;
-}
-
 // How a start is helped that comes to nothing, behind what is wrong.
 constexpr std::string_view kWaysOut =
     "Mend it, or take the pack out of the world's datapacks/. (--safeMode starts with no pack but the server's own - and what "
@@ -144,24 +121,28 @@ bool of_world_json(const std::string& path, std::string_view bytes, Config& out,
         why = path + " cannot be read: " + wrong;
         return false;
     }
-    if (!numbers_of(section_of(json.root(), "registries"), numbers)) {
+    const i64 format = yyjson_get_sint(member(json.root(), "format"));
+    yyjson_val *const registries = section_of(json.root(), "registries"), *const dimensions =
+                                                                              section_of(json.root(), "dimensions");
+    if (!numbers_of(registries, numbers)) {
         why = path +
               ": what it says of the registries is not what this server writes (\"registries\": {\"minecraft:enchantment\": " +
               "{\"jar\": 43, \"names\": [\"x:y\"]}}). It is what the numbers of data packs' entries in the world's files mean: "
               "put back what was there";
         return false;
     }
-    if (yyjson_get_sint(member(json.root(), "format")) == kWorldFormatWithNumbers && numbers.of.empty()) {
-        why = path + " is of the format of a world whose data packs' entries have numbers (" +
-              std::to_string(kWorldFormatWithNumbers) + "), and does not say which (\"registries\"): put back what was there";
+    // (One of kWorldFormatWithDimensions says it where there are none, too: `{}` is a word, and nothing is a file that has lost
+    // it.)
+    if ((format == kWorldFormatWithNumbers && numbers.of.empty()) || (format == kWorldFormatWithDimensions && !registries)) {
+        why = path + " is of the format of a world whose data packs' entries have numbers (" + std::to_string(format) +
+              "), and does not say which (\"registries\"): put back what was there";
         return false;
     }
     world.generation = text_of(member(json.root(), "generation"));
-    yyjson_val* const dimensions = section_of(json.root(), "dimensions");
-    if (!made_with_of(dimensions, world) ||
-        (!dimensions && yyjson_get_sint(member(json.root(), "format")) == kWorldFormatWithDimensions)) {
+    if ((dimensions || format == kWorldFormatWithDimensions) && !made_with_of(dimensions, world)) {
         why = path + ": what it says of the dimensions the world was made with is not what this server writes (\"dimensions\": " +
-              "{\"minecraft:overworld\": {\"type\": ..., \"generator\": {...}}}): put back what was there";
+              "{\"minecraft:overworld\": {\"type\": ..., \"generator\": {...}}}, or \"generator\" for one that is what is said "
+              "there): what is generated from now on would not be what is there. Put back what was there";
         return false;
     }
     yyjson_val* const said = section_of(json.root(), "data_packs");
@@ -185,20 +166,40 @@ bool of_world_json(const std::string& path, std::string_view bytes, Config& out,
     return false;
 }
 
+// A file of vanilla's, unpacked. False: it is none.
+bool tag_of(std::string_view file, std::vector<u8>& bytes, nbt::Doc& doc) {
+    return world::inflate_gzip({reinterpret_cast<const u8*>(file.data()), file.size()}, bytes) &&
+           doc.parse(bytes, nbt::Form::kNamed, nbt::kTrusted) == nbt::Error::kNone;
+}
+nbt::Tag inner(nbt::Tag tag, std::string_view name) { return tag.type == nbt::kCompound ? tag.get(name) : nbt::Tag{}; }
+
+// What the dimensions of a vanilla world are (WorldGenSettings). False: the file is there and cannot be read - and it has the
+// world's seed as well: what is generated without it is another world's.
+bool of_vanilla(const std::string& folder, WorldKept& out, std::string& why) {
+    const std::string path = folder + "/data/minecraft/world_gen_settings.dat";
+    std::string file;
+    std::vector<u8> bytes;
+    nbt::Doc doc;
+    const Found found = file_of(path, file, why);
+    if (found != Found::kRead) return found == Found::kNone;
+    if (!tag_of(file, bytes, doc)) {
+        why = path + " cannot be read: it is none of vanilla's";
+        return false;
+    }
+    take_over(inner(doc.root(), "data"), out);
+    return true;
+}
+
 // LevelStorageSource.readDataConfig: "DataPacks" of level.dat, whose two lists have to be there - of one that says something
 // else of them the default is taken, and that is logged (".resultOrPartial(LOGGER::error).orElse(DEFAULT)"). False: it is no
 // level.dat at all.
 bool of_level_dat(const std::string& path, std::string_view file, Config& out, std::string& why) {
     std::vector<u8> bytes;
     nbt::Doc doc;
-    if (!world::inflate_gzip({reinterpret_cast<const u8*>(file.data()), file.size()}, bytes) ||
-        doc.parse(bytes, nbt::Form::kNamed, nbt::kTrusted) != nbt::Error::kNone) {
+    if (!tag_of(file, bytes, doc)) {
         why = path + " cannot be read: it is no level.dat";
         return false;
     }
-    const auto inner = [](nbt::Tag tag, std::string_view name) {
-        return tag.type == nbt::kCompound ? tag.get(name) : nbt::Tag{};
-    };
     const nbt::Tag data = inner(doc.root(), "Data"), said = inner(data, "DataPacks");
     const auto names = [&](std::string_view key, std::vector<std::string>& to, nbt::Tag of) {
         const nbt::Tag list = inner(of, key);
@@ -275,9 +276,15 @@ bool goes_without(const std::vector<Pack>& packs, const KeptNumbers& numbers, st
 
 // `packs` come to be the same packs but for the one that is more than is read of any. `time`: how many of them there were with
 // it - from the third on none is left but the program's own, for a start is not held up for longer than that. False, with `err`:
-// goes_without.
+// goes_without, or what is too much is what the world was made with, which is no pack's and is never left out.
 bool without_refused(const Resources& all, u32 time, const KeptNumbers& numbers, std::vector<Pack>& packs, std::string& err) {
     const std::string refused = all.refused().id;
+    if (UNLIKELY(!all.refused().texts.empty())) {
+        err =
+            "Failed to load the data packs: " + refused + " is not read, for " + all.may().why() +
+            ". A world does not go on without that, so the server does not start: take a data pack out of the world's datapacks/";
+        return false;
+    }
     LOG_ERROR("The data pack %s is not read, for %s", refused.c_str(), all.may().why().c_str());
     if (time > 2) LOG_ERROR("No data pack is read: three of them are more than is read of any");
     std::vector<Pack> left, out;
@@ -298,109 +305,6 @@ bool lay(std::vector<Pack> packs, u32& refused, const KeptNumbers& numbers, std:
         }
         if (!without_refused(*all, ++refused, numbers, packs, err)) return false;
     }
-    return true;
-}
-
-// The world's own word of its dimensions, laid beneath the packs (WorldDimensions.bake: a pack's `dimension/` is ahead of it).
-std::vector<Pack> over_the_worlds_own(const WorldKept& world, std::vector<Pack> packs, bool spare = false) {
-    Pack own;
-    own.spare = spare;
-    own.id = "the world itself (world.json: dimensions)";
-    for (const auto& [name, stem] : world.made_with) {
-        const usize colon = name.find(':');
-        if (stem != "null")
-            own.texts.emplace_back("data/" + name.substr(0, colon) + "/dimension/" + name.substr(colon + 1) + ".json", stem);
-    }
-    std::ranges::sort(own.texts);
-    if (!own.texts.empty()) packs.insert(packs.begin(), std::move(own));
-    return packs;
-}
-
-// What a new world is made with (DedicatedServerProperties.WorldDimensionData.create): the dimensions of the preset that
-// `level-type` names, a pack's or the jar's - those that this server says otherwise than in its own words: the jar's `normal` and
-// `flat` are WorldInfo's, and so are a nether and an end as `normal` has them. `packs`: null: none is on. False, with `err`.
-// `settled`: what `generator-settings` says is among them.
-bool make_with_level_type(const Settings& s, const Resources* packs, WorldKept& world, bool& settled, std::string& err) {
-    constexpr std::string_view kFolder = "worldgen/world_preset", kNormal = "minecraft:normal", kFlat = "minecraft:flat",
-                               kOverworld = "minecraft:overworld";
-    std::string type;  // Identifier.tryParse
-    if (proto::Identifier id; proto::parse_identifier(s.level_type, id)) type = std::string(id.ns) + ":" + std::string(id.path);
-    settled = type == kFlat && !s.generator_settings.empty();
-    if ((!packs || !packs->touched(kFolder)) && !settled && (type == kNormal || type == kFlat)) return true;
-
-    std::optional<Resources> jars;  // (no pack is on: of the jar's own files these alone are looked at)
-    if (!packs) {
-        std::vector<Pack> own(1);
-        own[0].id = kVanilla, own[0].source = Pack::kBuiltIn;
-        packs = &jars.emplace(std::move(own), [](std::string_view folder) { return folder == "worldgen/world_preset"; });
-    }
-    const auto stack_of = [&](std::string_view name) {
-        const usize colon = name.find(':');
-        return packs->stack(name.substr(0, colon), std::string(kFolder) + "/" + std::string(name.substr(colon + 1)) + ".json");
-    };
-    std::span<const Resources::Resource> its = type.empty() ? std::span<const Resources::Resource>() : stack_of(type);
-    if (its.empty()) {
-        // "worldPresets.get(WorldPresets.NORMAL).or(() -> worldPresets.listElements().findAny())"
-        std::string found(kNormal);
-        its = stack_of(kNormal);
-        packs->each(kFolder, ".json", [&](const std::string& id, std::span<const Resources::Resource> stack) {
-            if (its.empty()) its = stack, found = id;
-        });
-        LOG_WARN("Failed to parse level-type %s, defaulting to %s", s.level_type.c_str(), found.c_str());
-        type = found;
-        if (its.empty()) {
-            err = "Invalid datapack contents: can't find default preset";
-            return false;
-        }
-    }
-    if (packs->own(its.back()) && !settled && (type == kNormal || type == kFlat)) return true;
-
-    const auto wrong = [&](const std::string& what) {
-        err = "level-type " + s.level_type + ": the preset " + type + " (" + packs->pack_of(its.back()).id + "): " + what +
-              ". The server does not start: a world is made of that. " + std::string(kWaysOut);
-        return false;
-    };
-    std::string bytes, why;
-    Json json, normal;
-    if (!packs->read(its.back(), bytes, why) || !json.parse(bytes, why)) return wrong(why);
-    yyjson_val* const dimensions = member(json.root(), "dimensions");
-    if (!yyjson_is_obj(dimensions)) return wrong("No key dimensions");
-    for (const Resources::Resource& r : stack_of(kNormal))
-        if (packs->own(r)) normal.parse(packs->own_text(r), why);
-    const auto as_ever = [&](std::string_view name, yyjson_val* stem) {
-        yyjson_val* const was = member(member(normal.root(), "dimensions"), std::string(name).c_str());
-        return was && yyjson_equals(was, stem);
-    };
-    std::set<std::string> named;
-    usize i, n;
-    yyjson_val *key, *stem;
-    yyjson_obj_foreach(dimensions, i, n, key, stem) {
-        proto::Identifier id;
-        if (!proto::parse_identifier(text_of(key), id))
-            return wrong("Not a valid resource location: " + std::string(text_of(key)));
-        std::string name = std::string(id.ns) + ":" + std::string(id.path);
-        named.insert(name);
-        const bool below = name == kOwnDimensions[kNetherDimension].name || name == kOwnDimensions[kEndDimension].name;
-        if ((below && !s.generate_nether_and_end) || ((below || name == kOverworld) && as_ever(name, stem))) continue;
-        std::string text = text_written(stem);
-        if (name == kOverworld && settled) {
-            // "worldDimensions.replaceOverworldGenerator(registries, new FlatLevelSource(parsedSettings.get()))"
-            Json given;
-            if (!given.parse(s.generator_settings, why) || !yyjson_is_obj(given.root())) {
-                LOG_ERROR("generator-settings is no JSON object (%s): the world is made without it", why.c_str());
-                settled = false;
-                if (packs->own(its.back())) continue;  // (the jar's `flat` is this server's own)
-            } else {
-                text = "{\"type\":" + text_written(member(stem, "type")) +
-                       ",\"generator\":{\"type\":\"minecraft:flat\",\"settings\":" + text_written(given.root()) + "}}";
-            }
-        }
-        world.made_with.emplace_back(std::move(name), std::move(text));
-    }
-    if (!named.contains(std::string(kOverworld))) return wrong("Missing overworld dimension");
-    for (const u32 d :
-         {kNetherDimension, kEndDimension})  // (WorldDimensions.dimensions: a level is made of each it has, and of no other)
-        if (const std::string name(kOwnDimensions[d].name); !named.contains(name)) world.made_with.emplace_back(name, "null");
     return true;
 }
 
@@ -434,8 +338,16 @@ bool leave_out(Resources& all, const Problems& problems, std::string& err) {
     };
     const auto refuse = [&](const Problems::Wrong& w, std::string_view why) {
         const std::span<const Resources::Resource> stack = all.stack(w.space, w.path);
-        err = "Failed to load the data packs: " + its(w) + (stack.empty() ? "" : " of " + all.pack_of(stack.back()).id) + ": " +
-              w.what + ". " + std::string(why) + "the server does not start. " + std::string(kWaysOut);
+        const Pack* const whose = stack.empty() ? nullptr : &all.pack_of(stack.back());
+        if (whose && !whose->texts.empty())  // (what the world is made with, which is no pack's and is helped otherwise)
+            err = "Failed to load " + whose->id + ": " + w.id + ": " + w.what + ". " + std::string(why) +
+                  "the server does not start. " +
+                  (whose->id == kOfWorldJson || whose->id == kOfVanillas
+                       ? "If a data pack had what is missing, put that back into the world's datapacks/"
+                       : "Name another level-type, or mend the data pack that has this one");
+        else
+            err = "Failed to load the data packs: " + its(w) + (whose ? " of " + whose->id : "") + ": " + w.what + ". " +
+                  std::string(why) + "the server does not start. " + std::string(kWaysOut);
         return false;
     };
     std::set<std::string> gone;  // (of one file there may be more to say than one thing)
@@ -469,6 +381,7 @@ bool find_packs(const Settings& s, WorldInfo& world, std::string& err) {
     Opened& o = world.packs;
     Config kept = of_settings(s);
     bool anew = true;  // there is no world yet
+    std::string_view itself = kOfWorldJson;
     if (!s.level_name.empty()) {
         o.place.folder = s.level_name + "/datapacks";
         o.place.writes = s.options.saving.world;
@@ -485,8 +398,8 @@ bool find_packs(const Settings& s, WorldInfo& world, std::string& err) {
             const Found of_theirs = file_of(theirs, bytes, err);
             if (of_theirs == Found::kBroken) return false;
             if (of_theirs == Found::kRead) {
-                kept = Config{}, anew = false;
-                if (!of_level_dat(theirs, bytes, kept, err)) return false;
+                kept = Config{}, anew = false, itself = kOfVanillas, world.once.settles = true;
+                if (!of_level_dat(theirs, bytes, kept, err) || !of_vanilla(s.level_name, world.kept, err)) return false;
             }
         }
     }
@@ -502,15 +415,16 @@ bool find_packs(const Settings& s, WorldInfo& world, std::string& err) {
     world.kept.packs = s.safe_mode ? Config{all->selected, {}, all->features} : all->config();
     if (!s.safe_mode && !goes_without(there_and_not_on(kept, *all, o.place.folder), world.kept.numbers, err)) return false;
     u32 refused = 0;
-    if (!lay(over_the_worlds_own(world.kept, all->those(all->selected)), refused, world.kept.numbers, o.resources, err))
+    if (!lay(over_the_worlds_own(world.kept, all->those(all->selected), itself), refused, world.kept.numbers, o.resources, err))
         return false;
     if (anew) {
-        bool settled = false;
-        if (!make_with_level_type(s, o.resources.get(), world.kept, settled, err)) return false;
-        if (!world.kept.made_with.empty() &&
-            !lay(over_the_worlds_own(world.kept, o.resources ? o.resources->packs() : all->those(all->selected), settled),
-                 refused, world.kept.numbers, o.resources, err))
-            return false;
+        std::string settings;
+        if (!make_with_level_type(s, o.resources.get(), world, settings, err)) return false;
+        std::vector<Pack> packs = o.resources ? o.resources->packs() : all->those(all->selected);
+        const usize there = packs.size();
+        packs = over_the_worlds_own(world.kept, std::move(packs), "level-type " + s.level_type, settings);
+        if (packs.size() != there && !lay(std::move(packs), refused, world.kept.numbers, o.resources, err)) return false;
+        world.once.settles = true;
     }
     o.repository = std::move(all);
     return true;
@@ -540,7 +454,8 @@ bool read_once(Resources* files, KeptNumbers& kept, Once& made, std::string& err
         made.tables.undo();
         made.numbers = {}, made.rows = {}, made.tests.reset(), made.start = {}, made.trials.reset(), made.environment.reset(),
         made.sounds.reset(), made.spawns.reset(), made.features.reset(), made.world.reset(), made.templates.reset(),
-        made.made_of.clear(), made.told = {}, made.tags.reset(), made.generation.clear(), made.dimensions.reset();
+        made.made_of.clear(), made.told = {}, made.tags.reset(), made.generation.clear(), made.dimensions.reset(),
+        made.made_with.clear();
         set_of_the_start({}), set_trial_configs(nullptr);
         kept = before;
         if (!make_numbers(files, kept, &takes_entries, made.numbers, err)) return false;
@@ -626,12 +541,10 @@ bool read_packs(WorldInfo& world, void (*commands)(cmd::Registry&), std::string&
                 "from now "
                 "on may not meet those that are there");
         world.kept.generation = world.once.generation;
-        if (kDimensions[kOverworldDimension].generator == DimensionRow::kWorld)  // (`generator-settings` that came to nothing)
-            std::erase_if(world.kept.made_with,
-                          [](const auto& one) { return one.first == kDimensions[kOverworldDimension].name; });
+        if (world.once.settles) settle(world);
         for (const auto& [name, stem] : world.kept.made_with)  // (what a pack brings all the same is there)
             for (const u32 d : {kNetherDimension, kEndDimension})
-                if (stem == "null" && kDimensions[d].name == name && kDimensions[d].generator == DimensionRow::kOwn)
+                if (stem == kNoLevel && kDimensions[d].name == name && kDimensions[d].generator == DimensionRow::kOwn)
                     world.without |= 1u << d;
         o.resources.reset();
         world.in_force->put(o.library->tables), world.in_force->started();

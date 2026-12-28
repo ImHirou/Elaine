@@ -22327,6 +22327,15 @@ def anvil_region(path: str, chunks: dict) -> None:
         f.write(header + body)
 
 
+# The nether and the end of a world as vanilla makes one (WorldGenSettings' `dimensions`): it has a level of each that is named there.
+ANVIL_BELOW = {
+    "minecraft:the_nether": {"type": "minecraft:the_nether", "generator": {"type": "minecraft:noise", "settings": "minecraft:nether", "biome_source": {
+        "type": "minecraft:multi_noise", "preset": "minecraft:nether"}}},
+    "minecraft:the_end": {"type": "minecraft:the_end", "generator": {"type": "minecraft:noise", "settings": "minecraft:end", "biome_source": {
+        "type": "minecraft:the_end"}}},
+}
+
+
 def anvil_world(path: str, extra: dict | None = None, fluid_ticks: list | None = None, facing: tuple = (0.0, 0.0),
                 spawn: tuple = ("minecraft:overworld", (4, -60, 4))) -> dict:
     """The world: nine chunks of a flat desert around the origin's north-east, with things in the
@@ -22357,8 +22366,8 @@ def anvil_world(path: str, extra: dict | None = None, fluid_ticks: list | None =
     with open(os.path.join(path, "data", "minecraft", "world_gen_settings.dat"), "wb") as f:
         f.write(gzip.compress(anvil_named({"DataVersion": version, "data": {"seed": mc.Long(42), "dimensions": {
             "minecraft:overworld": {"type": "minecraft:overworld", "generator": {"type": "minecraft:flat", "settings": {
-                "biome": "minecraft:desert", "features": mc.Byte(0), "lakes": mc.Byte(0),
-                "layers": [{"block": "minecraft:bedrock", "height": 1}, {"block": "minecraft:sandstone", "height": 3}]}}}}}})))
+                "biome": "minecraft:desert", "features": mc.Byte(0), "lakes": mc.Byte(0), "structure_overrides": [],
+                "layers": [{"block": "minecraft:bedrock", "height": 1}, {"block": "minecraft:sandstone", "height": 3}]}}}, **ANVIL_BELOW}}})))
 
     lit_furnace = {"id": "minecraft:furnace", "properties": {"facing": "north", "lit": "true"}}
     things = {
