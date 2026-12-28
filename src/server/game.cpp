@@ -1134,7 +1134,9 @@ Game::Found Game::place_traveller(Traveller& t) {
     // it.)
     const bool rides = t.arrival.rides, behind_it = rides || t.arrival.beside;
     Placed at;
-    Found found = find_place(t.arrival, coming(t.arrival, !behind_it, behind_it ? nullptr : &c.player.respawn), false, at);
+    Coming who = coming(t.arrival, !behind_it, behind_it ? nullptr : &c.player.respawn);
+    who.spectator = !behind_it && c.player.spectator();
+    Found found = find_place(t.arrival, who, false, at);
     if (found == Found::kWaits) return found;
     if (found == Found::kBounces) {  // (it has a place where it left: back it goes)
         at = {};

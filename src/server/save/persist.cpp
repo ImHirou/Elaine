@@ -124,6 +124,7 @@ u32 Game::new_chest(BlockPos pos) {
     // A chiseled bookshelf's: no slot was touched yet (DEFAULT_LAST_INTERACTED_SLOT). A jukebox's, a campfire's: it ticks.
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     if (kind == block_kind::kChiseledBookshelf) chests_[data].num[Chest::kLastSlot] = -1;
+    if (kind == block_kind::kJukebox) chests_[data].num[Chest::kPlaylist] = -1;  // (JukeboxBlockEntity.NO_PLAYLIST_POS)
     if (kind == block_kind::kJukebox || kind == block_kind::kCampfire || kind == block_kind::kBrewingStand) {
         chests_[data].ticker = kind == block_kind::kJukebox    ? Chest::kJukeboxTicker
                                : kind == block_kind::kCampfire ? Chest::kCampfireTicker
@@ -479,6 +480,8 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                 if (kind == block_kind::kJukebox) {
                     chests_[data].num[Chest::kSong] = chests_[data].num[Chest::kSongTicks] = 0;
                     if (chest.num[Chest::kSong] != 0) jukebox_resume(data, std::max(chest.num[Chest::kSongTicks], 0));
+                    // (The slot it came to last is any int a tag gave it.)
+                    if (!chests_[data].num[Chest::kHasPlaylist]) chests_[data].num[Chest::kPlaylist] = -1;
                 }
                 // (A lectern's book says how many pages it has; the page is one of them.)
                 if (kind == block_kind::kLectern) lectern_set_book(data, chests_[data].items[0].take(), chest.num[Chest::kPage]);

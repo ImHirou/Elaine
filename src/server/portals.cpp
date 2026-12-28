@@ -354,7 +354,8 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
             // EndPortalBlock.getPortalDestination, into the end: the platform under ServerLevel.END_SPAWN_POINT
             // (100, 50, 0), facing west; "if (entity instanceof ServerPlayer) spawnPos = spawnPos.subtract(0, 1, 0)".
             if (!chunks_here(98, -2, 102, 2, at_once, true)) return Found::kWaits;
-            create_end_platform({100, 49, 0});  // "BlockPos.containing(spawnPos).below()"
+            // "if (!entity.isSpectator()) createEndPlatform(newLevel, BlockPos.containing(spawnPos).below(), true)"
+            if (LIKELY(!who.spectator)) create_end_platform({100, 49, 0});
             out.x = 100.5, out.y = who.player ? 49.0 : 50.0, out.z = 0.5;
             settle_motion(who, 90.0f, 0.0f, kDelta | kRelXRot,
                           out);  // Direction.WEST.toYRot(); "Relative.union(DELTA, Set.of(X_ROT))"

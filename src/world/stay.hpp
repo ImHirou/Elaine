@@ -112,6 +112,7 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
     switch (info.kind) {
         case block_kind::kTorch:          // BaseTorchBlock: Block.canSupportCenter(level, below, UP)
         case block_kind::kRedstoneTorch:  // ...
+        case block_kind::kSmallMushroom:  // MushroomBlock: the same, in any light
         case block_kind::kCandle:         // CandleBlock: the same
             return level.center(x, y - 1, z, kUp);
         case block_kind::kWallTorch: return against(horizontal(state, info, 1));  // WallTorchBlock.canSurvive
@@ -127,7 +128,8 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
         case block_kind::kHangingSign:
             // CeilingHangingSignBlock: "isFaceSturdy(..., DOWN, SupportType.CENTER)", whatever the block is
             return level.center(x, y + 1, z, kDown);
-        case block_kind::kAmethystCluster:  // AmethystClusterBlock
+        case block_kind::kAmethystCluster:  // AbstractCrystalClusterBlock
+        case block_kind::kIceCrystal:
             return against(kFacingOfSix[(state - info.first_state) / props::amethyst_cluster::kFacingStride]);
 
         // ---- plants. VegetationBlock.mayPlaceOn of the block below: what the plant's class asks is a bit of that state, and the
@@ -156,12 +158,6 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
         case block_kind::kAttachedStem:  // StemBlock, AttachedStemBlock.mayPlaceOn
             return t.is(below(),
                         info.alt[0] == blk::kPumpkin ? tag::block::kSupportsPumpkinStem : tag::block::kSupportsMelonStem);
-        case block_kind::kSmallMushroom: {
-            // MushroomBlock: on mycelium and its like in any light, else in the dark on what is solid all through.
-            const BlockState under = below();
-            if (t.grow[under] & state::kMushroomGround) return true;
-            return level.raw_brightness(x, y, z) < 13 && (state::kFaceFull[under] & state::kSolidRender) != 0;
-        }
         case block_kind::kDoublePlant: {  // DoublePlantBlock
             constexpr u32 kHalf = props::double_plant::kHalfStride;
             return upper(state, info, kHalf) ? on_its_lower(kHalf) : (t.supports(below()) & info.alt[0]) != 0;
