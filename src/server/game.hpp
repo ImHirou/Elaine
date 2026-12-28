@@ -4991,6 +4991,9 @@ class Game {
     world::BlockState speleothem_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
     world::BlockState speleothem_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir);
     void tick_speleothem(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void drop_stalactite(world::BlockState state, proto::BlockPos pos);
+    bool speleothem_starts(const world::BlockInfo& block, proto::BlockPos pos, u32 dir) const;
+    bool icicle_melts(proto::BlockPos pos) const;
     bool speleothem_tip_grows(world::BlockState tip_state, proto::BlockPos tip_pos) const;
     void grow_speleothem(const world::BlockInfo& info, proto::BlockPos from, u32 dir);
     void random_tick_speleothem(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);

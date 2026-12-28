@@ -21,6 +21,7 @@
 // chunk. Chest::num has the ticks since the song began [kSongTicks] and the song that plays, + 1 [kSong], the place in the
 // playlist [kPlaylist] and whether it has one [kHasPlaylist]; a jukebox ticks with the campfires (Game::tickers_), in the order
 // they were made.
+#include "item/codec.hpp"
 #include "item/food.hpp"
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
