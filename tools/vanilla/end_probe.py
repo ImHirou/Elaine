@@ -73,7 +73,7 @@ def named(state: int) -> str:
 
 class Eye(Actor):
     """A bot that keeps what the end shows it."""
-    logged = MENUS | {"block_update", "section_blocks_update", "level_chunk_with_light", "forget_level_chunk", "level_event", "explode",
+    logged = MENUS | {"block_update", "section_blocks_update", "level_chunk_with_light", "forget_level_chunk", "level_event", "explode", "add_entity_motion",
                       "boss_event", "system_chat", "respawn", "game_event", "disconnect"}
 
     def __init__(self, port: int, name: str):
@@ -121,9 +121,10 @@ class Eye(Actor):
                 if kind in (3000, 3001, 1032, 1028):
                     self.told.append(["level event", kind, pos, data])
             elif name == "explode":
-                at, radius, blocks = (r.f64(), r.f64(), r.f64()), r.f32(), r.i32()
-                knocked = r.bool() and (r.f64(), r.f64(), r.f64())
-                self.told.append(["blast", at, radius, "blocks" if blocks else "no block", "particle", r.varint(), "thrown" if knocked else "not thrown"])
+                e = mc.read_explosion(r)
+                self.told.append(["blast", e["center"], e["radius"], "blocks" if e["blocks"] else "no block", "particle", e["particle"], "heard" if e["sound"] is not None else "unheard"])
+            elif name == "add_entity_motion":
+                self.told.append(["thrown", [round(v, 4) for v in (r.varint(), mc.read_lp_vec3(r))[1]]])
             elif name == "boss_event":
                 bar, op = r.uuid(), r.varint()
                 if op == 0:
@@ -412,7 +413,7 @@ def session(port: int, name: str, console, only: set) -> list:
         lock.sync()
         run(30)
         bot.news()
-        bot.c.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # (STAB)
+        bot.c.send("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # (STAB)
         lock.sync()
         run(1)
         record("crystal", "stabbed with a spear", [bot.news(), bot.crystals(here, 12)])

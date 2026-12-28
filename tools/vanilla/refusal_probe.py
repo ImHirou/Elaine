@@ -72,6 +72,9 @@ CASES = [
     ("configuration: options cut short", "configuration", "client_information", mc.mc_str("en_us")),
     ("configuration: a code of conduct accepted", "configuration", "accept_code_of_conduct", b""),
     ("configuration: no such id", "configuration", NO_SUCH_ID, b""),
+    ("configuration: finished too soon", "configuration", "finish_configuration", b""),
+    ("configuration: a pack loaded that nobody sent", "configuration", "resource_pack", bytes(16) + varint(0)),
+    ("configuration: a pack accepted that nobody sent", "configuration", "resource_pack", bytes(16) + varint(3)),
     ("a keep-alive", "play", "keep_alive", bytes(8)),
     ("a keep-alive cut short", "play", "keep_alive", bytes(7)),
     ("a cookie", "play", "cookie_response", COOKIE),
@@ -83,7 +86,12 @@ CASES = [
     ("a slot and 100000 bytes", "play", "set_carried_item", struct.pack(">h", 1) + bytes(100000)),
     ("a payload too long", "play", "custom_payload", mc.mc_str("minecraft:x") + bytes(140000)),
     ("a payload as long as it may be", "play", "custom_payload", mc.mc_str("minecraft:register") + bytes(32767)),
-    ("the tenth of nine actions", "play", "player_action", varint(9) + BLOCK + b"\x00" + varint(0)),
+    ("the eleventh of ten actions", "play", "player_action", varint(10) + BLOCK + b"\x00" + varint(0)),
+    ("an action with a number below nought", "play", "player_action", varint(1) + BLOCK + b"\x00" + varint(0xFFFFFFFF)),
+    ("a brand said a second time", "play", "custom_payload", mc.mc_str("minecraft:brand") + mc.mc_str("vanilla")),
+    ("a brand cut short", "play", "custom_payload", mc.mc_str("minecraft:brand") + varint(9) + b"van"),
+    ("no mods at all", "play", "custom_payload", mc.mc_str("minecraft:mod_list") + varint(0)),
+    ("a mod with a name that is none", "play", "custom_payload", mc.mc_str("minecraft:mod_list") + varint(1) + mc.mc_str("A mod") + varint(0)),
     ("the eighth of seven commands", "play", "player_command", varint(0) + varint(7) + varint(0)),
     ("the fourth of three client commands", "play", "client_command", varint(3)),
     ("a subscription there is not", "play", "debug_subscription_request", varint(1) + varint(99)),
@@ -93,7 +101,7 @@ CASES = [
     ("a click with an item there is not", "play", "container_click",
      varint(0) + varint(0) + struct.pack(">hb", 9, 0) + varint(0) + varint(0) + b"\x01" + varint(99999) + varint(1) +
      varint(0) + varint(0)),
-    ("a number key pressed beside the slots", "play", "container_click",     # (throws in its handler, which is logged)
+    ("a number key pressed beside the slots", "play", "container_click",     # (throws in its handler)
      varint(0) + varint(0) + struct.pack(">hb", -999, 0) + varint(2) + varint(0) + b"\x00"),
     ("a click with 129 slots", "play", "container_click",
      varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(0) + varint(129)),
