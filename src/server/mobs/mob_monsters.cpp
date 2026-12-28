@@ -713,12 +713,13 @@ void Game::ranged_attack(MobTick& t, u32 target, float power) {
     const double yd = ents_.y[target] + static_cast<double>(whom.height) * 0.3333333333333333 - at[1];
     const double zd = ents_.z[target] - t.self.z;
     const double distance = std::sqrt(xd * xd + zd * zd);
-    // Projectile.spawnProjectileUsingShoot(arrow, level, projectile, xd, yd + distance * 0.2f, zd, 1.6f, uncertainty)
+    // Projectile.spawnProjectileUsingShoot(arrow, level, projectile, xd, yd + distance *
+    // arrow.getTrajectoryCorrectionFactor(), zd, 1.6f, uncertainty)
     phys::Motion m{{at[0], at[1], at[2]}, {0, 0, 0}};
     float rot[2] = {0, 0};
     double drawn[6];
     for (double& d : drawn) d = random_double();
-    phys::shoot(m, rot, xd, yd + distance * 0.20000000298023224, zd, 1.6f,
+    phys::shoot(m, rot, xd, yd + distance * phys::correction_of(phys::kArrow), zd, 1.6f,
                 static_cast<float>(14 - static_cast<i32>(difficulty_) * 4), drawn);  // RangedAttackMob.rangedAttackUncertainty
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
     const u32 shot = add_shot(type, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], std::move(ammo), row);

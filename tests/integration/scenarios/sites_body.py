@@ -380,7 +380,7 @@ def test_sites_body_every_change_of_its_effects_is_told(srv: Server):
 def test_sites_body_how_far_it_rose_and_fell(srv: Server):
     """ServerPlayer.tick and resetFallDistance: LEVITATION every tick it levitates, from where it began to; FALL_FROM_HEIGHT as a fall ends, from
     where a tick found it falling. Fifty blocks up are an advancement, and forty-five none; from the top of the world to its bottom is
-    one, and from twenty blocks lower none - on the ground, and as well in water, which ends a fall with no landing."""
+    one, and from twenty blocks lower none. Water leaves nothing of a fall and does not end it: that is told where he stands on its bottom."""
     a = wet_start(srv)
     x, y, z = SPAWN
 
@@ -417,10 +417,10 @@ def test_sites_body_how_far_it_rose_and_fell(srv: Server):
     run_command(a, f"setblock {int(x) + 4} {int(y)} {int(z)} water")
     run_command(a, f"tp Bob {x + 4} 320 {z}")
     run_command(b, "list")                      # (his client takes the teleport)
-    for to in (319.5, y):
-        b.go(x + 4, to, z, ground=False)
+    for to, stands in ((319.5, False), (y, False), (y, True)):
+        b.go(x + 4, to, z, ground=stands)
         settle(a, b)
-        assert _sites_body_done(b, "adventure/fall_from_world_height") == (to == y), to
+        assert _sites_body_done(b, "adventure/fall_from_world_height") == stands, (to, stands)
 
 
 @test(gamemode="survival")

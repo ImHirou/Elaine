@@ -55,9 +55,10 @@ void Game::tell_move(u32 row, phys::Body& b) {
             play_sound_near(gen::sound::kEntityParrotFly, gp::kEntity[entity_type::kParrot].sound_source, ents_.x[row],
                             ents_.y[row], ents_.z[row], 0.15f, 1.0f);
     if (LIKELY(!listeners_.any())) return;
-    if (happened & phys::kHitGround) game_event(events::kHitGround, ents_.x[row], ents_.y[row], ents_.z[row], row, b.fell_on);
+    // (Its move's own first: that it came down is asked behind what the blocks do to it.)
     if (happened & phys::kBounced) game_event_of(events::kBounce, row);
     if (happened & phys::kFlapped) game_event_of(events::kFlap, row);
+    if (happened & phys::kHitGround) game_event(events::kHitGround, ents_.x[row], ents_.y[row], ents_.z[row], row, b.fell_on);
 }
 
 // ...and its step, or its stroke in water: "gameEvent(STEP, position(), Context.of(this, <the state a hair below its feet>))".
@@ -144,7 +145,7 @@ void Game::play_step(u32 row, phys::Body& b) {
             if (const mobs::SoundSet* set = how.set ? sound_set(row) : nullptr; set && set->step != mobs::kNoSound)
                 sound = set->step;
             else if ((how.when == steps::kYoung && young) || (how.when == steps::kOnSand && base::among(steps::kCamelSand, id)) ||
-                     (how.when == steps::kInLava && !b.first_tick && b.lava_height > 0))
+                     (how.when == steps::kInLava && phys::is_in_lava(b)))
                 sound = how.other;
             else if (UNLIKELY(how.when == steps::kGreen))
                 sound = steps::kCopperGolem[ents_.shown(row, gen::entity_data::copper_golem::kWeatherState) & 3];
@@ -273,10 +274,18 @@ void Game::splash(u32 row, double x, double y, double z, float volume) {
 }
 
 // Entity.playEntityOnFireExtinguishedSound: its fire went out in a block, or in the rain (Body::extinguished), or - of what lives
-// - a fire ended its frost (tick_health). Played and taken. It does not ask whether it is silent, and whoever burned hears it
+// - a fire ended its frost (tick_health). Played and taken - and heard but once in twenty ticks: "if (extinguishSoundCooldown >
+// 0) return; extinguishSoundCooldown = 20; if (isSilent()) return", which every base tick takes one of. Whoever burned hears it
 // too: it is "level().playSound(null, ...)", and nothing on a client.
 void Game::hiss(u32 row, phys::Body& b) {
+    constexpr i32 kHissEvery = 20;
     b.extinguished = false;
+    if (const u32 slot = ents_.slot[row]; LIKELY(slot < movers_.size())) {
+        const i32 now = tick_count(row);
+        if (now < movers_[slot].hisses_from) return;
+        movers_[slot].hisses_from = java_add(now, kHissEvery);
+    }
+    if (UNLIKELY(silent(row))) return;
     play_sound(gen::sound::kEntityGenericExtinguishFire, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 0.7f,
                1.6f + (random_float() - random_float()) * 0.4f);
 }
