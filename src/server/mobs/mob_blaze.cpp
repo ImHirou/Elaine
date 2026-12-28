@@ -213,7 +213,8 @@ double Game::fireball_power(u32 row) const {
 }
 
 // AbstractHurtingProjectile.tick: faster along its way and slower by the air (phys::hurting_begin); gone where there
-// is no chunk (an owner that is gone is none: EntityReference finds no entity that is removed); the way is cut short
+// is no chunk (an owner that is gone is none: EntityReference finds no entity that is removed), and far over the top of the
+// world (killIfTooHigh); the way is cut short
 // at a block, and an entity in what is left of it counts; turned towards its way, put there (hurting_move), then
 // Projectile.tick - is it clear of who shot it, Entity.baseTick -, a second alight ("if (shouldBurn())
 // igniteForSeconds(1)" - DragonFireball.shouldBurn, AbstractWindCharge.shouldBurn, WitherSkull.shouldBurn: no), and what it hit
@@ -237,6 +238,8 @@ void Game::tick_fireball(u32 slot, u32 row) {
     // "!level().hasChunkAt(blockPosition())" (BlockPos.containing of a place a tag may have put it at: floor_int
     // saturates, and a chunk that far is not there)
     if (!world_.find(floor_int(m.pos[0]) >> 4, floor_int(m.pos[2]) >> 4)) return remove_shot(slot);
+    // killIfTooHigh: "getBlockY() > level().getMaxY() + 30"
+    if (UNLIKELY(floor_int(m.pos[1]) > world_.max_y() + 30)) return fireball_killed_from_height(slot);
     double at[3];
     const u32 met = shot_meets(slot, row, f.from, f.to, m.vel, owner, at);
     const entity::Handle target = met == kNone ? 0 : ents_.handle(met);

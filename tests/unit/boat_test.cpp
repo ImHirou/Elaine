@@ -319,33 +319,36 @@ TEST(Boat, FindsTheWatersTopAsFarUpAsItFell) {
     EXPECT_EQ(phys::boat_water_above(w, p.m.pos, -3.0), -50.0f);  // no water at all: the floor of the first cell
 }
 
-TEST(Boat, AFallIsNoneOverWaterAndHurtsNobody) {
+TEST(Boat, AFallIsOverOnTheGroundAndInWaterAndHurtsNobody) {
     Pond p;
     p.fill(8, -60, 8, 8, -60, 8, "minecraft:water");
     phys::World w = p.world();
-    p.put_boat(8.5, -57.5, 8.5);
-    phys::boat_fall(w, p.m, p.b, -0.4, false);  // the cell under the one it is in is air
-    EXPECT_EQ(p.b.fall_distance, static_cast<double>(0.4f));
-    p.m.pos[1] = -58.5;
-    phys::boat_fall(w, p.m, p.b, -0.4, false);  // the water is under it: what it fell stays as it was
-    EXPECT_EQ(p.b.fall_distance, static_cast<double>(0.4f));
-    phys::boat_fall(w, p.m, p.b, 0.3, false);  // up is no fall
-    EXPECT_EQ(p.b.fall_distance, static_cast<double>(0.4f));
-    phys::boat_fall(w, p.m, p.b, 0.0, true);
+    p.put_boat(8.5, -58.5, 8.5);  // (over water as over anything else)
+    phys::fell(w, phys::kBoat, p.m, p.b, -0.4);
+    EXPECT_EQ(p.b.fall_distance, 0.4);
+    phys::fell(w, phys::kBoat, p.m, p.b, 0.3);  // up is no fall
+    EXPECT_EQ(p.b.fall_distance, 0.4);
+    p.b.lava_height = 0.1;  // half of it, with what it falls in there
+    phys::fell(w, phys::kBoat, p.m, p.b, -0.2);
+    EXPECT_EQ(p.b.fall_distance, (0.4 + 0.2) * 0.5);
+    p.b.lava_height = 0.0, p.b.touched_water = true;
+    phys::fell(w, phys::kBoat, p.m, p.b, -0.4);
+    EXPECT_EQ(p.b.fall_distance, 0.0);
+    p.b.touched_water = false, p.b.fall_distance = 7.0, p.b.on_ground = true;
+    phys::fell(w, phys::kBoat, p.m, p.b, 0.0);
     EXPECT_EQ(p.b.fall_distance, 0.0);
     EXPECT_FALSE(p.b.landed) << "it falls on no block: nothing is trampled, and nothing asks how far it fell";
 }
 
 TEST(Boat, ACobwebTakesItsSpeedAndItsFall) {
-    // lastYd is what its speed is in the middle of its move, when a cobweb has taken all of it.
+    // lastYd is what its speed is at the end of its way, and a cobweb has taken all of it.
     Pond p;
     for (const bool web : {false, true}) {
         p.put_boat(8.5, -50.0, 8.5);
         p.m.vel[1] = -0.3;
         p.way.status = p.way.before = BoatStatus::kInAir;
         if (web) p.b.stuck[0] = 0.25, p.b.stuck[1] = static_cast<double>(0.05f), p.b.stuck[2] = 0.25;
-        phys::World w = p.world();
-        phys::boat_move(w, p.m, p.b, p.way);
+        ASSERT_EQ(p.tick(), phys::Fate::kStays);
         EXPECT_EQ(p.way.last_yd, web ? 0.0 : -0.3 + -0.04);
         EXPECT_EQ(p.m.vel[1], web ? 0.0 : -0.3 + -0.04);
     }

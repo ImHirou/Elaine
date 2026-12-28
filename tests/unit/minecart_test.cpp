@@ -544,3 +544,25 @@ TEST(Minecart, ReplaysWhatAVanillaServerRecorded) {
 }
 
 #endif
+
+TEST(Minecart, ComesDownTwice) {
+    // AbstractMinecart.move: applyEffectsFromBlocks counts a fall of no way at all where the move ended - which on the ground is
+    // as high as it fell before -, and "updateFallDistanceAndCheckFallDamage(position().y - oldPosition.y, ...)" as high as that
+    // move took it. A cart of TNT asks each of the two whether it was three blocks (MinecartTNT.causeFallDamage).
+    Yard yard;
+    Cart cart(0.5, -58.0, 0.5, 0, 0);
+    cart.b.report_landing = true;
+    double fell = 0, last = 0;
+    while (!cart.b.landed && fell < 10) {
+        const double y = cart.m.pos[1];
+        cart.tick(yard);
+        last = y - cart.m.pos[1];
+        if (!cart.b.landed) fell += last;
+    }
+    ASSERT_TRUE(cart.b.landed);
+    EXPECT_EQ(cart.m.pos[1], -60.0);
+    EXPECT_NEAR(cart.b.landed_before, fell, 1.0e-9);
+    EXPECT_NEAR(cart.b.landed_distance, last, 1.0e-9);
+    EXPECT_GT(last, 0.0);
+    EXPECT_EQ(cart.b.fall_distance, 0.0);
+}

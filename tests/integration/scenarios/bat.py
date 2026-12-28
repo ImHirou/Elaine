@@ -76,7 +76,7 @@ def bat_lets_go_of_what_is_no_whole_block(srv: Server):
 
 @test()
 def bat_flies_about(srv: Server):
-    """One that flies goes where it draws, a few blocks at a time, and is not hurt by coming down. (Of one that /summon makes a tag says nothing, so it does not hang: Bat.readAdditionalSaveData.)"""
+    """One that flies goes where it draws, a few blocks at a time, and is not hurt by coming down - though all it ever went down counts as a fall, which no ground ends (Entity.updateFallDistanceAndCheckFallDamage, Bat.checkFallDamage). (Of one that /summon makes a tag says nothing, so it does not hang: Bat.readAdditionalSaveData.)"""
     a = wet_start(srv)
     x, y, z = SPAWN
     e = _mob(a, "kBat", f"summon bat {x + 6} {y + 6} {z}")
@@ -88,7 +88,8 @@ def bat_flies_about(srv: Server):
     assert len({tuple(round(v, 1) for v in p) for p in places}) > 30, places
     assert all(math.dist(p, q) < 5 * 1.2 for p, q in zip(places, places[1:])), places
     assert _entity_tag(a, "@e[type=bat,limit=1]", "Health") == "6.0f"
-    assert _entity_tag(a, "@e[type=bat,limit=1]", "fall_distance") == "0.0d"
+    fell = sum(max(0.0, p[1] - q[1]) for p, q in zip(places, places[1:]))
+    assert float(_entity_tag(a, "@e[type=bat,limit=1]", "fall_distance").rstrip("d")) >= fell > 0.0, places
 
 
 @test(spawn_mobs="true")

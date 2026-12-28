@@ -126,6 +126,8 @@ void Game::send_new_entity_events() {
 u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     const u32 type = ents_.type[row];
     const dmg::Entity& e = dmg::kEntity[type];
+    // LivingEntity.getHurtSoundForDamage: "source.is(DamageTypeTags.NO_HURT_SOUND) ? null : getHurtSound(source)"
+    if (UNLIKELY(!death && source.is(dmg::kTagNoHurtSound))) return gen::mobs::kNoSound;
     if (row < players_.size()) return death ? e.death : dmg::kEffectSound[source.kind().effects];
     // A cow's, a pig's, a chicken's: its sound variant's (AbstractCow.getHurtSound: "getSoundSet().hurtSound()").
     // (...or what its class has for it: a wolf's armor.)
@@ -172,6 +174,7 @@ u32 Game::sound_source(u32 row) const {
 // class that plays its sound itself multiplies the two by (ZombifiedPiglin.playAngerSound: "getSoundVolume() * 2,
 // getVoicePitch() * 1.8f").
 void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
+    if (UNLIKELY(sound == gen::mobs::kNoSound)) return;  // "if (sound != null)"
     const u32 type = ents_.type[row];
     const dmg::Entity& e = dmg::kEntity[type];
     float pitch = 1.0f;
@@ -619,8 +622,8 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
         if (ai::Mind* const mind = mind_of(slot)) reset_ambient_sound(row, *mind);
         make_sound(row, hurt_sound(row, source, false));
     }
-    // playSecondaryHurtSound: what thorns did is heard beside the cry - by its victim too.
-    if (UNLIKELY(full && source.type == dmg::kThorns) && (row = ents_.by_slot(slot)) != kNone)
+    // playSecondaryHurtSound: what thorns did is heard beside the cry - by its victim too -, but of who is silent.
+    if (UNLIKELY(full && source.type == dmg::kThorns) && (row = ents_.by_slot(slot)) != kNone && !silent(row))
         play_sound(gen::sound::kEnchantThornsHit, player ? cb::Sound::kSourcePlayers : cb::Sound::kSourceHostile, ents_.x[row],
                    ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     const bool success = !blocked || damage > 0.0f;  // (a hit that was kept off whole is none to whoever dealt it)
@@ -1305,14 +1308,15 @@ bool Game::tick_base_health(u32 row, u8 hurts, bool burned, double eye_y) {
     return (row = ents_.resolve(self)) != kNone && gasp(row, air_before, (hurts & phys::kDry) != 0);
 }
 
-// ...and then aiStep's: the fall, the block it stands on, the blocks it is in, lava. `based`: the base tick's part has been
-// taken already.
+// ...and then aiStep's, applyEffectsFromBlocks: the block it stands on, the blocks it is in, lava, and then the fall. `based`:
+// the base tick's part has been taken already.
 bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully, bool based) {
     const u8 hurts = body.hurts;
     const bool landed = body.landed;
     const world::BlockState landed_on = body.landed_on;
     const BlockPos landed_at{body.landed_at[0], body.landed_at[1], body.landed_at[2]};
-    const double landed_distance = body.landed_distance;
+    // (Twice, of one that a piston set down before its own tick: phys::Body::landed_before.)
+    const double landings[2] = {std::exchange(body.landed_before, 0.0), body.landed_distance};
     const u32 freezes = body.freezes;
     const bool in_powder_snow = body.in_powder_snow, ignited = body.ignited;
     const bool stepped = body.stepped;
@@ -1339,15 +1343,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         if (!tick_base_health(row, hurts, burnt.burned, eye_y)) return false;
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
-    if (landed) {
-        if (UNLIKELY(movers_[ents_.slot[row]].boots)) {  // LivingEntity.checkFallDamage: "onChangedBlock(level, pos)"
-            run_boots(row);
-            if ((row = ents_.resolve(self)) == kNone) return false;
-        }
-        fall_on(row, landed_on, landed_at, landed_distance, carefully);
-        if ((row = ents_.resolve(self)) == kNone) return false;
-    }
-    // Entity.move ends with its step (applyMovementEmissionAndPlaySound): behind the fall, before the blocks' effects.
+    // Entity.move ends with its step (applyMovementEmissionAndPlaySound): before anything the blocks do.
     if (phys::Body& now = movers_[ents_.slot[row]].body; now.heard) play_step(row, now);
     if (UNLIKELY(stepped)) stepped_on(row, stepped_at, carefully || steps_carefully(row));
     if ((hurts & phys::kHurtHotFloor) && !strike(dmg::kHotFloor, 1.0f)) return false;
@@ -1376,8 +1372,20 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
             play_sound(gen::sound::kEntityGenericBurn, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 0.4f,
                        2.0f + random_float() * 0.4f);
     }
-    // ...which end with the hiss of a fire that one of them put out, or of a frost that one of them ended: "wasFreezing &&
-    // !isFreezing()" - once, be it both (Entity.applyEffectsFromBlocks).
+    // Then the fall that its way of this tick ended (updateFallDistanceAndCheckFallDamage).
+    if (landed) {
+        if (UNLIKELY(movers_[ents_.slot[row]].boots)) {  // LivingEntity.checkFallDamage: "onChangedBlock(level, pos)"
+            run_boots(row);
+            if ((row = ents_.resolve(self)) == kNone) return false;
+        }
+        for (const double fell : landings) {
+            if (!(fell > 0.0)) continue;
+            fall_on(row, landed_on, landed_at, fell, carefully);
+            if ((row = ents_.resolve(self)) == kNone) return false;
+        }
+    }
+    // ...and at the end the hiss of a fire that a block or the rain put out, or of a frost that one of them ended: "wasFreezing
+    // && !isFreezing()" - once, be it both.
     if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished || (ignited && ents_.frozen(row) > 0)))
         hiss(row, now);
     if (UNLIKELY(freezes || ignited || ents_.frozen(row) != 0)) {  // (below nought by a tag: "Math.max(0, ticksFrozen - 2)" too)
@@ -1388,7 +1396,8 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
 }
 
 // LivingEntity.canFreeze: not what its type keeps warm (Entity.canFreeze: #immune_to_freezing,
-// and the classes that say so), not a spectator, not in anything of #freeze_immune_wearables.
+// and the classes that say so), not a spectator, not in anything of #freeze_immune_wearables. (Nor what is on fire: Entity's too.
+// Who asks this asks that beside it.)
 bool Game::can_freeze(u32 row) const {
     if (dmg::kEntity[ents_.type[row]].flags & dmg::kFreezeImmune) return false;
     if (const auto fn = hooks_of(ents_.type[row]).freezes; UNLIKELY(fn != nullptr) && !fn(*this, row)) return false;
@@ -1408,23 +1417,33 @@ bool Game::can_freeze(u32 row) const {
                    warm(c->worn[eq::kFeet]) || warm(c->worn[eq::kBody])));
 }
 
+// Entity.freezeForTicks: "if (canFreeze()) setTicksFrozen(Math.min(getTicksRequiredToFreeze(), getTicksFrozen() +
+// numberOfTicks))" - of the effect `freezing`, a tick each tick, in Entity.baseTick.
+void Game::freeze_for_ticks(u32 row, i32 ticks) {
+    if (on_fire(row) || !can_freeze(row)) return;
+    ents_.set_frozen(row, std::min(kTicksToFreeze, java_add(ents_.frozen(row), ticks)));
+}
+
 // Frost (LivingEntity.aiStep, behind applyEffectsFromBlocks): every step of this tick's way that
 // was in powder snow froze it a tick more (InsideBlockEffectType.FREEZE), up to the hundred and
-// forty it takes; out of the snow - or kept warm - two ticks thaw; a fire that is lit ends it
+// forty it takes, but for one that it found on fire (phys::flush); out of the snow and not under the effect
+// `freezing` - or kept warm, or on fire - two ticks thaw; a fire that is lit ends it
 // (Entity.igniteForTicks: clearFreeze). It is slowed by how frozen it is, and once it is frozen
-// through it is hurt every fortieth tick of its life. (Only the snow holds it to a hundred and forty: what a
-// tag says beyond that thaws from there.)
+// through it is hurt every fortieth tick of its life, the more under that effect. (Only the snow holds it to a hundred and
+// forty: what a tag says beyond that thaws from there.)
 void Game::tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited) {
-    constexpr i32 kTicksToFreeze = 140;  // Entity.getTicksRequiredToFreeze
-    const bool can = can_freeze(row);
+    bool can = can_freeze(row);
     i32 frozen = ents_.frozen(row);
-    if (can)  // "setTicksFrozen(Math.min(getTicksRequiredToFreeze(), getTicksFrozen() + 1))", once a step
+    if (can)  // freezeForTicks(1), once a step
         for (u32 i = 0; i < freezes; ++i) frozen = std::min(kTicksToFreeze, java_add(frozen, 1));
     if (ignited) frozen = 0;
-    if (!in_powder_snow || !can) frozen = std::max(0, java_sub(frozen, 2));
+    can = can && !on_fire(row);
+    const bool effect = ents_.effects.has(ents_.slot[row], fx::kFreezing);
+    if (!can || !(in_powder_snow || effect)) frozen = std::max(0, java_sub(frozen, 2));
     ents_.set_frozen(row, frozen);
     frost_speed(row);
-    if (tick_count(row) % 40 == 0 && frozen >= kTicksToFreeze && can) hurt(row, entity::damage_of(dmg::kFreeze), 1.0f);
+    if (tick_count(row) % 40 == 0 && frozen >= kTicksToFreeze && can)
+        hurt(row, entity::damage_of(dmg::kFreeze), effect ? 1.5f : 1.0f);  // (FreezingMobEffect.DAMAGE_VALUE)
 }
 
 // The same for what lives and has no tick here: looked at when the entities tick, for as long
