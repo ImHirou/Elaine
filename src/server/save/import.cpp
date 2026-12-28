@@ -59,6 +59,7 @@ i32 num(nbt::Tag t) { return t.numeric() ? t.int_value() : 0; }
 
 // A world of vanilla's is of any version that a world of ours may be of (world/older.hpp): it has names, and what else is other
 // in one is little - a chunk's version is its own, for vanilla writes a chunk anew when it changes and not before.
+constexpr i32 kBiomesOfBlocks = 5116;
 bool can_import(i32 version, std::string_view what, std::string& err) {
     const world::older::Numbers* old = nullptr;
     if (world::older::numbers_of(version, old)) return true;
@@ -208,12 +209,12 @@ bool read_blocks(nbt::Tag container, world::Section& section, world::SectionAllo
     return true;
 }
 
-// biomes: the same, of ceillog2(n) bits (Strategy.createForBiomes). (Up to 26.3 this was the biome of each cell of four blocks:
-// world::blocks_of_cells makes one of the other, where a world of such an age is let in.)
-bool read_biomes(nbt::Tag container, world::Chunk& c, u32 si, world::ChunkArena& arena, std::string& err) {
+// The biomes of a section: the same, of ceillog2(n) bits (Strategy.createForBiomes, createForNoiseBiomes). `all`: of its 4096
+// blocks, or of its 64 cells of four (y << 4 | z << 2 | x), which was all a chunk had up to 26.3.
+bool read_biomes(nbt::Tag container, std::span<u16> all, bool& one, std::string& err) {
     const nbt::Tag palette = container.get("palette");
-    if (palette.type != nbt::kList || palette.size() == 0 || palette.size() > world::kSectionVolume) {
-        err = "biomes without a palette, or with more of it than blocks";
+    if (palette.type != nbt::kList || palette.size() == 0 || palette.size() > all.size()) {
+        err = "biomes without a palette, or with more of it than there can be";
         return false;
     }
     std::vector<u16> ids(palette.size());
@@ -226,14 +227,24 @@ bool read_biomes(nbt::Tag container, world::Chunk& c, u32 si, world::ChunkArena&
         }
         ids[n++] = static_cast<u16>(id);
     }
-    c.biome_of(si) = ids[0];
-    if (n == 1) return true;
-    u16 all[world::kSectionVolume];
-    if (!unpack_longs(container.get("data"), static_cast<u32>(std::bit_width(n - 1)), world::kSectionVolume, n,
+    one = n == 1;
+    if (one) {
+        std::fill(all.begin(), all.end(), ids[0]);
+        return true;
+    }
+    if (!unpack_longs(container.get("data"), static_cast<u32>(std::bit_width(n - 1)), static_cast<u32>(all.size()), n,
                       [&](u32 i, u32 index) { all[i] = ids[index]; })) {
         err = "biomes whose data does not fit their palette";
         return false;
     }
+    return true;
+}
+bool read_block_biomes(nbt::Tag container, world::Chunk& c, u32 si, world::ChunkArena& arena, std::string& err) {
+    u16 all[world::kSectionVolume];
+    bool one = false;
+    if (!read_biomes(container, all, one, err)) return false;
+    c.biome_of(si) = all[0];
+    if (one) return true;
     const world::BiomeSection made = world::pack_biomes(all, c.biome_of(si), [&](usize bytes) { return arena.alloc(bytes); });
     if (made.bits == 0) return true;
     if (!c.biomes) c.biomes = world::biome_row_in(arena, c.sections_count);
@@ -550,7 +561,14 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
         if (kept.len) world::encode_kept(c, out);
         return true;
     }
-    world::fill_biome(c, static_cast<u16>(proto::reg::worldgen_biome::kPlains));  // createForBiomes' default
+    constexpr u16 kPlains = proto::reg::worldgen_biome::kPlains;  // createForBiomes' default
+    world::fill_biome(c, kPlains);
+    // (Where they are what 26.3 had, "biomes", or what of that 26.4 has not made blocks of yet, "noise_biomes":
+    // MoveNoiseBiomesFix, of data version 5116. What the blocks have is found when the chunk is read, as in a chunk of ours of
+    // then: world/store.hpp.)
+    const bool of_blocks = version >= kBiomesOfBlocks;
+    std::vector<u16> cells;
+    if (!of_blocks || text(terrain.get("status")) != "minecraft:full") cells.assign(usize{l.sections} * 64, kPlains);
     world::LightLayer *sky = nullptr, *block = nullptr;
     world::with_way(l.sections, [&]<class S>(S) { sky = S::of(c).sky, block = S::of(c).block; });
     const nbt::Tag sections = terrain.get("sections");
@@ -563,8 +581,12 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
                 if (const nbt::Tag blocks = s.get("block_states"); blocks.type == nbt::kCompound) {
                     if (!read_blocks(blocks, c.sections[si], lc.alloc, err)) return false;
                 }
-                if (const nbt::Tag biomes = s.get("biomes"); biomes.type == nbt::kCompound) {
-                    if (!read_biomes(biomes, c, si, lc.arena, err)) return false;
+                if (const nbt::Tag biomes = s.get(cells.empty() || !of_blocks ? "biomes" : "noise_biomes");
+                    biomes.type == nbt::kCompound) {
+                    bool one = false;
+                    if (cells.empty() ? !read_block_biomes(biomes, c, si, lc.arena, err)
+                                      : !read_biomes(biomes, std::span(cells).subspan(usize{si} * 64, 64), one, err))
+                        return false;
                 }
             }
             if (li < l.sections + 2) {
@@ -604,7 +626,7 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
                         {.block_entities = {block_entities.data, block_entities.len},
                          .ticks = {block_ticks.data, block_ticks.len},
                          .fluid_ticks = {fluid_ticks.data, fluid_ticks.len}},
-                        out, l.min_section);
+                        out, l.min_section, cells.empty() ? nullptr : cells.data());
     ++stats.chunks;
     return true;
 }

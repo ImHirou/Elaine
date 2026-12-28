@@ -98,7 +98,8 @@ struct ClassCode<ItemBasedSteering> {
         g.ents_.set_boost_time(row, now.boosting ? int_or(data, "boost_time_total", 0) : 0);
     }
 };
-constinit const ClassHooks kHooksPig = {.loaded = ClassCode<ItemBasedSteering>::loaded, .write = ClassCode<ItemBasedSteering>::write};
+constinit const ClassHooks kHooksPig = {.loaded = ClassCode<ItemBasedSteering>::loaded,
+                                        .write = ClassCode<ItemBasedSteering>::write};
 constinit const ClassHooks kHooksStrider = {.loaded = ClassCode<ItemBasedSteering>::loaded,
                                             .write = ClassCode<ItemBasedSteering>::write};
 
@@ -190,8 +191,7 @@ bool Game::mount_step(u32 slot, u32 row) {
     const bool dashing = ents_.mount_bit(row, mount::kDash);
     if (LIKELY(!d && !dashing)) return false;
     const phys::Body& body = movers_[slot].body;
-    if (dashing && (!d || d->may_end()) &&
-        (body.on_ground || body.in_water || (!body.first_tick && body.lava_height > 0) || is_passenger(row))) {
+    if (dashing && (!d || d->may_end()) && (body.on_ground || body.in_water || phys::is_in_lava(body) || is_passenger(row))) {
         set_dashing(row, false);
         d = dashes_.find(slot);
     }

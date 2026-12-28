@@ -161,7 +161,8 @@ struct ClassCode<struct Drowned> {
 
     // performRangedAttack(target, power): the trident in its hand, or a plain one if that is none by now, made at its eyes -
     // which it goes on holding, and which nobody takes up (pickup: DISALLOWED, for its owner is no player) -, thrown at a third
-    // of the way up its target and a fifth of the distance higher, off by more the easier the game is.
+    // of the way up its target and a fifth of the distance higher (getTrajectoryCorrectionFactor), off by more the easier the
+    // game is.
     static void ranged(T& t, u32 target, float) {
         Game& g = t.g;
         if (UNLIKELY(g.ents_.full())) return;
@@ -171,7 +172,7 @@ struct ClassCode<struct Drowned> {
         const double xd = g.ents_.x[target] - t.self.x, zd = g.ents_.z[target] - t.self.z;
         const double yd =
             g.ents_.y[target] + static_cast<double>(g.size_of(target).height) * 0.3333333333333333 - at[1];  // getY(1/3)
-        const double towards[3] = {xd, yd + std::sqrt(xd * xd + zd * zd) * 0.20000000298023224, zd};
+        const double towards[3] = {xd, yd + std::sqrt(xd * xd + zd * zd) * phys::correction_of(phys::kArrow), zd};
         // RangedAttackMob.rangedAttackUncertainty: "14 - difficulty.getId() * 4". (Its own, setRangedAttackUncertainty's, is
         // set by nobody.)
         const float off = static_cast<float>(14 - static_cast<i32>(g.difficulty_) * 4);

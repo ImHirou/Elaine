@@ -52,8 +52,7 @@ i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 u32 Game::make_beside(u32 slot, u32 type, SpawnReason reason, bool turned) {
     const u32 row = ents_.by_slot(slot);
     if (row == kNone || !can_spawn(type) || ents_.full()) return kNone;
-    const u32 made =
-        summon(type, ents_.x[row], ents_.y[row], ents_.z[row], turned ? ents_.yaw[row] : random_float() * 360.0f);
+    const u32 made = summon(type, ents_.x[row], ents_.y[row], ents_.z[row], turned ? ents_.yaw[row] : random_float() * 360.0f);
     finalize_spawn(made, nullptr, reason);
     return ents_.by_slot(made) == kNone ? kNone : made;
 }

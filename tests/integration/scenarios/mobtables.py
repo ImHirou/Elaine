@@ -49,6 +49,7 @@ def a_saddle_with_a_sound_of_its_own_is_heard_by_that(srv: Server):
                                                    ("kHorse", "horse", ",Tame:1b", "kEntityHorseSaddle"))):
         for equippable, want in (("", sound), ('[equippable={slot:"saddle",equip_sound:"minecraft:entity.bat.hurt"}]', "kEntityBatHurt")):
             _mob(a, kind, f"summon {name} {x + 2 + 3 * i} {y} {z} {{NoAI:1b,Tags:[s]{more}}}")
+            step_game(a, 2)         # (nothing is heard of what it is given before its first tick: onEquipItem, firstTick)
             mark = len(a.sounds)
             run_command(a, f"item replace entity @e[tag=s,limit=1] saddle with saddle{equippable}")
             step_game(a, 1)

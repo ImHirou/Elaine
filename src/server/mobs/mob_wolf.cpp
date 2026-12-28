@@ -282,7 +282,8 @@ struct ClassCode<Wolf> {
                 const item::Patches::Found dye = item::effective(held, item::component::kDye);
                 if (dye.state != item::Patches::State::kSet || dye.value.empty() || dye.value[0] == collar(g, row))
                     return false;  // ("return super.mobInteract(player, hand)": it does not sit down for that)
-                // "level().playSound(player, this, SoundEvents.DYE_USE, SoundSource.PLAYERS)": that player's client makes its own.
+                // "level().playSound(player, this, SoundEvents.DYE_USE, SoundSource.PLAYERS)": that player's client makes its
+                // own.
                 g.entity_sound(g.ents_.slot[row], gen::sound::kItemDyeUse, cb::Sound::kSourcePlayers, 1.0f, 1.0f, pi);
                 g.ents_.set_shown(row, ed::wolf::kCollarColor, dye.value[0]);
                 g.consume(pi, hand);

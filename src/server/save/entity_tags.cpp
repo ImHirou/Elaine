@@ -684,8 +684,8 @@ void Game::keep_untold(const entity::Cold& had, u32 type, EntityTag& t) {
     c.arrows = had.arrows, c.stingers = had.stingers;
     c.bits |= had.bits & cold::kEffectAmbience;
     // ("if (input.getBooleanOr("ignited", false)) ignite()": a creeper that is lit no tag puts out.)
-    c.monster |= had.monster & (cold::kAggressive | cold::kIgnited | cold::kSwelling | cold::kClimbing | cold::kConverting | cold::kFreezing |
-                                cold::kCreepy | cold::kStaredAt | cold::kCharged | cold::kStanding);
+    c.monster |= had.monster & (cold::kAggressive | cold::kIgnited | cold::kSwelling | cold::kClimbing | cold::kConverting |
+                                cold::kFreezing | cold::kCreepy | cold::kStaredAt | cold::kCharged | cold::kStanding);
     c.horse |= had.horse & (entity::horse::kStanding | entity::horse::kOpenMouth);
     c.mount |= had.mount & (entity::mount::kDash | entity::mount::kSuffocating);
     c.boost_time = had.boost_time;
@@ -836,10 +836,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const u8 state_before = as_it_was ? as_it_was->state : u8{0};
     const bool was_baby = as_it_was && (as_it_was->monster & cold::kBabyZombie) != 0;
     const bool live = t.live;
-    const MonsterTag monster{
-        t.cold.monster,   t.creeper_fuse, t.creeper_radius, t.affliction_time, t.conversion_time, t.freezing_time,
-        t.frostbite_time, t.anger_end,    t.anger_time,     t.angry_at,        t.has_anger_end,   t.has_anger_time,
-        t.has_angry_at,   t.lifetime,     was_baby};
+    const MonsterTag monster{t.cold.monster,  t.creeper_fuse,   t.creeper_radius, t.affliction_time, t.conversion_time,
+                             t.freezing_time, t.frostbite_time, t.anger_end,      t.anger_time,      t.angry_at,
+                             t.has_anger_end, t.has_anger_time, t.has_angry_at,   t.lifetime,        was_baby};
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {

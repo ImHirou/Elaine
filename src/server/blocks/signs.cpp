@@ -514,7 +514,7 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
 // (which stands nothing on the ground).
 BlockState Game::sign_for_placement(u32 pi, const sb::UseItemOn& u, const world::BlockInfo& block, u32 kind, BlockPos at,
                                     bool replacing_clicked) const {
-    const float yaw = ents_.yaw[pi];
+    const float yaw = placer_turn(pi);
     const u32 wet = world::holds_water_source(state_for_client(at)) ? 0 : 1;  // waterlogged: true, false
     const u32 standing_first = world::block_info_of(block.alt[0]).first_state, wall_first = block.alt[1];
     u32 dirs[6];
@@ -548,7 +548,7 @@ BlockState Game::sign_for_placement(u32 pi, const sb::UseItemOn& u, const world:
     const BlockState above = state_for_client({at.x, at.y + 1, at.z});
     const u32 above_kind = world::block_info_of(above).kind;
     const u32 looks = direction_of_yaw(yaw);
-    const bool sneaks = players_[pi].shift;
+    const bool sneaks = placer_sneaks(pi);
     bool middle = !world::collision_full_below(above) || sneaks;
     const bool under_one = !sneaks && world::is(above, world::tag::block::kAllHangingSigns);
     if (under_one && above_kind == block_kind::kWallHangingSign) {

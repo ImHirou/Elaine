@@ -158,8 +158,8 @@ struct ClassCode<CopperGolem> {
         return true;
     }
 
-    // TransportItemTarget.getBlockEntityContainer(level): what is there now, by the state it was chosen with - its other half may be
-    // gone, or have come. False: null, no container.
+    // TransportItemTarget.getBlockEntityContainer(level): what is there now, by the state it was chosen with - its other half may
+    // be gone, or have come. False: null, no container.
     static bool look_again(const Game& g, Transport& s) {
         Transport now{};
         if (!take(g, s.pos, s.state, now)) return false;
@@ -638,7 +638,8 @@ struct ClassCode<CopperGolem> {
         g.remove_entity(slot);
     }
 
-    // thunderHit: Entity's, and then - once a bolt - it is a stage less green, and its time is drawn anew: of one that is not waxed.
+    // thunderHit: Entity's, and then - once a bolt - it is a stage less green, and its time is drawn anew: of one that is not
+    // waxed.
     static bool struck(Game& g, u32 row, u32 bolt) {
         const u32 slot = g.ents_.slot[row];
         g.thunder_hit(row);

@@ -85,8 +85,8 @@ float DragonPhases::fly_speed(u8 phase) {
     }
 }
 
-// AbstractDragonSittingPhase.onHurt: what flies does nothing to one that sits, and is set alight. (One that hovers "sits" too, and
-// is hurt by it: DragonHoverPhase is none of those.)
+// AbstractDragonSittingPhase.onHurt: what flies does nothing to one that sits, and is set alight. (One that hovers "sits" too,
+// and is hurt by it: DragonHoverPhase is none of those.)
 float DragonPhases::on_hurt(Game& g, const Dragon& d, const entity::DamageSource& source, float damage) {
     if (d.phase != kSittingFlaming && d.phase != kSittingScanning && d.phase != kSittingAttacking) return damage;
     // "if (source.is(DamageTypeTags.CANNOT_HURT_PERCHING_ENDER_DRAGON)) { if (source.getDirectEntity() != null)

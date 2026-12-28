@@ -366,8 +366,8 @@ def test_piglins_guard_their_gold(srv: Server):
 @test()
 def test_piglins_mind_only_who_takes_from_them(srv: Server):
     """PiglinAi.angerNearbyPiglins: only one that is at ease minds it (isIdle) - who has an ingot to admire lets a chest beside it be opened
-    -, and only of somebody it may be angry at: not of who is in creative mode, nor of who only looks in; and a cart that is broken
-    while the rule entity_drops is off is nobody's (chestVehicleDestroyed). What is locked, and does not open, they mind, and so they
+    -, and only of somebody it may be angry at: not of who is in creative mode, nor of who only looks in; a cart that is broken
+    they mind as well while the rule entity_drops is off (chestVehicleDestroyed asks no rule). What is locked, and does not open, they mind, and so they
     do the chest of the boat somebody sits in (AbstractChestBoat.openCustomInventoryScreen), but not that one gets in."""
     a = brain_start(srv)
     at_ease, angry, opened, breaks = _piglins_on_guard(a)
@@ -395,7 +395,7 @@ def test_piglins_mind_only_who_takes_from_them(srv: Server):
     them = at_ease()
     run_command(a, "gamerule minecraft:entity_drops false")
     breaks(_mob(a, "kChestMinecart", f"summon chest_minecart 9.5 {y} 11.5"))
-    assert angry(them) == set(), [_memories(a, e) for e in them.values()]
+    assert angry(them) == {"sees"}, [_memories(a, e) for e in them.values()]
     run_command(a, "gamerule minecraft:entity_drops true")
 
     for mode in ("creative", "spectator"):

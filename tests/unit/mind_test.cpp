@@ -671,8 +671,8 @@ TEST(Mind, ANavigationKeepsThePathItHas) {
     EXPECT_TRUE(mind.nav.done());
 }
 
-// PathNavigation.moveTo: "if (pathChanged) resetStuckCheck()" - one that is told with every tick to go where it goes already has a
-// hundred ticks for it all the same; and advancePath: every node that is passed gives it as many again.
+// PathNavigation.moveTo: "if (pathChanged) resetStuckCheck()" - one that is told with every tick to go where it goes already has
+// a hundred ticks for it all the same; and advancePath: every node that is passed gives it as many again.
 TEST(Mind, WhoIsToldAgainWhereToGoIsStuckAllTheSame) {
     FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
     Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
@@ -691,9 +691,7 @@ TEST(Mind, WhoIsToldAgainWhereToGoIsStuckAllTheSame) {
     ai::NavEnv env{dim, scratch, pool, 100};
     // (Slow enough that no node of its way is overdue before that: three times "distance / speed * 20" ticks.)
     mind.steer.speed = 0.1f;
-    const auto told = [&] {
-        return ai::nav_move_to(mind, self, env, ai::nav_create_path(mind, self, env, {8, -60, 0}, 0), 1.0);
-    };
+    const auto told = [&] { return ai::nav_move_to(mind, self, env, ai::nav_create_path(mind, self, env, {8, -60, 0}, 0), 1.0); };
     const auto lasts = [&](u32 most) {  // the ticks until its path is given up, told anew with each
         for (u32 tick = 1; tick <= most; ++tick) {
             ++env.game_time;

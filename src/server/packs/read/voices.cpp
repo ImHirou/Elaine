@@ -85,7 +85,8 @@ void read_voices(const Reading& r, Once& out) {
             begin_with(r, kWolf, mobs::wolf::jar::kVoices, 2, reg::wolf_sound_variant::kClassic);
         const auto wolf = [&](Record& its, u32 row) {
             common(its, rows[row], false);
-            voices[row] = {sounds.if_there(its, "growl_sound"), sounds.if_there(its, "pant_sound"), sounds.if_there(its, "whine_sound")};
+            voices[row] = {sounds.if_there(its, "growl_sound"), sounds.if_there(its, "pant_sound"),
+                           sounds.if_there(its, "whine_sound")};
         };
         sets(r, kWolf, true, wolf, rows, voices);
         out.rows.take(mobs::kWolfSounds, std::move(rows));

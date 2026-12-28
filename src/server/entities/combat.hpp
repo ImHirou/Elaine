@@ -41,8 +41,8 @@ inline double smash_damage(double fall) {
     return fall <= 3.0 ? 4.0 * fall : fall <= 8.0 ? 12.0 + 2.0 * (fall - 3.0) : 22.0 + fall - 8.0;
 }
 
-// IceBall.getDamage: "pow = (float) getDeltaMovement().length(); return Mth.ceil(Math.clamp(pow * 1.3f, 0.0f, 2.1474836E9f))", and
-// "(float) damage": what a ball of ice does that is this fast.
+// IceBall.getDamage: "pow = (float) getDeltaMovement().length(); return Mth.ceil(Math.clamp(pow * 1.3f, 0.0f, 2.1474836E9f))",
+// and "(float) damage": what a ball of ice does that is this fast.
 inline float ice_ball_damage(double x, double y, double z) {
     const float pow = static_cast<float>(std::sqrt(x * x + y * y + z * z));
     return static_cast<float>(static_cast<i64>(std::ceil(clamp(pow * 1.3f, 0.0f, 2.1474836E9f))));

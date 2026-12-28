@@ -91,8 +91,8 @@ namespace {
 // Zombie's drowningTracker: "new ConversionTracker(this, DATA_DROWNED_CONVERSION_ID, this::convertsToWhenDrowning,
 // this::getConversionSound, () -> isEyeInFluid(FluidTags.WATER), "InWaterTime", 600, "DrownedConversionTime", 300, (converted,
 // level) -> converted.handleAttributes(...))" - of a zombie convertsToWhenDrowning is EntityTypes.DROWNED and getConversionSound
-// 1040, of a husk EntityTypes.ZOMBIE and 1041, of a frostbite EntityTypes.ZOMBIE and 1057. (Every other zombie has it too, and never
-// ticks, writes or reads it - a drowned, a zombie villager, a zombified piglin: convertsInWater, "return false".)
+// 1040, of a husk EntityTypes.ZOMBIE and 1041, of a frostbite EntityTypes.ZOMBIE and 1057. (Every other zombie has it too, and
+// never ticks, writes or reads it - a drowned, a zombie villager, a zombified piglin: convertsInWater, "return false".)
 constexpr Game::Conversion zombie_drowns(u32 into, u32 sound) {
     return {.cls = mobs::kClassZombie,
             .afflicted_for = 600,
@@ -160,7 +160,9 @@ ConversionOwn& counts_of(ai::Mind& m, const Game::Conversion& how) {
     ZombieOwn& z = own<ZombieOwn>(m, how.cls);
     return how.shown == cold::kFreezing ? z.freezes : z.drowns;
 }
-const ConversionOwn& counts_of(const ai::Mind& m, const Game::Conversion& how) { return counts_of(const_cast<ai::Mind&>(m), how); }
+const ConversionOwn& counts_of(const ai::Mind& m, const Game::Conversion& how) {
+    return counts_of(const_cast<ai::Mind&>(m), how);
+}
 
 }  // namespace
 
@@ -187,8 +189,10 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
         baby_zombie_loaded(row, (tag.monster & cold::kBabyZombie) != 0);
         set_can_break_doors(row, (tag.monster & cold::kBreaksDoors) != 0);
         // "if (convertsInWater()) drowningTracker.readAdditionalSaveData(input); if (convertsWhenFreezing()) freezingTracker...".
-        if (const Conversion* how = drowns_into(m->type)) conversion_loaded(row, *m, *how, tag.affliction_time, tag.conversion_time);
-        if (const Conversion* how = freezes_into(m->type)) conversion_loaded(row, *m, *how, tag.freezing_time, tag.frostbite_time);
+        if (const Conversion* how = drowns_into(m->type))
+            conversion_loaded(row, *m, *how, tag.affliction_time, tag.conversion_time);
+        if (const Conversion* how = freezes_into(m->type))
+            conversion_loaded(row, *m, *how, tag.freezing_time, tag.frostbite_time);
         if (is_a(*m, mobs::kClassZombifiedPiglin)) anger_loaded(row, *m, tag);  // ZombifiedPiglin's, behind Zombie's
     } else if (is_a(*m, mobs::kClassCreeper)) {
         CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
@@ -268,8 +272,7 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
     if (UNLIKELY(is_a(m, mobs::kClassCreaking))) creaking_before(row);  // Creaking.tick: whether its heart stands
     // Skeleton.tick: "freezingTracker.tick(); super.tick()" - in powder snow, as its last tick left it.
-    if (is_a(m, mobs::kClassSkeleton) && !conversion_tick(slot, row, m, kSkeletonFreezes, takes_frost(row)))
-        return false;
+    if (is_a(m, mobs::kClassSkeleton) && !conversion_tick(slot, row, m, kSkeletonFreezes, takes_frost(row))) return false;
     // Enderman.aiStep, before the rest of it: "jumping = false; updatePersistentAnger(level, true)".
     if (UNLIKELY(is_a(m, mobs::kClassEnderman))) {
         m.steer.jumping = false;
@@ -314,7 +317,8 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
         if (const Conversion* how = drowns_into(m.type);
             how && !conversion_tick(slot, row, m, *how, movers_[slot].body.eyes_in_water))
             return false;
-        if (const Conversion* how = freezes_into(m.type); how && !conversion_tick(slot, row, m, *how, takes_frost(row))) return false;
+        if (const Conversion* how = freezes_into(m.type); how && !conversion_tick(slot, row, m, *how, takes_frost(row)))
+            return false;
     }
     // Endermite.aiStep, behind Monster's: its life - it may be over, and the endermite gone.
     if ((type.classes & mobs::kClassEndermite) && (row = ents_.by_slot(slot)) != kNone) endermite_ages(slot, row, m);
@@ -777,12 +781,13 @@ void Game::ranged_attack(MobTick& t, u32 target, float power) {
     const double yd = ents_.y[target] + static_cast<double>(whom.height) * 0.3333333333333333 - at[1];
     const double zd = ents_.z[target] - t.self.z;
     const double distance = std::sqrt(xd * xd + zd * zd);
-    // Projectile.spawnProjectileUsingShoot(arrow, level, projectile, xd, yd + distance * 0.2f, zd, 1.6f, uncertainty)
+    // Projectile.spawnProjectileUsingShoot(arrow, level, projectile, xd, yd + distance *
+    // arrow.getTrajectoryCorrectionFactor(), zd, 1.6f, uncertainty)
     phys::Motion m{{at[0], at[1], at[2]}, {0, 0, 0}};
     float rot[2] = {0, 0};
     double drawn[6];
     for (double& d : drawn) d = random_double();
-    phys::shoot(m, rot, xd, yd + distance * 0.20000000298023224, zd, 1.6f,
+    phys::shoot(m, rot, xd, yd + distance * phys::correction_of(phys::kArrow), zd, 1.6f,
                 static_cast<float>(14 - static_cast<i32>(difficulty_) * 4), drawn);  // RangedAttackMob.rangedAttackUncertainty
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
     const u32 shot = add_shot(type, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], std::move(ammo), row);

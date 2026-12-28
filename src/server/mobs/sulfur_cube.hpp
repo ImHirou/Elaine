@@ -168,7 +168,7 @@ struct ClassCode<SulfurCube> {
     static bool has_block(const Game& g, u32 row);                         // hasBodyItem
     static const Archetype& made_of(const Game& g, u32 row);               // ...and what it makes of it, as its last tick had it
     static bool swallows(Game& g, u32 row, const item::ItemStack& stack);  // equipItem: false, it takes none of `stack`
-    static bool shears_ready(const Game& g, u32 row);  // readyForShearing
+    static bool shears_ready(const Game& g, u32 row);                      // readyForShearing
     static void shear(Game& g, u32 row);
     // EquipSulfurCubeDispenseBehavior.execute, IgniteDispenseBehavior.tryIgniteExplosiveEntities: of the cubes in the block
     // before a dispenser the first that takes one of `stack`, or that can blow up. False: there is none - or it was not lit.

@@ -83,7 +83,7 @@ bool hit_slot(const sb::UseItemOn& u, u32 facing, u32& slot) {
 
 // ShelfBlock.getStateForPlacement: its back to its placer, powered under a signal, wet in a source of water.
 BlockState Game::shelf_for_placement(u32 pi, const BlockInfo& block, BlockPos at) const {
-    const u32 facing = world::opposite(horizontal_direction(ents_.yaw[pi]));
+    const u32 facing = world::opposite(placer_looks(pi));
     return static_cast<BlockState>(block.first_state + (facing - world::kNorth) * shelf::kFacingStride +
                                    (has_neighbour_signal(at) ? 0 : shelf::kPoweredStride) +
                                    (world::holds_water_source(state_for_client(at)) ? 0 : shelf::kWaterloggedStride));

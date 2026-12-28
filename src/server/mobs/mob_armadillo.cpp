@@ -40,7 +40,8 @@ constexpr i32 kRollingTicks = 10, kUnrollingTicks = 30, kScaredTicks = 50;  // a
 
 // Entity.playSound(sound, volume, pitch): where it is, by its kind's source - unless it is silent.
 void Game::mob_play_sound(u32 row, u32 sound, float volume, float pitch) {
-    if (UNLIKELY(sound == mobs::kNoSound)) return;  // (a sound variant's that a data pack made without: "ifPresent(this::playSound)")
+    if (UNLIKELY(sound == mobs::kNoSound))
+        return;  // (a sound variant's that a data pack made without: "ifPresent(this::playSound)")
     const entity::Cold* cold = ents_.cold(row);
     if (cold && (cold->bits & entity::cold::kSilent)) return;
     play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], volume, pitch);
@@ -59,8 +60,7 @@ void Game::set_armadillo_state(u32 row, u32 state) {
 // Armadillo.canStayRolledUp: "!isPanicking() && !isInLiquid() && !isLeashed() && !isPassenger() && !isVehicle()"
 bool Game::armadillo_can_stay_rolled_up(u32 row) const {
     const phys::Body& body = movers_[ents_.slot[row]].body;
-    return !panicking(row) && !body.in_water && !(!body.first_tick && body.lava_height > 0) && !leashed(row) &&
-           !ents_.mounted(row);
+    return !panicking(row) && !body.in_water && !phys::is_in_lava(body) && !leashed(row) && !ents_.mounted(row);
 }
 
 // Armadillo.rollUp: it stops where it is (Mob.stopInPlace), its love is over, and it begins to roll.

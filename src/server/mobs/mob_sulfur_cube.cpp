@@ -108,8 +108,8 @@ bool SulfurCubeCode::drop_block(Game& g, u32 row, ItemStack block) {
 }
 
 // equipItem: a grown one takes one of `stack` in - what was in it lies on top of it - unless it holds one of the same item
-// already, or is lit. It is left whoever kills it (setItemSlotAndDropWhenKilled). What the block makes of it comes with its next tick - or,
-// where it had another, now.
+// already, or is lit. It is left whoever kills it (setItemSlotAndDropWhenKilled). What the block makes of it comes with its next
+// tick - or, where it had another, now.
 bool SulfurCubeCode::swallows(Game& g, u32 row, const ItemStack& stack) {
     if (young(g, row) || primed(g, row)) return false;
     const u32 slot = g.ents_.slot[row];
@@ -710,16 +710,15 @@ bool SulfurCubeCode::interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& us
             return true;
         }
         prime(g, row, false);
-        // (Heard from the middle of the block it is in.)
-        const double x = std::floor(g.ents_.x[row]) + 0.5, y = std::floor(g.ents_.y[row]) + 0.5, z = std::floor(g.ents_.z[row]) + 0.5;
-        if (item == it::kFlintAndSteel) {  // FlintAndSteelItem.playSound(level, blockPosition(), player.getSoundSource())
-            g.play_sound(snd::kItemFlintandsteelUse, cb::Sound::kSourcePlayers, x, y, z, 1.0f, g.random_float() * 0.4f + 0.8f);
-            g.hurt_and_break(pi, hand, 1);
-        } else {  // FireChargeItem.playSound(level, blockPosition())
-            const float higher = g.random_float();
-            g.play_sound(snd::kItemFirechargeUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f, (higher - g.random_float()) * 0.2f + 1.0f);
+        // "FlintAndSteelItem.playSound(level(), blockPosition(), player.getSoundSource())", "FireChargeItem.playSound(level(),
+        // blockPosition())"
+        const BlockPos at{floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
+        const bool charge = item == it::kFireCharge;
+        g.lighter_sound(at, charge, charge ? cb::Sound::kSourceBlocks : cb::Sound::kSourcePlayers);
+        if (charge)
             g.consume(pi, hand);
-        }
+        else
+            g.hurt_and_break(pi, hand, 1);
         // "player.awardStat(Stats.ITEM_USED.get(heldItem.getItem()))", of the stack as that has left it: of the last charge, and
         // of flint and steel that broke, it is air that was used.
         g.award_stat(pi, stat::used((hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand]).item()));

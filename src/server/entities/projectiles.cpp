@@ -510,10 +510,7 @@ void Game::forget_pierced(Shot& s) {
 bool Game::shot_outside_owner(u32, u32 row, u32 owner, const double velocity[3]) {
     if (owner == kNone) return true;
     const world::Aabb way = reach_of(box_of(row), velocity);
-    const auto touches = [&](u32 who) {
-        const bool pickable = who < players_.size() ? !players_[who].spectator() : entity_type::pickable(ents_.type[who]);
-        return pickable && world::intersects(way, box_of(who));
-    };
+    const auto touches = [&](u32 who) { return world::intersects(way, box_of(who)); };
     if (LIKELY(!ents_.mounted(owner))) return !touches(owner);
     // "getOwner().getRootVehicle().getSelfAndPassengers()"
     aboard_.assign(1, ents_.riding.root(ents_.slot[owner]));
@@ -555,9 +552,13 @@ u32 Game::shot_meets(u32 slot, u32 row, const double from[3], const double to[3]
         if (!shot_can_hit(slot, target, owner)) continue;
         look(target, box_of(target), kNone);
     }
-    // A dragon is hit where its parts are (EnderDragon.isPickable: no; EnderDragonPart's: yes) - by what it shot itself, too,
-    // from the first tick on: a part is nobody's vehicle (Projectile.canHitEntity). And a part lives as long as it is there.
-    parts_in(area, [&](u32 dragon, u32 part) { look(dragon, dragon_part_box(dragon, part), part); });
+    // A dragon is hit where its parts are (EnderDragon.isPickable: no; EnderDragonPart's: yes) - by what it shot itself not
+    // before that is clear of it (Projectile.canHitEntity: "owner.isPartOfSameEntityGraph(entity)", and a part is of its
+    // dragon's: EnderDragonPart.getGraphRoot). And a part lives as long as it is there.
+    parts_in(area, [&](u32 dragon, u32 part) {
+        if (shot_spares_parts(s, owner, dragon)) return;
+        look(dragon, dragon_part_box(dragon, part), part);
+    });
     return found;
 }
 
@@ -606,6 +607,7 @@ void Game::arrow_meets(u32 slot, u32 row, const double from[3], const double to[
     // ...and a dragon's parts, as shot_meets has them - each an entity of its own, whom an arrow goes through once.
     parts_in(area, [&](u32 dragon, u32 part) {
         if (UNLIKELY(s.pierced_count != 0) && has_pierced(s, ents_.handle(dragon), part)) return;
+        if (shot_spares_parts(s, owner, dragon)) return;
         look(dragon, dragon_part_box(dragon, part), dragon_of(dragon).body.part[part], part);
     });
 }
@@ -977,7 +979,7 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
     if (kind == kShotDragonFireball || potion_kind(kind) || kind == kShotExperienceBottle) {
         shot_landed(slot, itself, at[0], at[1], at[2]);
         if (kind == kShotDragonFireball)
-            dragon_fireball_hit(slot, target);  // (server/entities/clouds.cpp)
+            dragon_fireball_hit(slot);  // (server/entities/clouds.cpp)
         else if (potion_kind(kind))
             potion_hit(slot, target, at, nullptr);  // (server/entities/potions.cpp)
         else
@@ -1138,7 +1140,7 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     // (A potion's onHitBlock puts out what burns there before the event of it is posted: potion_hit does both.)
     if (potion_kind(kind)) return potion_hit(slot, 0, hit.at, &hit);
     shot_landed_in(slot, {hit.x, hit.y, hit.z});
-    if (kind == kShotDragonFireball) return dragon_fireball_hit(slot, 0);
+    if (kind == kShotDragonFireball) return dragon_fireball_hit(slot);
     if (kind == kShotSpit) return remove_shot(slot);  // LlamaSpit.onHitBlock
     if (kind == kShotExperienceBottle) return experience_bottle_hit(slot, hit.at, &hit);
     thrown_hit(slot, hit.at);
@@ -1156,18 +1158,19 @@ bool Game::shot_may_interact(u32 slot, BlockPos pos) {
 
 // Projectile.mayBreak: what is in the type tag #impact_projectiles - an arrow, a trident, a snowball, an egg, a fireball, a wind
 // charge, a rocket; no pearl, no bottle, and no shulker's bullet -, by the rule projectiles_can_break_blocks,
-// and by canBreakBlockInAdventureMode: a player's who is no adventurer, or nobody's where a player that is new would be none
-// ("level.getServer().getDefaultGameType()": /defaultgamemode's). Anybody else's breaks what the CAN_BREAK of its stack names: an
-// arrow's, which has it from there (AbstractArrow's applyComponentsFromItemStack), and no other's.
+// and by ownerCanBreakBlock: anybody's what the CAN_BREAK of its stack names - an arrow's, which has it from there
+// (AbstractArrow's applyComponentsFromItemStack), and no other's -; else nobody's where a player that is new would be no
+// adventurer
+// ("level.getServer().getDefaultGameType()": /defaultgamemode's), a player's who is none, and a mob's by the rule mob_griefing.
 bool Game::shot_may_break(u32 slot, BlockPos pos) {
     if (!projectiles_can_break_blocks_) return false;
     const u8 kind = shots_[slot].kind;
     if (!gen::tag::has(gen::tag::entity_type::kImpactProjectiles, ents_.type[ents_.by_slot(slot)])) return false;
-    const u32 owner = shot_owner(slot);
-    if (owner == kNone ? default_mode_ != GameType::kAdventure
-                       : owner < players_.size() && players_[owner].mode != GameType::kAdventure)
+    if (arrow_kind(kind) && Tables::names_block(*this, ents_.item[ents_.by_slot(slot)], item::component::kCanBreak, pos))
         return true;
-    return arrow_kind(kind) && Tables::names_block(*this, ents_.item[ents_.by_slot(slot)], item::component::kCanBreak, pos);
+    const u32 owner = shot_owner(slot);
+    if (owner == kNone) return default_mode_ != GameType::kAdventure;
+    return owner < players_.size() ? players_[owner].mode != GameType::kAdventure : mob_griefing_;
 }
 
 // BlockState.onProjectileHit, of the classes that have one and are ported: a target gives a signal - the nearer

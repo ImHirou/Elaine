@@ -7,8 +7,8 @@
 
 namespace server {
 
-// ItemBasedSteering, by entity slot (Game::steering_), of a pig or a strider that has run for what is on its rider's stick. (For how
-// long it runs, which its client is told, is Cold::boost_time: boostTimeTotal.)
+// ItemBasedSteering, by entity slot (Game::steering_), of a pig or a strider that has run for what is on its rider's stick. (For
+// how long it runs, which its client is told, is Cold::boost_time: boostTimeTotal.)
 struct Steering {
     bool boosting = false;
     i32 boost_ticks = 0;  // boostTime: how long it has run, or did the last time

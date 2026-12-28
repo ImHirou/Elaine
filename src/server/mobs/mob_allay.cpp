@@ -268,8 +268,7 @@ struct ClassCode<Allay> {
     static void duplicate(Game& g, u32 row) {
         if (g.ents_.full()) return;
         const u32 slot = g.ents_.slot[row];
-        const u32 made =
-            g.summon(entity_type::kAllay, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], g.random_float() * 360.0f);
+        const u32 made = g.summon(entity_type::kAllay, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], g.random_float() * 360.0f);
         const u32 other = g.ents_.by_slot(made);
         g.ents_.make_cold(other).bits |= entity::cold::kPersistent;  // setPersistenceRequired
         set_cooldown(g, other, allay::kDuplicationCooldown);

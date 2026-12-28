@@ -274,7 +274,9 @@ u32 Game::orb_follows(u32 slot, u32 row) {
     };
     if (o.following) {
         const u32 pi = ents_.resolve(o.following);
-        if (pi != kNone && pi < np && !players_[pi].spectator() && !(distance2(pi) > kFollowDistance * kFollowDistance))
+        // "!followingPlayer.isRemoved() && !followingPlayer.isSpectator() && !(followingPlayer.distanceToSqr(this) > 64.0)"
+        if (pi != kNone && pi < np && !(ents_.flags[pi] & entity::flag::kGone) && !players_[pi].spectator() &&
+            !(distance2(pi) > kFollowDistance * kFollowDistance))
             return pi;
     }
     o.following = 0;

@@ -48,6 +48,8 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   raids.hpp           a raid's waves and who comes with them, who leads, where raids and patrols can be (gen_raids.py)
   upgrade.hpp         what the jar's data fixes have as tables: templates of older versions (gen_upgrade.py)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
+  block_sounds.hpp    what a block sounds like: the sets, and which a block has (gen_sounds.py)
+  dispense.hpp        what a dispenser does with an item, and what is shot as what (gen_dispense.py)
   game_events.hpp     the game events: how far each is told, its frequency, what muffles it (gen_events.py)
   leashes.hpp         who can be put on a lead, and how it is led (gen_leashes.py)
   poi.hpp             points of interest: their types, sets of them, which a block state is (state_poi.bin) (gen_poi.py)
@@ -86,6 +88,7 @@ import gen_attributes
 import gen_biomes
 import gen_combat
 import gen_damage
+import gen_dispense
 import gen_effects
 import gen_events
 import gen_experience
@@ -105,6 +108,7 @@ import gen_raids
 import gen_upgrade
 import gen_recipe_book
 import gen_riding
+import gen_sounds
 import gen_spawning
 import gen_stats
 import gen_steps
@@ -758,7 +762,7 @@ ITEM_FLAGS = [
 # set_equipment carries; emit_entities() reads the enum from the jar and checks this table.
 EQUIPMENT_SLOTS = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"]
 
-NO_SOUND = 0xFFFF   # kNoSound, of BlockInfo's sounds
+NO_SOUND = 0xFFFF   # kNoSound: a sound that is none
 
 # Hooks vanilla would run on placement / interaction / neighbour change that we do not simulate. A
 # block overriding any of them is not placeable, so such a block can never be in the world and the
@@ -2033,8 +2037,6 @@ struct BlockInfo {
                                 //   sixteenths of a block (getSleepHeight), [2] the level event its breaking is seen by
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
                                 // becomes, with the properties it has (+ state - first_state); 0: it does not
-    unsigned short place_sound, break_sound, fall_sound;  // sound_event registry ids (its BlockSoundSet: placed, broken, landed on); kNoSound: nothing is heard
-    float sound_volume, sound_pitch;
     float explosion_resistance; // Block.getExplosionResistance()
     float speed_factor;         // Block.getSpeedFactor(): what an entity in or on it keeps of its horizontal speed
     float bounce;               // Block.getBounceRestitution(): what an entity landing on it keeps of its fall
@@ -2043,10 +2045,8 @@ struct BlockInfo {
     unsigned char weather;      // ChangeOverTimeBlock.getAge() of a WeatheringCopper block, ordinal + 1; 0: it is none
     unsigned short wet_stride;  // of a ported SimpleWaterloggedBlock: what its `waterlogged` adds to a state - a wet
                                 // state plus this is the same block dry (the values are true, false); 0: it is none
-    unsigned short step_sound;  // sound_event registry id: its BlockSoundSet's of a step on it, or kNoSound (not beside the others: these two
-                                // bytes were padding)
 };
-static_assert(sizeof(BlockInfo) == 52);
+static_assert(sizeof(BlockInfo) == 40);  // (what it sounds like: block_sounds.hpp)
 struct ItemInfo {
     unsigned short block;       // block a BlockItem places, kNoBlock = not a block item
     unsigned short equip_sound; // sound_event id of the default EQUIPPABLE's equip sound (0 without one, kNoSound where that is silent)
@@ -2060,7 +2060,7 @@ struct ItemInfo {
     unsigned char kind;         // item_kind::*: the class whose use the server implements
 };
 inline constexpr unsigned short kNoBlock = 0xFFFF;
-inline constexpr unsigned short kNoSound = %ns;  // of BlockInfo's sounds: the set has none, and nothing is played
+inline constexpr unsigned short kNoSound = %ns;  // a sound that is none (an Optional<Holder<SoundEvent>>): nothing is played
 inline constexpr unsigned short kOpensByHand = 1;  // BlockSetType.canOpenByHand
 inline constexpr unsigned short kOpensByWind = 2;  // BlockSetType.canOpenByWindCharge
 // BedRule, as dimension::Type::bed_rules has it (a dimension's): when one may sleep in it and when it
@@ -2136,47 +2136,7 @@ namespace block_flag {
             info.append(f"inline constexpr unsigned k{pname}Stride = {p['stride']};  // {', '.join(p['values'])}\n")
         info.append(f"}}  // namespace {family}\n")
     info.append("}  // namespace props\n\n")
-    # `minecraft:dispense_behavior`: what a dispenser does with an item, by the name of the file that says it (gen_game.DISPENSE_BEHAVIORS). The items it
-    # does something of its own with - the rest it drops, or puts on whoever stands before it, or into a sulfur cube.
-    behaviours = {n.rsplit("/", 1)[1][:-5]: json.loads(vanilla.zip.read(n)) for n in vanilla.names
-                  if n.startswith("data/minecraft/dispense_behavior/") and n.endswith(".json")}
-    if (steps := {n: " ".join(step["type"].split(":", 1)[1] for step in b) for n, b in behaviours.items()}) != gen_game.DISPENSE_BEHAVIORS:
-        die(f"dispense_behavior: what dispensers do is not what server/redstone/dispensers.cpp does any more - read it, then gen_game.DISPENSE_BEHAVIORS: "
-            f"{sorted(set(steps.items()) ^ set(gen_game.DISPENSE_BEHAVIORS.items()))}")
-    behaviour_of = {name: item_default_components(name)["minecraft:dispense_behavior"].split(":", 1)[1] for name in item_ids}
-    special = sorted(item_ids[name] for name, does in behaviour_of.items() if does not in gen_game.DISPENSE_DEFAULTS)
-    # The step shoot_projectile, of the items whose projectile the server has (gen_game.DISPENSER_SHOTS): how hard and how wide. Where it leaves and what is
-    # heard server/redstone/dispensers.cpp knows by the kind (gen_game.DISPENSER_LEAVES): an item that says otherwise stops the generator.
-    shots = []
-    for name in sorted(item_ids, key=item_ids.get):
-        step = behaviours[behaviour_of[name]][0]
-        kind = gen_game.ported_item(game["items"][name])
-        if step["type"] != "minecraft:shoot_projectile":
-            if kind in gen_game.DISPENSER_SHOTS:
-                die(f"{name}: a dispenser does not shoot it any more ({behaviour_of[name]})")
-            continue
-        if kind not in gen_game.DISPENSER_SHOTS:
-            continue
-        along, over, heard = gen_game.DISPENSER_LEAVES.get(kind, gen_game.DISPENSER_LEAVES[None])
-        if (set(step) - {"sound"} != {"type", "offset", "power", "scale", "uncertainty"} or step["offset"] != [0.0, over, 0.0] or
-                abs(step["scale"] - along) > 1e-7 or step.get("sound", {}).get("sound") != heard):
-            die(f"{name}: a dispenser shoots it by {step} - server/redstone/dispensers.cpp knows it to leave and to sound otherwise (gen_game.DISPENSER_LEAVES)")
-        shots.append((item_ids[name], gen_game.DISPENSER_SHOTS[kind], step["power"], step["uncertainty"], name))
-    if {k for _, k, _, _, _ in shots} != set(gen_game.DISPENSER_SHOTS.values()):
-        die("gen_game.DISPENSER_SHOTS: a kind of item there is shot by no dispenser")
-    info.append("// The items a dispenser does something of its own with (`minecraft:dispense_behavior`), in id order.\n"
-                f"namespace dispenser {{\ninline constexpr unsigned short kSpecial[{len(special)}] = {{" +
-                ", ".join(map(str, special)) + "};\n"
-                "// The step shoot_projectile of what flies here: the item, what it is shot as (server/redstone/dispensers.cpp),\n"
-                "// and how hard and how wide - power and uncertainty; in id order.\n"
-                "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg, kShootSplashPotion, kShootLingeringPotion,\n"
-                "                       kShootExperienceBottle, kShootRocket, kShootWindCharge, kShootFireCharge };\n"
-                "struct Shot {\n    unsigned short item;\n    unsigned char what;\n    float power, uncertainty;\n};\n"
-                f"inline constexpr Shot kShots[{len(shots)}] = {{\n" +
-                "".join(f"    {{{i}, {what}, {cfloat32(power)}, {cfloat32(unc)}}},  // {name.split(':', 1)[1]}\n"
-                        for i, what, power, unc, name in shots) +
-                "};\n}  // namespace dispenser\n\n")
-    # What a sulfur cube swallows (SulfurCube.isSwallowableItem; DispenserBlock.getDefaultDispenseMethod), what shears take off a
+    # What a sulfur cube swallows (SulfurCube.isSwallowableItem), what shears take off a
     # copper golem (CopperGolem.readyForShearing).
     for const, tag, what in (("kSulfurCubeSwallowable", "sulfur_cube_swallowable", "SulfurCube.isSwallowableItem"),
                              ("kShearableFromCopperGolem", "shearable_from_copper_golem", "CopperGolem.readyForShearing")):
@@ -2521,9 +2481,6 @@ namespace proto::gen {
         if (kind or ported) and "BonemealableBlock" in gb["interfaces"] and not any(
                 c in gen_game.BONEMEAL or c in gen_game.UNPORTED_BONEMEAL for c in gb["class"]):
             no_bone_meal.add(gb["class"][0])
-        # BlockItem.place plays the place sound of BlockState.getSounds(): one set a block here.
-        if kind and "getSounds" in gb["hooks"] and gb["hooks"]["getSounds"] not in gen_game.SOUND_BY_STATE:
-            die(f"{name}: placeable, and {gb['hooks']['getSounds']}.getSounds says which set by more than the block")
         f = kind
         f |= bf["kInteractive"] if not (hook_default(b, "useItemOn") and hook_default(b, "useWithoutItem")) else 0
         f |= bf["kGameMaster"] if b["game_master"] else 0
@@ -2535,14 +2492,12 @@ namespace proto::gen {
             if gb["class"][0] not in gen_game.ITEMLESS_PORTED or b["game_master"]:
                 die(f"{name}: its class is ported and it has no item - is it to be set by commands? (gen_game.ITEMLESS_PORTED)")
             f |= bf["kSettable"]
-        snd = b["sound"]
         t.append(f"    {{{first[name]}, {len(blocks[name]['states'])}, {b['default_state']}, {item_ids[b['item']]}, 0x{f:X}, "
-                 f"{{{alt[0]}, {alt[1]}, {alt[2]}}}, {next_stage}, {sound(snd['place'])}, {sound(snd['break'])}, {sound(gb['sound']['fall'])}, "
-                 f"{cfloat(snd['volume'])}f, {cfloat(snd['pitch'])}f, {cfloat(settings['explosionResistance'])}f, "
+                 f"{{{alt[0]}, {alt[1]}, {alt[2]}}}, {next_stage}, "
+                 f"{cfloat(settings['explosionResistance'])}f, "
                  f"{cfloat(settings['speedFactor'])}f, {cfloat(settings['bounceRestitution'])}f, "
                  f"block_kind::{own_kind}, "
-                 f"{be_ids[be] if be is not None else 'kNoBlockEntity'}, {weather}, {wet_stride.get(name, 0)}, "
-                 f"{sound(gb['sound']['step'])}}},  "
+                 f"{be_ids[be] if be is not None else 'kNoBlockEntity'}, {weather}, {wet_stride.get(name, 0)}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     kinds_of_meal = list(dict.fromkeys(gen_game.MEALS.values()))
     meal_table = ["// BoneMealItem.growCrop of the blocks whose kind does not say what bone meal does to them (gen_game.MEALS):\n"
@@ -4052,6 +4007,9 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"], version))
     tables.update(gen_loot_data.emit(hdr, data, game, static_regs))
+    entries_of = {path: [f"minecraft:{n}" if ":" not in n else n for n in entries] for path, entries in regs}
+    tables["dispense.hpp"] = gen_dispense.emit(hdr, data, game, static_regs, entries_of, cfloat32, gen_physics.cdouble)
+    tables["block_sounds.hpp"] = gen_sounds.emit(hdr, data, game, static_regs, entries_of["block_sound_set"], block_ids, cfloat32)
     tables["food.hpp"] = gen_food.emit(hdr, data, game, static_regs,
                                        lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                        flatten_tags, cfloat32)

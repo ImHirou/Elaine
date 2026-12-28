@@ -299,6 +299,9 @@ inline constexpr Kind kArrowInGround = [] {
     k.bubbles = kBubblesNone;
     return k;
 }();
+// Projectile.getTrajectoryCorrectionFactor: "getGravity() * 4.0" - how much higher a mob aims for each block that its target is
+// off, of one that has its weight.
+constexpr double correction_of(const Kind& flies) { return flies.gravity * 4.0; }
 // A living entity of some size (EntityType) with the default attributes of its type.
 // What has a tick and goes nowhere (AREA_EFFECT_CLOUD: "noPhysics = true", and no move of its own): resize() says how wide it is.
 // A current does not push it here, as it does in vanilla: the push goes into a velocity that takes it nowhere and that no client
@@ -514,8 +517,9 @@ struct Body {
     world::BlockState landed_on = 0;
     i32 landed_at[3] = {0, 0, 0};  // ...and where that block is (FarmlandBlock.fallOn makes dirt of it)
     double landed_distance = 0;
-    double landed_before =
-        0;  // ...of a cart, which comes down twice in one tick (cart_run): how far it had fallen the first time
+    // ...and how far it had fallen the first time, of what comes down twice before anybody has asked: a cart, in every tick that
+    // it comes down in (cart_run), and what a piston set down before its own tick.
+    double landed_before = 0;
     // How far up or down it was taken by moves that `last` has no more room for, and that applyEffectsFromBlocks has not counted
     // yet: a piston's or a lid's, before its own tick moved it.
     double went_before = 0;
@@ -981,7 +985,7 @@ void hurting_move(World& w, const Kind& k, Motion& m, Body& b, const double from
 // by three twentieths of what it does, where nothing stopped it, and up by 0.04 -, and the look along its way (`f`).
 void rocket_begin(World& w, Motion& m, Body& b, bool straight, Flight& f);
 // ...the look alone, of one that is carried, from where that has it.
-void rocket_look(World& w, const Motion& m, Flight& f);
+void rocket_look(World& w, const Motion& m, const Body& b, Flight& f);
 // ...then the move, as anything moves, and the blocks it goes through; as fast as before, whatever stopped it. `old_pos`: where
 // it was as the tick began.
 void rocket_move(World& w, Motion& m, Body& b, const double old_pos[3]);
@@ -1001,7 +1005,7 @@ Fate rocket_tick(World& w, Motion& m, Body& b, bool straight, float rot[2], Flig
 //                     `old_pos`: where it was as the tick began
 // shot_base_tick comes before all of them.
 void hook_cast(Motion& m, float rot[2], const double from[3], float x_rot, float y_rot, const double drawn[6]);
-void hook_look(World& w, const Motion& m, Flight& f);
+void hook_look(World& w, const Motion& m, const Body& b, Flight& f);
 void hook_stops_short(Motion& m, const double at[3]);
 void hook_bobs(Motion& m, double over, float drawn);
 void hook_move(World& w, Motion& m, Body& b, bool falls, bool flies, const double old_pos[3], float rot[2]);

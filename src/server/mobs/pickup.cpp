@@ -208,8 +208,8 @@ void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
         return;
     const entity::Cold* c = ents_.cold(row);
     if (!(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
-        // getEquipSound: "equippable.equipSound()" - none, or one; but where that is "Saddleable.DEFAULT_EQUIP_SOUND", of a saddle, it
-        // is the mob's.
+        // getEquipSound: "equippable.equipSound()" - none, or one; but where that is "Saddleable.DEFAULT_EQUIP_SOUND", of a
+        // saddle, it is the mob's.
         item::Sound sound = item::equip_sound(stack);
         if (slot == eq::kSaddle && sound.id == gen::sound::kEntityHorseSaddle) {
             const auto fn = hooks_of(ents_.type[row]).saddle_sound;
@@ -406,7 +406,7 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Base
         return 0;
     if (const ItemStack current = equipment(row, where); !current.empty()) {
         const float chance = ents_.cold(row)->drop_chance[where];
-        if (std::max(random_float() - 0.1f, 0.0f) < chance) {
+        if (std::max(random_float() - 0.1f, 0.0f) < chance && LIKELY(!item::broken(current))) {
             spawn_item(current, ents_.x[row], ents_.y[row], ents_.z[row], 10);  // spawnAtLocation
             row = ents_.by_slot(slot);
         }

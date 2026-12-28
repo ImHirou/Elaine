@@ -32,9 +32,9 @@ struct ClassCode<Cubes> {
     static void wants(T& t, double speed_modifier);
     static void heads_for(T& t, float yaw, bool aggressive);
     // How the head is turned of one that nobody has turned, which is as LivingEntity's constructor leaves it:
-    // "setYRot(random.nextFloat() * 360.0f); yHeadRot = getYRot()". "snapTo(..)", which puts whoever comes by itself or of another
-    // where it is to be, turns no head - and with that goes all of it, once it is said to be of another size than the smallest
-    // (onSyncedDataUpdated). `comes_by_itself`: ahead of its finalizeSpawn; of nobody else.
+    // "setYRot(random.nextFloat() * 360.0f); yHeadRot = getYRot()". "snapTo(..)", which puts whoever comes by itself or of
+    // another where it is to be, turns no head - and with that goes all of it, once it is said to be of another size than the
+    // smallest (onSyncedDataUpdated). `comes_by_itself`: ahead of its finalizeSpawn; of nobody else.
     static void head_as_made(Game& g, u32 row);
     static void comes_by_itself(Game& g, u32 slot, SpawnReason reason);
 

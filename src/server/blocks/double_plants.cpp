@@ -66,7 +66,7 @@ void Game::clear_for_upper_half(BlockPos at) {
 BlockState Game::double_plant_for_placement(u32 pi, const BlockInfo& block, u32 kind, BlockPos at) const {
     if (kind != block_flag::kPlaceDripleaf) return block.default_state;
     // Turned to who places it; wet where water is (copyWaterloggedFrom: Level.isWaterAt).
-    const u32 facing = world::opposite(horizontal_direction(ents_.yaw[pi]));
+    const u32 facing = world::opposite(placer_looks(pi));
     return static_cast<BlockState>(block.first_state + (facing - world::kNorth) * props::small_dripleaf::kFacingStride +
                                    props::small_dripleaf::kHalfStride +
                                    (world::holds_water(state_for_client(at)) ? 0 : props::small_dripleaf::kWaterloggedStride));

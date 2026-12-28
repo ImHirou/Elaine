@@ -103,6 +103,13 @@ namespace proto::gen::mobs {
 struct SoundSet;
 struct ClassMask;
 }  // namespace proto::gen::mobs
+namespace proto::gen::dispense {
+struct Behavior;
+struct List;
+}  // namespace proto::gen::dispense
+namespace item {
+struct DispenseBehavior;  // item/dispense_behavior.hpp
+}
 namespace entity {
 struct VariantChoice;  // entity/variant_choice.hpp
 }
@@ -162,8 +169,7 @@ constexpr bool bare_container(u32 kind) {
 // nothing, and a campfire's and a lectern's are no Container.
 constexpr bool container_kind(u32 kind) {
     namespace k = proto::gen::block_kind;
-    return kind == k::kFurnace ||
-           (chest_kind(kind) && kind != k::kEnderChest && kind != k::kCampfire && kind != k::kLectern);
+    return kind == k::kFurnace || (chest_kind(kind) && kind != k::kEnderChest && kind != k::kCampfire && kind != k::kLectern);
 }
 // BaseContainerBlockEntity: what has a name, a lock and stacks.
 constexpr bool base_container(u32 kind) {
@@ -463,7 +469,7 @@ class Game {
         entity::Handle open_entity = 0;
         proto::BlockPos open_pos{};
         u32 open_data[2] = {kNone, kNone};
-        u32 open_jukebox = kNone;  // the jukebox under the chest whose menu is a JukeboxMenu: whose playlist that shows
+        u32 open_jukebox = kNone;      // the jukebox under the chest whose menu is a JukeboxMenu: whose playlist that shows
         u64 take_sound_tick = kNever;  // a station's lastSoundTime: the tick its menu last sounded a result taken
         bool open_counted = false;     // ...and whether they count who has them open: what has a lid, no dispenser and no cart
         // stopOpen of them, as the menu is closed: who watches *now* is not counted down ("if (containerUser.getLivingEntity().
@@ -1485,6 +1491,11 @@ class Game {
     void move_in_shot_cells(u32 slot);
     bool shot_can_hit(u32 slot, u32 target, u32 owner) const;
     bool shot_outside_owner(u32 slot, u32 row, u32 owner, const double velocity[3]);
+    // Projectile.canHitEntity, of a part of the dragon in the row `dragon`: not yet, for one that the dragon, or who sits on it,
+    // shot and that is not clear of them.
+    bool shot_spares_parts(const Shot& s, u32 owner, u32 dragon) const {
+        return owner != kNone && !s.left_owner && same_vehicle(owner, dragon);
+    }
     u32 shot_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner,
                    double at[3]);
     static float shot_margin(const Shot& s);
@@ -1523,7 +1534,8 @@ class Game {
     Used throw_item(u32 pi, const ItemStack& held, u32 hand);
     u32 shoot_towards(u32 type, const double at[3], const double towards[3], ItemStack stack, float power, float uncertainty,
                       u32 owner = kNone);
-    u32 shoot_stack(const double at[3], const double towards[3], ItemStack stack, u8 pickup);  // (server/redstone/dispensers.cpp)
+    u32 shoot_stack(const double at[3], const double towards[3], ItemStack stack, float power, float uncertainty,
+                    u8 pickup);  // (server/redstone/dispense_items.cpp)
     void shot_hits_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     // ---- a firework rocket (server/entities/fireworks.cpp), and what who glides pays for it. `towards`: shot that way (`power`,
     // `uncertainty`), where it does not go up by itself.
@@ -1568,9 +1580,12 @@ class Game {
     // ...and what is thrown back (#redirectable_projectile), by a blow or by what else flies: a ghast's fireball besides, and
     // what that does where it hits.
     void large_fireball_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
+    void large_fireball_explodes(u32 slot);
+    void fireball_killed_from_height(u32 slot);  // (every AbstractHurtingProjectile's)
     // ...and what a wither shoots (server/mobs/wither_skulls.cpp)
     void shoot_wither_skull(MobTick& t, const double from[3], const double direction[3], bool dangerous);
     void wither_skull_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
+    void wither_skull_explodes(u32 slot);
     bool redirect_shot(u32 slot, const double* way, const entity::Ref& owner);
     bool deflect_projectile(u32 pi, u32 row);
     void shot_redirects(u32 slot, u32 target, const double* momentum = nullptr);
@@ -1861,6 +1876,8 @@ class Game {
         // Entity.lastCrystalSoundPlayTick and crystalSoundIntensity: what walks on amethyst rings the louder for it.
         i32 chimed = 0;
         float chime = 0;
+        // Entity.extinguishSoundCooldown, as the tick of its own (tick_count) from which its fire is heard to go out again.
+        i32 hisses_from = std::numeric_limits<i32>::min();
         // What a hit left behind (LivingEntity's cooldown, flinch and death counters): of what
         // lives, a player too. At rest for nearly all - and what is not, is not asleep.
         entity::Vitals vitals;
@@ -3371,7 +3388,7 @@ class Game {
     void tick_cloud(u32 slot, u32 row);
     bool cloud_shrinks(u32 slot, float by, float& radius);
     void creeper_cloud(u32 row);
-    void dragon_fireball_hit(u32 slot, entity::Handle victim);
+    void dragon_fireball_hit(u32 slot);
     // ---- what an evoker lets come out of the ground (server/mobs/evoker_fangs.cpp: EvokerFangs), by entity slot
     struct Fangs : fangs::Life {
         entity::Ref owner;  // owner: whose they are
@@ -3415,7 +3432,6 @@ class Game {
     void water_into_mud(proto::BlockPos splash_at, proto::BlockPos ground);
     bool dispense_bottle(proto::BlockPos front, ItemStack& filled);
     bool dispense_potion(proto::BlockPos pos, proto::BlockPos front, const ItemStack& stack);
-    void dispenser_remainder(u32 id, u32 slot, proto::BlockPos pos, u32 facing, ItemStack remainder);
     // new DragonFireball(level, dragon, direction), put at `from` and let go; its row, kNone: there is no room for one.
     u32 shoot_dragon_fireball(u32 dragon, const double from[3], const double direction[3]);
     // ---- boss bars (server/boss_bars.cpp: ServerBossEvent)
@@ -4017,6 +4033,8 @@ class Game {
         if (players_[pi].impulse_grace == 0) players_[pi].impulse = false;
     }
     bool can_freeze(u32 row) const;
+    static constexpr i32 kTicksToFreeze = 140;  // Entity.getTicksRequiredToFreeze
+    void freeze_for_ticks(u32 row, i32 ticks);
     void tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited);
     void frost_speed(u32 row);
     phys::Kind player_kind(u32 pi) const;
@@ -4692,7 +4710,7 @@ class Game {
     void pop_resource_from_face(proto::BlockPos pos, u32 face, ItemStack stack);
     void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone) { tell_level_event(type, pos, data, except); }
     u32 tell_level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone);  // ...and how many it was told to
-    // LevelEvent.playParticlesAndSoundDestroyBlock: what breaking `state` looks and sounds like - of a silent one, what it looks like.
+    // LevelEvent.playParticlesAndSoundDestroyBlock: what breaking `state` looks and sounds like - of a silent one, looks alone.
     void destroy_block_event(u32 row, proto::BlockPos pos, world::BlockState state) {
         level_event(silent(row) ? kLevelEventBlockBits : kLevelEventDestroyBlock, pos, static_cast<i32>(state));
     }
@@ -5254,18 +5272,25 @@ class Game {
     void dispenser_spawn_item(proto::BlockPos pos, u32 facing, ItemStack stack);
     void dispense_from(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool dispenser_insert(u32 id, ItemStack& stack);
-    // What a dispenser does with an item that is used on the block, or on whoever stands, before it
-    // (server/redstone/dispense_items.cpp).
-    enum class Dispensed : u8 {
-        kNotMine,       // no such item: the caller's
-        kDropped,       // nothing for it there: thrown out as anything is, with a dispenser's sound
-        kDroppedTwice,  // ...by a behaviour of its own, which is heard and seen behind the first one's
-        kDone,          // done, and heard so
-        kFailed,        // nothing was done, and it clicks
+    // One go of a dispenser (BlockSource, and `dispensed`): where it is, the block before it, its entry of chests_, the slot that
+    // was drawn and what lay in it.
+    struct Dispensing {
+        proto::BlockPos pos, front;
+        u32 facing, chest, slot;
+        ItemStack stack;
     };
-    Dispensed dispense_use(proto::BlockPos pos, u32 facing, ItemStack& stack, ItemStack& remainder);
-    bool brush_failed_ = false;  // OptionalDispenseItemBehavior.success of the brush's, which nothing sets to true again
-    bool tnt_refused_ = false;   // ...and of TNT's: from one that might not go off until one is lit
+    // DispenseBehavior.DispenseResult: a behaviour did nothing, and the next is tried; it did nothing, and that is that (it
+    // clicks); it is done.
+    enum class Dispensed : u8 { kFailed, kStopped, kDone };
+    bool dispenser_there(const Dispensing& d) const;
+    void dispense(Dispensing& d, const proto::gen::dispense::List& list);
+    void dispense(Dispensing& d, std::span<const item::DispenseBehavior> own);
+    void not_dispensed(const Dispensing& d);
+    bool dispensed(Dispensing& d, const proto::gen::dispense::Behavior& does, const item::Sound* sound);
+    void dispenser_remainder(Dispensing& d, ItemStack remainder);
+    // ...what each does (server/redstone/dispense_items.cpp)
+    Dispensed dispense_one(Dispensing& d, const proto::gen::dispense::Behavior& does);
+    bool dispense_light(proto::BlockPos front, u32 facing, ItemStack& stack);
     // ---- pistons (server/redstone/pistons.cpp)
     u32 new_moving_piston(proto::BlockPos pos, world::BlockState moved, u32 direction, bool extending, bool source);
     void set_moving_piston(proto::BlockPos pos, world::BlockState moved, u32 direction, bool extending, bool source);
@@ -5298,7 +5323,6 @@ class Game {
     void tick_shulker_boxes();
     void shulker_move_collided(const Chest& box, world::BlockState state);
     void shulker_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
-    bool dispense_shulker_box(proto::BlockPos pos, u32 facing, ItemStack& stack);
     // BlockState.isFaceSturdy(level, pos, direction, SupportType.FULL / CENTER) of the block at `pos`: its state's
     // (world::face_sturdy) - but of a shulker box that is not shut, whose one whole face is the one under its lid
     // (ShulkerBoxBlock.getBlockSupportShape).
@@ -5357,6 +5381,7 @@ class Game {
     void brittle_ice_stepped_on(u32 row, proto::BlockPos pos, world::BlockState state);
     bool place_liquid(proto::BlockPos pos, world::BlockState state, world::FluidState fluid);
     u32 pickup_block(proto::BlockPos pos, world::BlockState state, bool creative_player);
+    static u32 bucket_filled_sound(u32 taken);
     void try_absorb_water(proto::BlockPos pos);
     bool remove_water_around(proto::BlockPos start);
     void wet_sponge_placed(proto::BlockPos pos);
@@ -5972,7 +5997,8 @@ class Game {
     void try_spawn_golem(proto::BlockPos pos);
     void try_spawn_wither(proto::BlockPos pos);
     void make_invulnerable(u32 row);  // WitherBoss.makeInvulnerable (server/mobs/mob_wither.cpp)
-    bool dispense_head(proto::BlockPos at, u32 item, u32 facing);
+    bool dispense_golem_head(proto::BlockPos at);
+    bool dispense_wither_head(proto::BlockPos at, u32 facing, u32 item);
     void recheck_chest(proto::BlockPos pos);
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;
@@ -6474,6 +6500,21 @@ class Game {
     bool crouching(const Player& p) const { return p.shift && !p.flying; }
     bool within_reach(u32 pi, proto::BlockPos pos, double buffer = 1.0) const;
     static u32 horizontal_direction(float yaw);
+    // BlockPlaceContext, of whoever places a block: a player - or nobody (kNone), of whom a dispenser says how it is turned and
+    // what it places (DirectionalPlaceContext; dispense_block). getHorizontalDirection, getRotation, isSecondaryUseActive,
+    // getItemInHand.
+    struct NobodyPlaces {
+        u32 direction = 0;
+        const ItemStack* stack = nullptr;
+    } nobody_places_;
+    u32 placer_looks(u32 pi) const {
+        if (LIKELY(pi != kNone)) return horizontal_direction(ents_.yaw[pi]);
+        return nobody_places_.direction < world::kNorth ? u32{world::kNorth} : nobody_places_.direction;
+    }
+    float placer_turn(u32 pi) const;
+    bool placer_sneaks(u32 pi) const { return pi != kNone && players_[pi].shift; }
+    const ItemStack& placer_holds(u32 pi, u32 hand) const;
+    bool dispense_block(proto::BlockPos pos, u32 facing, ItemStack& stack);  // PlaceBlockDispenseBehavior
     // ---- mining (server/blocks/mining.cpp)
     bool has_correct_tool(u32 pi, world::BlockState state) const;
     float destroy_progress(u32 pi, world::BlockState state);
