@@ -717,6 +717,8 @@ def offline_uuid(name: str) -> str:
 
 # ----------------------------------------------------------------------------- connection
 
+ENCRYPTION, COMPRESSION = 1, 2          # ConnectionOptionsPacket: what `apply_options` and `login_finished` switch on
+
 # What says where a player is: a server cuts off whoever does it twice in one tick of its own
 # (ServerGamePacketListenerImpl.handleMovePlayer, receivedPositionThisTick).
 PLACES = {"move_player_pos", "move_player_pos_rot"}
@@ -1986,8 +1988,9 @@ class Client:
             assert online, "server asked for encryption in offline mode"
             info.update(self.answer_key(r))
             got, r = self.recv()
-        if got == "login_compression":
-            self.threshold = r.varint()
+        threshold = None
+        if got == "setup_compression":      # (from which size on; nothing is deflated yet)
+            threshold = r.varint()
             r.done()
             got, r = self.recv()
         if got == "login_disconnect":
@@ -1999,10 +2002,20 @@ class Client:
             pname, value = r.str(), r.str()
             info["props"].append((pname, value, r.str() if r.bool() else None))
         info["session_id"] = r.uuid()
+        options = r.u8()
         r.done()
-        self.send("login_acknowledged")
+        assert options == (0 if threshold is None else COMPRESSION), (options, threshold)
+        self.apply_options(options, "login_acknowledged", threshold)
         self.state = "configuration"
         return info
+
+    def apply_options(self, options: int, answer: str, threshold: int | None = None) -> None:
+        """What `login_finished` has switched on (ClientHandshakePacketListenerImpl.applyConnectionOptions): of what is
+        read from behind that packet on, and of what is written from behind the answer to it on. Between the two the server says nothing."""
+        assert not self.buf, f"the server went on before it had its answer: {bytes(self.buf[:40])}"
+        self.send(answer)
+        if options & COMPRESSION:
+            self.threshold = threshold
 
     def configure(self, view_distance: int = 10, known_packs: list | None = None, chat: int = 0) -> dict:
         """Run the configuration phase. Returns what the server sent. `chat`: ChatVisiblity - 0
