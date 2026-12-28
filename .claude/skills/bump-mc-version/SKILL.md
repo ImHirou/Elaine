@@ -46,6 +46,7 @@ names one) and update `DEFAULT_VERSION` in `tools/mcgen/mcgen.py`. Keep the old 
 bump is finished (it is the diff base), then delete it. Neither directory is in git: what the bump commits of
 `src/proto/gen/` is `current.hpp`, the new lock, and the removal of the old one (`git rm v<OLDPROTO>.sha256`).
 
+Before the server of `OLD` is gone, have it make a world: `tests/integration/kept_world.py` (its own text says how), the older one's scenarios kept beside it.
 Then the numbers that the worlds of `OLD` have in their files: enter `NEW` in `RELEASES` of `tools/mcgen/older.py` and run it with `--write` (it needs the
 reports of both versions). Until `src/world/older_rows.hpp` has the step nothing compiles, and what it cannot work out it stops for. What to do then, and which
 layouts to look at besides, is `docs/conventions/what-is-kept-on-disk.md`, "Files of an older version"; tags are `docs/conventions/old-versions.md`,

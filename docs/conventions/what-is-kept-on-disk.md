@@ -152,6 +152,9 @@ as often a neighbour's: `ChunkStatusTasks.makeNoiseBiomeResolver`. There a borde
 - *The world is only read* (`saving.world`): it is read all the same, and stays what it was. Not while what is kept of players is written: an older server would take such a file for none.
 - *A file is of a version there never was* - of a snapshot, of one that is to come: it is none. A chunk is then made anew, and the log says so.
 
+*Tested by*: `Older.*` (the numbers), `OlderFiles.*` (a file of each kind written out by hand), `OlderCells.*` (biomes), `older_test.cpp` and `older.py` hold the rows; scenario `older_a_world_of_26_3_has_all_it_had` opens a world that the
+server of 26.3 made (`tests/integration/data/world_26_3.zip`) and asks it what that server was asked of it (`kept_world.py`: the next version gets one of 26.4 beside it).
+
 **A world that is not written** (`WorldInfo::writes`, `saving.world`): everything is read as ever, and whatever would write asks first. The ways to the disk are
 few, and each knows by itself: `world::ChunkStore` keeps what is saved as bytes in memory, from which the chunk is read when it is asked for again - the
 last 256 MB of them (`kMostKept`): of chunks that were changed or made since, and of every one that has anybody in it -, and opens no file for writing; a game's `Files` drops what it is given; the hub writes neither `world.json` nor
