@@ -112,6 +112,7 @@ class Crowd:
     def __init__(self, port: int, names: list[str]):
         self.bots: list[Bot] = []
         self.chunks: dict[tuple[int, int], int] = {}
+        self.whole: dict[tuple[int, int], bytes] | None = None     # (the chunks as they were sent, for who asks for them: same_land.py)
         self.wrong = None
         self.going = True
         self.thread = threading.Thread(target=self.run, daemon=True)
@@ -150,7 +151,10 @@ class Crowd:
             except (BlockingIOError, socket.timeout):
                 return
             if got == "level_chunk_with_light":
+                sent = bytes(r.d[r.i:]) if self.whole is not None else b""
                 at = r.i32(), r.i32()
+                if self.whole is not None:
+                    self.whole[at] = sent
                 self.chunks[at] = hash(tuple(sorted((r.varint(), tuple(r.long_array())) for _ in range(r.varint()))))
             elif got == "player_position":
                 tid = r.varint()

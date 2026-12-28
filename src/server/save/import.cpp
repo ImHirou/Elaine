@@ -384,21 +384,28 @@ void put_u32(base::ByteBuf& out, u32 v) {
 
 }  // namespace
 
-// A vanilla chunk's `fluid_ticks` as ours (SavedTick.codec: `i` the fluid by name, `x` `y` `z`,
-// `t` the game ticks until it is due, `p` its priority): the fluids are ported, so water that
-// vanilla saved in the middle of its flow goes on flowing. A tick that lies in another chunk is
-// passed over, as vanilla passes it over (SavedTick.filterTickListForChunk). False - and nothing
+// A fluid's id by its name; kNoId: none is called so. (Not the empty one: nothing ticks it.)
+static u32 find_fluid(std::string_view name) {
+    for (u32 f = 1; f < world::fluid::kCount; ++f)
+        if (name == world::fluid::kNames[f]) return f;
+    return world::kNoId;
+}
+
+// A vanilla chunk's `block_ticks` or `fluid_ticks` as ours (SavedTick.codec: `i` the block or the fluid by name, `x` `y` `z`,
+// `t` the game ticks until it is due, `p` its priority), in the order they are there (LevelChunkTicks.unpack): what vanilla saved
+// in the middle of something goes on with it - a clock of repeaters runs, a button comes up again, water flows. A tick that lies
+// in another chunk is passed over, as vanilla passes it over (SavedTick.filterTickListForChunk). False - and nothing
 // taken - if the list holds anything this server cannot make its own: then it is kept as it is.
-static bool convert_fluid_ticks(nbt::Tag list, i32 cx, i32 cz, const world::Layout& l, base::ByteBuf& out) {
+static bool convert_ticks(nbt::Tag list, u32 (*type_of)(std::string_view), i32 cx, i32 cz, const world::Layout& l,
+                          base::ByteBuf& out) {
+    if (list.type != nbt::kList) return false;
     std::vector<world::SavedTick> ticks;
     for (const nbt::Tag e : list.elements()) {
         if (e.type != nbt::kCompound) return false;
-        const std::string_view name = text(e.get("i"));
-        u32 type = 0;
-        for (u32 f = 1; f < world::fluid::kCount; ++f)  // (not the empty one: nothing ticks it)
-            if (name == world::fluid::kNames[f]) type = f;
+        const u32 type = type_of(text(e.get("i")));
         const nbt::Tag x = e.get("x"), y = e.get("y"), z = e.get("z"), delay = e.get("t"), priority = e.get("p");
-        if (!type || !x.numeric() || !y.numeric() || !z.numeric() || !delay.numeric() || !priority.numeric()) return false;
+        if (type == world::kNoId || !x.numeric() || !y.numeric() || !z.numeric() || !delay.numeric() || !priority.numeric())
+            return false;
         if (priority.as_int() < world::kTickPriorityMin || priority.as_int() > world::kTickPriorityMax) return false;
         if (x.as_int() >> 4 != cx || z.as_int() >> 4 != cz) continue;
         const i32 up = java_sub(y.as_int(), l.min_y);
@@ -407,6 +414,23 @@ static bool convert_fluid_ticks(nbt::Tag list, i32 cx, i32 cz, const world::Layo
                          delay.as_int(), static_cast<i8>(priority.as_int())});
     }
     world::write_saved_ticks(ticks, out, world::ticks_need_height(l.sections));
+    return true;
+}
+
+// `PostProcessing`, of a chunk that vanilla finished and that never ticked - there is a ring of them about all that was explored
+// -: a list a section, from the lowest, of the blocks that are to be let flow when it first does
+// (ProtoChunk.packOffsetCoordinates: x | y << 4 | z << 8), as our own generator leaves them (Chunk::post_process). Of a section
+// no more than it has blocks.
+static bool convert_marks(nbt::Tag list, const world::Layout& l, base::ByteBuf& out) {
+    if (list.type != nbt::kList) return false;
+    u32 si = 0;
+    for (const nbt::Tag marks : list.elements()) {
+        u32 left = world::Section::kVolume;
+        if (si < l.sections && marks.type == nbt::kList)
+            for (const nbt::Tag mark : marks.elements())
+                if (mark.numeric() && left != 0) put_u32(out, si << 12 | (static_cast<u32>(mark.as_int()) & 0xFFF)), --left;
+        ++si;
+    }
     return true;
 }
 
@@ -428,19 +452,21 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
     static constexpr std::string_view kRead[] = {"DataVersion", "Status",         "xPos",       "yPos",      "zPos",
                                                  "sections",    "block_entities", "Heightmaps", "isLightOn", "InhabitedTime"};
     const bool full = terrain.type == nbt::kCompound && text(terrain.get("Status")) == "minecraft:full";
-    base::ByteBuf kept, other, tags, fluid_ticks;
+    base::ByteBuf kept, other, tags, block_ticks, fluid_ticks, marks;
     u32 entities = 0;
-    bool fluid_ticks_read = false;
     if (full) {
-        if (const nbt::Tag list = terrain.get("fluid_ticks"); list.type == nbt::kList)
-            fluid_ticks_read = convert_fluid_ticks(list, cx, cz, l, fluid_ticks);
+        const bool block_ticks_read = convert_ticks(terrain.get("block_ticks"), &world::find_block, cx, cz, l, block_ticks),
+                   fluid_ticks_read = convert_ticks(terrain.get("fluid_ticks"), &find_fluid, cx, cz, l, fluid_ticks),
+                   marks_read = convert_marks(terrain.get("PostProcessing"), l, marks);
         nbt::Writer w(other);
         w.root(nbt::kCompound);
         base::ByteBuf payload;
         u32 n = 0;
         for (const nbt::Tag e : terrain.entries()) {
             if (std::find(std::begin(kRead), std::end(kRead), e.name()) != std::end(kRead)) continue;
-            if (fluid_ticks_read && e.name() == "fluid_ticks") continue;
+            if ((block_ticks_read && e.name() == "block_ticks") || (fluid_ticks_read && e.name() == "fluid_ticks") ||
+                (marks_read && e.name() == "PostProcessing"))
+                continue;
             payload.clear();
             terrain_doc.write(e, payload);
             w.put_raw(e.name(), e.type, {payload.data, payload.len});
@@ -510,6 +536,7 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
     // ChunkStatusTasks.isLighted: a full chunk whose light is on is not lit again. ("getBooleanOr("isLightOn", false)")
     c.status = bool_or(terrain, "isLightOn", false) ? world::ChunkStatus::Lit : world::ChunkStatus::LightReady;
     c.modified = true;  // not what any generator here would make
+    c.post_process = {marks.len, marks.data};
     // "getLongOr("InhabitedTime", 0)"
     if (const nbt::Tag ticks = terrain.get("InhabitedTime"); ticks.numeric()) c.inhabited = std::max<i64>(0, ticks.as_long());
     std::vector<world::StructureBox> held;
@@ -528,8 +555,11 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
         record::put_block_entities_head(block_entities, converted.count);
         block_entities.append(converted.records.data, converted.records.len);
     }
-    world::encode_chunk(c, {{block_entities.data, block_entities.len}, {}, {}, {fluid_ticks.data, fluid_ticks.len}}, out,
-                        l.min_section);
+    world::encode_chunk(c,
+                        {.block_entities = {block_entities.data, block_entities.len},
+                         .ticks = {block_ticks.data, block_ticks.len},
+                         .fluid_ticks = {fluid_ticks.data, fluid_ticks.len}},
+                        out, l.min_section);
     ++stats.chunks;
     return true;
 }
@@ -804,6 +834,49 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
                 info.kept.time.clocks[i] = c;
         }
     }
+    // The weather (data/minecraft/weather.dat: WeatherData.CODEC, whose five have to be there), how far the random sequences have
+    // been drawn (random_sequences.dat: RandomSequences.CODEC), and for how long each stopwatch has run (stopwatches.dat).
+    std::vector<u8> weather_bytes, sequence_bytes, stopwatch_bytes;
+    nbt::Doc weather_doc, sequence_doc, stopwatch_doc;
+    const auto entry = [](nbt::Tag tag, const char* name) { return tag.type == nbt::kCompound ? tag.get(name) : nbt::Tag{}; };
+    if (read_nbt_gz(dir + "/data/minecraft/weather.dat", weather_bytes, weather_doc)) {
+        const nbt::Tag said = entry(weather_doc.root(), "data");
+        const nbt::Tag clear = entry(said, "clear_weather_time"), rain = entry(said, "rain_time"),
+                       thunder = entry(said, "thunder_time"), raining = entry(said, "raining"),
+                       thundering = entry(said, "thundering");
+        const auto time = [](nbt::Tag v) { return std::max(0, v.as_int()); };  // (one below nought is over, as nought is)
+        if (clear.numeric() && rain.numeric() && thunder.numeric() && raining.numeric() && thundering.numeric())
+            info.kept.time.weather = {time(clear), time(rain), time(thunder), raining.as_bool(), thundering.as_bool()};
+    }
+    if (read_nbt_gz(dir + "/data/minecraft/random_sequences.dat", sequence_bytes, sequence_doc)) {
+        const nbt::Tag said = entry(sequence_doc.root(), "data"), all = entry(said, "sequences");
+        const auto flag = [&](const char* name) {
+            const nbt::Tag v = entry(said, name);
+            return !v.numeric() || v.as_bool();
+        };
+        if (const nbt::Tag salt = entry(said, "salt"); salt.numeric())
+            info.kept.sequence_seeds = {salt.as_int(), flag("include_world_seed"), flag("include_sequence_id")};
+        if (all.type == nbt::kCompound)
+            for (const nbt::Tag sequence : all.entries()) {
+                proto::Identifier id;
+                const std::string name = nbt::to_utf8(sequence.name());
+                const nbt::Tag source = entry(sequence, "source");  // (Xoroshiro128PlusPlus.CODEC: its two halves)
+                if (!source.collection() || source.size() != 2 || !proto::parse_identifier(name, id)) continue;
+                std::vector<u64> halves;
+                for (const nbt::Tag half : source.elements())
+                    if (half.numeric()) halves.push_back(static_cast<u64>(half.as_long()));
+                if (halves.size() == 2)
+                    info.kept.sequences.push_back({std::string(id.ns) + ":" + std::string(id.path), halves[0], halves[1]});
+            }
+    }
+    if (read_nbt_gz(dir + "/data/minecraft/stopwatches.dat", stopwatch_bytes, stopwatch_doc))
+        if (const nbt::Tag all = entry(entry(stopwatch_doc.root(), "data"), "stopwatches"); all.type == nbt::kCompound)
+            for (const nbt::Tag ran : all.entries()) {
+                proto::Identifier id;
+                const std::string name = nbt::to_utf8(ran.name());
+                if (ran.numeric() && proto::parse_identifier(name, id))
+                    info.kept.stopwatches.push_back({std::string(id.ns) + ":" + std::string(id.path), ran.as_long()});
+            }
     // The bars of /bossbar (data/minecraft/custom_boss_events.dat: CustomBossEvents' saved data, a CustomBossEvent.Packed by id).
     std::vector<u8> bar_bytes;
     nbt::Doc bar_doc;

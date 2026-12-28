@@ -179,7 +179,7 @@ Game::Run::Answer Game::Run::regions(Game& g, BlockPos start, BlockPos end, Bloc
     const auto block = [&](u32 which, i32 x, i32 y, i32 z) {
         const i32 cx = x >> 4, cz = z >> 4;
         if (UNLIKELY(at[which].x != cx || at[which].z != cz)) {
-            if (!g.world_.find(cx, cz)) g.world_.load(cx, cz);
+            if (!g.world_.find(cx, cz)) g.world_.load(cx, cz), g.read_brought();
             at[which] = {cx, 0, cz};
         }
         return g.world_.block(x, y, z);

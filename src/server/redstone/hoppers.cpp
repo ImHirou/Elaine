@@ -78,8 +78,10 @@ bool Game::container_at(BlockPos pos, ContainerView& out) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (!(st::kFlags[state] & st::kBlockEntity)) return false;
     const BlockInfo& info = world::block_info_of(state);
-    const world::BlockEntityRef* ref = block_entity_at(pos);
-    if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    // (What is made may move all that `out` points to: it is looked for anew.)
+    if (UNLIKELY(!ref)) return make_missing(pos) && container_at(pos, out);
+    if (ref->data & kOpaqueBlockEntity) return false;
     out = {};
     out.kind = info.kind;
     out.pos[0] = pos;
@@ -93,23 +95,25 @@ bool Game::container_at(BlockPos pos, ContainerView& out) {
     // (An ender chest's block entity holds nothing, and a campfire's and a lectern's are no Container.)
     if (info.kind == block_kind::kEnderChest || info.kind == block_kind::kCampfire || info.kind == block_kind::kLectern)
         return false;
-    if (has_loot_table(ref->data) && !unpack_loot(ref->data)) return false;
-    out.chest[0] = ref->data;
+    const u32 own = ref->data;
+    if (has_loot_table(own) && !unpack_loot(own)) return false;
+    out.chest[0] = own;
     out.count = 1, out.size = container_size(info.kind);
-    out.part[0] = chests_[ref->data].items;
-    if (info.kind == block_kind::kCrafter) out.crafter = &chests_[ref->data];
+    out.part[0] = chests_[own].items;
+    if (info.kind == block_kind::kCrafter) out.crafter = &chests_[own];
     BlockPos other;
-    if (info.kind == block_kind::kChest && chest_other_half(state, pos, other)) {
+    if (info.kind == block_kind::kChest && chest_pair(state, pos, other)) {
         const world::BlockEntityRef* second = world_.block_entity(other.x, other.y, other.z);
-        if (UNLIKELY(!second) && make_missing(other)) return container_at(pos, out);  // (what `out` has may have moved)
-        if (second && !(second->data & kOpaqueBlockEntity) && (!has_loot_table(second->data) || unpack_loot(second->data))) {
-            // (DoubleBlockCombiner: the half whose `type` is right is the first.)
-            const bool this_first = (state - info.first_state) / props::chest::kTypeStride % 3 == 2;
-            const u32 a = this_first ? 0 : 1, b = 1 - a;
-            out.chest[a] = ref->data, out.pos[a] = pos, out.part[a] = chests_[ref->data].items;
-            out.chest[b] = second->data, out.pos[b] = other, out.part[b] = chests_[second->data].items;
-            out.count = 2;
-        }
+        if (UNLIKELY(!second) && make_missing(other)) return container_at(pos, out);
+        if (!second || (second->data & kOpaqueBlockEntity)) return true;
+        const u32 its = second->data;
+        if (has_loot_table(its) && !unpack_loot(its)) return true;
+        // (DoubleBlockCombiner: the half whose `type` is right is the first.)
+        const bool this_first = (state - info.first_state) / props::chest::kTypeStride % 3 == 2;
+        const u32 a = this_first ? 0 : 1, b = 1 - a;
+        out.chest[a] = own, out.pos[a] = pos, out.part[a] = chests_[own].items;
+        out.chest[b] = its, out.pos[b] = other, out.part[b] = chests_[its].items;
+        out.count = 2;
     }
     return true;
 }
@@ -157,7 +161,8 @@ bool Game::any_container_at(BlockPos pos, double x, double y, double z, Containe
     if (UNLIKELY(kind == block_kind::kComposter)) return view_composter(pos, state, out);
     const bool block = kind == block_kind::kFurnace || (chest_kind(kind) && kind != block_kind::kEnderChest &&
                                                         kind != block_kind::kCampfire && kind != block_kind::kLectern);
-    return !block && entity_container_at(x, y, z, out);
+    if (UNLIKELY(block)) return out.hides = true, false;
+    return entity_container_at(x, y, z, out);
 }
 bool Game::any_container_at(BlockPos pos, ContainerView& out) {
     return any_container_at(pos, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, out);
@@ -391,8 +396,9 @@ bool Game::hopper_eject(u32 id, BlockPos pos, u32 facing) {
     return meal.empty();
 }
 
-// Who sucks, as a container.
-bool Game::sucker_view(const Sucker& by, ContainerView& out) {
+// Who sucks, as a container. (By itself: it is asked once there is something to take, and in the midst of the loop over the
+// places it costs whoever waits twenty instructions of 990.)
+[[gnu::noinline]] bool Game::sucker_view(const Sucker& by, ContainerView& out) {
     if (by.cart == kNone) return container_at(by.pos, out);
     Hold* const hold = holds_.find(by.cart);
     if (!hold) return false;
@@ -443,6 +449,8 @@ bool Game::hopper_suck(const Sucker& by) {
             if (take(i)) return true;
         return UNLIKELY(from.count == 0) && hopper_empty_composter(by, from);  // (a composter: no stacks)
     }
+    // ("if (container == null)" is the only way to the items: what lies on a chest stays there, whatever is in that.)
+    if (UNLIKELY(from.hides)) return false;
     if (by.cart == kNone && (st::kRedstone[world_.block(above.x, above.y, above.z)] & st::kBlocksHopper)) return false;
     // getItemsAtAndAbove: Hopper.SUCK_AABB, moved to where it is - from eleven sixteenths up its own block to the top of the
     // next.
@@ -561,7 +569,7 @@ void Game::hopper_entity_inside(u32 row, BlockPos pos) {
     const world::Aabb bowl{{static_cast<double>(pos.x), pos.y + 0.6875, static_cast<double>(pos.z)},
                            {pos.x + 1.0, pos.y + 2.0, pos.z + 1.0}};
     if (!world::intersects(box_of(row), bowl)) return;
-    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    const world::BlockEntityRef* ref = block_entity_at(pos);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     hopper_try_move(ref->data, pos, false, ents_.slot[row]);
 }

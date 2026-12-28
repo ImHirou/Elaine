@@ -32,8 +32,10 @@
 //                    part_kept_entities) - but who is ridden, and a frame with a map in it: the maps of a world are not brought,
 //                    and their numbers are given out anew here. Nothing else is in the world. (Those our own generator's
 //                    structures come with are: Chunk::made_entities.)
-//   fluid ticks      `fluid_ticks`, the scheduled ticks of water and lava: read, and due when
-//                    the chunk next ticks - what vanilla saved in the middle of its flow flows on.
+//   scheduled ticks  `block_ticks` and `fluid_ticks`: read, and due when the chunk next ticks - what vanilla saved in the
+//                    middle of something goes on with it: a clock of redstone, a button, water that flows.
+//   PostProcessing   what generation left to be done when a chunk first ticks, of those that never did: as our own
+//                    generator's (Chunk::post_process).
 //   structures       the boxes of those that say themselves what spawns in them are the chunk's
 //                    (server/save/import_structures.hpp): no monster comes by itself in a trial chamber here either.
 //   points of interest   where each is, into the dimension's `poi.bin` (world/poi.hpp), and that nobody holds any: who did are
@@ -41,8 +43,8 @@
 //                    else, and an empty village would be one. (Whoever makes villagers of an import gives each back what its
 //                    Brain remembers: HOME, JOB_SITE, MEETING_POINT - Index::take_at -, and only that.) A chunk of them that
 //                    cannot be read costs little: what there is, its blocks say when it comes.
-//   the rest         every other entry of the chunk's tag (structures too, the scheduled ticks of
-//                    blocks, LastUpdate...) is kept with the chunk. Heightmaps are not: they
+//   the rest         every other entry of the chunk's tag (structures too, LastUpdate...) is kept
+//                    with the chunk. Heightmaps are not: they
 //                    follow from the blocks. (InhabitedTime is the chunk's own: Chunk::inhabited.)
 // Nothing is dropped that a later export could not write back: what is not read is kept, and what
 // is neither is derived (world::KeptData):

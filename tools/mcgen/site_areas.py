@@ -353,6 +353,8 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-28", "World saving & Anvil import", "A vanilla world that was made with more dimensions than three keeps them all, and its redstone clocks, its weather and its "
+     "scheduled ticks go on where they stopped.", ""),
     ("2026-12-28", "Data packs", "Data packs bring dimensions of their own, and say the overworld, the nether and the end anew - of terrain, of flat layers with villages on "
      "them, or empty -, up to 4064 blocks high. Each runs on a thread of its own.", "area.html?a=datapacks"),
     ("2026-12-28", "Terrain generation", "A new world may be of large biomes or amplified, as level-type says it - or of whatever a data pack calls a world.", ""),

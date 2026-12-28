@@ -174,7 +174,12 @@ void Game::DataAccess::fill(Game& g, const text::Hole& hole, const cmd::Source& 
         if (source.dimension == g.dimension_ && cmd::parse_coordinates(hole.where, cursor, cmd::Type::kBlockPos, where, none)) {
             target.kind = DataTarget::kBlock;
             target.pos = g.block_pos_of(source, where);
-            if (g.world_.find(target.pos.x >> 4, target.pos.z >> 4)) show_target(target);
+            if (g.world_.find(target.pos.x >> 4, target.pos.z >> 4)) {
+                // (Of a line's text. A book, a sign, what a loot table names are resolved with a block entity in hand: those only
+                // look, and what nobody has asked for yet shows them nothing.)
+                if (in) g.block_entity_at(target.pos);
+                show_target(target);
+            }
         }
     } else {
         target.kind = DataTarget::kEntity;

@@ -139,6 +139,7 @@ void Game::portal_entity_inside(u32 row, const BlockInfo& info, BlockPos pos) {
         // TheEndGatewayBlockEntity.triggerCooldown(level, pos, state, endGatewayBlockEntity); }" - the cooldown it
         // starts comes after canUsePortal, which is set_inside_portal's: it is started there (trigger_cooldown).
         case block_kind::kEndGateway: {
+            block_entity_at(pos);
             const Gateway* g = gateway_at(pos);
             const bool pearl = ents_.type[row] == entity_type::kEnderPearl;
             const u32 slot = ents_.slot[row];
@@ -321,7 +322,7 @@ Gateway* Game::gateway_of(u32 gadget) {
 
 Gateway* Game::gateway_at(BlockPos pos) {
     if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind != block_kind::kEndGateway) return nullptr;
-    const world::BlockEntityRef* ref = block_entity_at(pos);
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     return ref && !(ref->data & kOpaqueBlockEntity) ? gateway_of(ref->data) : nullptr;
 }
 

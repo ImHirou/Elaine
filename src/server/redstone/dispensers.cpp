@@ -134,14 +134,14 @@ u32 Game::shoot_stack(const double at[3], const double towards[3], ItemStack sta
 
 // DispenserBlock / DropperBlock.dispenseFrom
 void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) {
-    const world::BlockEntityRef* ref = block_entity_at(pos);
-    if (!ref || (ref->data & kOpaqueBlockEntity)) return;
-    const u32 id = ref->data;
-    if (has_loot_table(id) && !unpack_loot(id)) return;
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (ref && (ref->data & kOpaqueBlockEntity)) return;
+    const u32 id = ref ? ref->data : kNone;  // (one that is missing has nothing in it: block_entity_at)
+    if (LIKELY(id != kNone) && has_loot_table(id) && !unpack_loot(id)) return;
     // DispenserBlockEntity.getRandomSlot: one of the stacks it holds, each as likely as the other.
     i32 slot = -1;
     u32 odds = 1;
-    for (u32 i = 0; i < kSlots; ++i)
+    for (u32 i = 0; i < kSlots && LIKELY(id != kNone); ++i)
         if (!chests_[id].items[i].empty() && random_int(odds++) == 0) slot = static_cast<i32>(i);
     if (slot < 0) {
         if (info.kind != block_kind::kDropper) game_event(events::kBlockActivate, pos, kNone, state);  // (not DropperBlock's)
@@ -464,8 +464,9 @@ void Game::crafter_dispense_item(u32 id, BlockPos pos, u32 front, ItemStack stac
 
 // CrafterBlock.dispenseFrom (its tick)
 void Game::crafter_dispense(BlockState state, const BlockInfo& info, BlockPos pos) {
-    const world::BlockEntityRef* ref = block_entity_at(pos);
-    if (!ref || (ref->data & kOpaqueBlockEntity)) return;
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (UNLIKELY(!ref)) return level_event(kEventCraftFail, pos, 0);  // (one that is missing has nothing in it: block_entity_at)
+    if (ref->data & kOpaqueBlockEntity) return;
     const u32 id = ref->data;
     if (has_loot_table(id) && !unpack_loot(id)) return;
     // (Where a grid is held against thousands of a pack's recipes the crafters pay for it out of the dispensers' purse, and one

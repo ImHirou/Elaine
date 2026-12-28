@@ -57,7 +57,10 @@ namespace server {
 // world.json's `format`. A world whose data packs' entries were given numbers (packs::KeptNumbers) is of one of its own: a server
 // from before there were any finds a chunk's biome 67 to be none, makes the chunk anew and writes it, and a player with
 // enchantment 43 to be nobody - so it is not to open that world. One that never had such a pack stays what it was.
-inline constexpr i64 kWorldFormat = 1, kWorldFormatWithNumbers = 2, kWorldFormatWithDimensions = 3;
+// So is one that was made with dimensions of its own (WorldKept::made_with). The third was such a one for a few days: it has
+// `registries` only where there are any, and names no overworld where that is this server's own. It is read, and written as the
+// fourth.
+inline constexpr i64 kWorldFormat = 1, kWorldFormatWithNumbers = 2, kWorldFormatThird = 3, kWorldFormatWithDimensions = 4;
 
 // Where players appear: a block position, and the middle of that block is where they stand.
 // Without one it is (8, top of the generator's ground, 8). The way a newcomer faces there
@@ -117,12 +120,13 @@ struct WorldKept {
     std::vector<KeptStopwatch> stopwatches;  // Stopwatches: those of /stopwatch
     i32 last_map = -1;
     std::vector<MapStart> map_starts;
-    CustomBars bars;                           // CustomBossEvents: the bars of /bossbar
-    TraderVisits trader;                       // WanderingTraderData: when the next trader may come
-    KeptRules rules;                           // GameRuleMap: the game rules somebody has set
-    packs::Config packs;                       // DataPackConfig: which data packs are on
-    packs::KeptNumbers numbers;                // ...and which number each entry has that they ever added to a registry
-    std::string generation;                    // ...and what they said of world generation (packs/fingerprint.hpp)
+    CustomBars bars;                // CustomBossEvents: the bars of /bossbar
+    TraderVisits trader;            // WanderingTraderData: when the next trader may come
+    KeptRules rules;                // GameRuleMap: the game rules somebody has set
+    packs::Config packs;            // DataPackConfig: which data packs are on
+    packs::KeptNumbers numbers;     // ...and which number each entry has that they ever added to a registry
+    std::string generation;         // ...and what they said of world generation (packs/fingerprint.hpp)
+    bool other_generation = false;  // (that word is of kWorldFormatThird, which counted the world's own in: it says nothing)
     std::vector<ScheduledFunction> scheduled;  // TimerQueue: what `/schedule` has put off
     // The dimensions that the world was made with, where one of them is another than this server says in its own words
     // (WorldInfo::flat, noise, nether_and_end): WorldGenSettings' `dimensions`, each by its name as LevelStem.CODEC has it, in

@@ -371,9 +371,11 @@ void Game::read_made_block_entities(world::Chunk& c, std::span<const u8> bytes) 
         const world::BlockState state = world_.block(pos.x, pos.y, pos.z);
         const world::BlockInfo& info = world::block_info_of(state);
         const u32 type = info.block_entity;
-        if (!(world::flags_of(state) & world::state::kBlockEntity) || world_.block_entity(pos.x, pos.y, pos.z) ||
-            type >= gen::block_entity_type::kCount)
-            continue;
+        if (!(world::flags_of(state) & world::state::kBlockEntity) || type >= gen::block_entity_type::kCount) continue;
+        if (UNLIKELY(world_.block_entity(pos.x, pos.y, pos.z) != nullptr)) {
+            if (tag.empty()) continue;
+            take_block_entity_away(pos);  // (as read_block_entities)
+        }
         any = true;
         if (!tag.empty() && adopt_kept_block_entity(pos, state, type, tag)) continue;
         if (tag.empty() && chest_kind(info.kind)) {
@@ -423,8 +425,14 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
         const world::BlockState state = world_.block(pos.x, pos.y, pos.z);
         const u32 kind = world::block_info_of(state).kind;
         // A block entity stands where a block has one, once (LevelChunk.setBlockEntity checks the same).
-        const bool fits = (world::flags_of(state) & world::state::kBlockEntity) && !world_.block_entity(pos.x, pos.y, pos.z) &&
-                          y >= world_.min_y() && y <= world_.max_y() && type < gen::block_entity_type::kCount;
+        bool fits = (world::flags_of(state) & world::state::kBlockEntity) && y >= world_.min_y() && y <= world_.max_y() &&
+                    type < gen::block_entity_type::kCount;
+        // ...and what the file has of it is what it is. Nobody is to have made one in a chunk that was not read yet
+        // (make_missing, set_block): but what a chest holds is worth a second lock.
+        if (UNLIKELY(fits && world_.block_entity(pos.x, pos.y, pos.z) != nullptr)) {
+            fits = world::block_info_of(state).block_entity == type;
+            if (fits) take_block_entity_away(pos);
+        }
         if (record == kKept) {
             const std::span<const u8> tag = r.bytes(r.varint());
             // One that was kept with no tag at all, of a block that is the game's now - a creaking heart a tree was grown with
@@ -613,6 +621,15 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
         }
     }
     if (!r.ok) LOG_ERROR("chunk %d, %d: its block entities end too early; the rest is lost", c.x, c.z);
+}
+
+// One goes without a word: nothing of it is spilled, and whoever has it open has it no more.
+void Game::take_block_entity_away(BlockPos pos) {
+    const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
+    u32 data = 0;
+    if (!world_.remove_block_entity(pos.x, pos.y, pos.z, data)) return;
+    if (!(data & kOpaqueBlockEntity) && (chest_kind(kind) || kind == block_kind::kFurnace)) close_menus_on(kind, data);
+    free_block_entity(kind, data);
 }
 
 // The chunk leaves the world: what its block entities hold has been written; their entries go.

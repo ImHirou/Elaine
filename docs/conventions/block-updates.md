@@ -44,9 +44,19 @@ without random ticks (`gamerule minecraft:random_tick_speed 0`, which both serve
 
 **Who asks for a block entity as vanilla's `getBlockEntity` does asks `Game::block_entity_at`**, which makes one where a block that has
 one stands without (`EntityCreationType.IMMEDIATE`): the layers of a flat world are laid so, and a chunk of a vanilla world may come so.
-A player's click, a line, a hopper and a signal ask it; `world_.block_entity` answers what is there, for whoever reads a chunk, writes
-one or goes through many. **What it makes may move every Chest, Furnace, Gadget and `BlockEntityRef`** (they lie in vectors), so it is
-asked ahead of any reference to one - and not while a loot table is being rolled into one (`Slots::OfBlock::look(false)`).
+It is for who opens, puts in or takes out: a player's click, a line, a hopper, a dropper, a crafter (`container_at`), what
+falls into a bowl, a bee that goes in, a bell that is struck, a command block that a signal comes to. **Who only looks makes nothing** and
+asks `world_.block_entity`: to a comparator, a bee that looks for a home, a text in a book or on a sign that names a block, one that is
+missing holds nothing (`kNoStacks`, `hive_seen`). For **what is made may move every Chest, Furnace, Gadget and `BlockEntityRef`** (they lie
+in vectors): it is asked ahead of any reference to one, and nothing that `container_changed` sets off may make any - that is called with a
+view of the stacks in hand. (Vanilla's lookers make one too. Of that two things are seen: a hopper of a layer that a comparator looks into
+ticks there from then on, and here it sleeps until something comes into it or is taken out of it; and such a text shows what a new one
+has.) The other half of a chest is asked for by `Game::chest_pair`: half a one may stand beside anything.
+
+**Nothing is missing in a chunk that has not been read.** What a chunk brings of block entities is read by the game behind
+`Dimension::pump` (`Game::read_adopted`), and until then the chunk says so (`Chunk::unread`). Whoever brings one by himself - a line that
+waits for it, `world_.load`, `world_.ticking` - calls `Game::read_brought()` behind it, ahead of anything else; `make_missing`, `set_block`
+and whatever writes chunks see to it by themselves, for an empty chest that is made there is saved in the place of a full one.
 
 **What everyone near is told.** What a block entity shows is given to `Dimension::set_block_entity_tag` and told with its
 block's change (`Game::tell_block_entity`: at once, or owed until whoever changed it can pay for the copies - `entity/purses.hpp`),

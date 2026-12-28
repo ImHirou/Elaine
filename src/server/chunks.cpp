@@ -540,10 +540,38 @@ void Game::send_chunks() {
 // entities, entities - is made again; who waits for a chunk that now ticks is marked for it.
 void Game::pump_chunks(u64 tick_start_ns) {
     world_.pump(tick_, tick_start_ns ? tick_start_ns + kAdoptBudgetNs : 0);
+    read_adopted();
+    for (world::Chunk* c : world_.ready()) chunk_ready(*c);
+    world_.ready().clear();
+}
+
+// (Once, whoever asks first: what is read is taken off the list ahead of that, for a block entity that is read may have one
+// beside it asked for, in this chunk too, and of that nobody knows yet whether it is there.)
+bool Game::read_brought(world::Chunk& c) {
+    for (const world::Dimension::Adopted& a : world_.adopted()) {
+        if (a.chunk != &c) continue;
+        const auto kept = std::exchange(a.from->parts.block_entities, {}),
+                   made = std::exchange(a.from->parts.made_block_entities, {});
+        if (kept.empty() && made.empty()) return false;
+        const bool dirty = c.dirty;
+        read_block_entities(c, kept);
+        read_made_block_entities(c, made);
+        c.dirty = dirty;  // what it came with is what is on disk
+        break;
+    }
+    c.unread = false;
+    return true;
+}
+
+void Game::read_brought() {
+    for (usize i = 0; i < world_.adopted().size(); ++i)
+        if (world::Chunk& c = *world_.adopted()[i].chunk; c.unread) read_brought(c);
+}
+
+void Game::read_adopted() {
     for (const world::Dimension::Adopted& a : world_.adopted()) {
         const bool dirty = a.chunk->dirty;
-        read_block_entities(*a.chunk, a.from->parts.block_entities);
-        read_made_block_entities(*a.chunk, a.from->parts.made_block_entities);
+        if (a.chunk->unread) read_brought(*a.chunk);
         read_entities(*a.chunk, a.from->parts.entities);
         a.chunk->dirty = dirty;       // what it came with is what is on disk
         look_at_new_chunk(*a.chunk);  // (server/precipitation.cpp)
@@ -553,8 +581,6 @@ void Game::pump_chunks(u64 tick_start_ns) {
         simulate_adopted(*a.chunk);
     }
     world_.release_adopted();
-    for (world::Chunk* c : world_.ready()) chunk_ready(*c);
-    world_.ready().clear();
 }
 
 // LevelChunk.postProcessGeneration, for the chunks that have begun to run their ticks
@@ -625,6 +651,8 @@ void Game::save_chunk(world::Chunk& c, bool leaving) {
 // ChunkMap.tick's unloading and saving, a few chunks a tick. Called where no list of this tick
 // names a chunk: right after the block and light changes have gone out.
 void Game::tend_chunks() {
+    // (What a line of this loop has brought, and may have changed: it would be written without what stands in it.)
+    if (UNLIKELY(!world_.adopted().empty())) read_adopted();
     // (MinecraftServer.autoSave of a server that is paused: everything, in this loop - but what `/save-off` holds back.)
     const bool all = std::exchange(save_all_, false);
     if (UNLIKELY(all)) save_time();
@@ -696,7 +724,8 @@ void Game::tend_chunks() {
 void Game::save_world() {
     autosave_ = true;  // (MinecraftServer.stopServer: "level.noSave = false" of every level, ahead of saveAllChunks)
     if (!keeps_world()) return files_.finish();
-    save_time();  // (the hub writes world.json, and the players' files, which leaving has just handed it)
+    read_adopted();  // (as tend_chunks)
+    save_time();     // (the hub writes world.json, and the players' files, which leaving has just handed it)
     finish_poi();
     files_.finish();  // the maps' files, and that one
     const u64 t0 = base::now_ns();

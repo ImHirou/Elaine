@@ -73,8 +73,8 @@ bool lay_dimensions(std::vector<DimensionRow> rows, std::span<const std::string>
     DCHECK(rows.size() >= kOwn);
     const u32 there = static_cast<u32>(rows.size());
     if (there > kMostDimensions) {
-        err = "the data packs bring " + std::to_string(there - kOwn) + " dimensions, and this server runs no more than " +
-              std::to_string(kMostDimensions) + ", the overworld, the nether and the end among them";
+        err = std::to_string(there - kOwn) + " dimensions are to be there beside the overworld, the nether and the end, and " +
+              "this server runs no more than " + std::to_string(kMostDimensions) + " in all";
         return false;
     }
     if (kOwn + kept.size() > kMostEver) {
