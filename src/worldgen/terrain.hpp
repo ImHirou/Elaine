@@ -96,21 +96,23 @@ class NoiseWorld {
 };
 
 struct Terrain {
-    static constexpr u32 kMaxSections = static_cast<u32>(settings::kMaxLevelHeight) / 16;
-
     i32 chunk_x = 0, chunk_z = 0;
     // The dimension's: the chunk's lowest block and how many sections it has.
     i32 min_y = 0;
     u32 sections = 0;
-    // Block states by section, and in one by y << 8 | z << 4 | x (what world::Section::assign takes).
-    u16 blocks[kMaxSections * 4096];
+    // Block states by section, and in one by y << 8 | z << 4 | x (what world::Section::assign takes): `sections` of them, and
+    // room for as many as the highest chunk had that was begun here.
+    u16* blocks = nullptr;
     // Heightmap.Types.WORLD_SURFACE_WG and OCEAN_FLOOR_WG: the first free y of a column, by
     // x + z * 16 - kept as blocks are set, the way Heightmap.update keeps them.
     i32 world_surface_wg[256], ocean_floor_wg[256];
     // ProtoChunk.markPosForPostProcessing: the marks of each section in the order of marking,
     // x | y << 4 | z << 8 within the section. (The game goes through them section by section.)
-    std::vector<u16> post_process[kMaxSections];
+    std::vector<std::vector<u16>> post_process;
 
+    Terrain() = default;
+    Terrain(const Terrain&) = delete;
+    Terrain& operator=(const Terrain& other);  // (a chunk as it was at a moment)
     void begin(const NoiseWorld& world, i32 cx, i32 cz);
     i32 max_y() const { return min_y + static_cast<i32>(sections) * 16 - 1; }
     u16 block(i32 x, i32 y, i32 z) const { return blocks[index(x, y, z)]; }
@@ -123,8 +125,12 @@ struct Terrain {
     void mark_post_process(i32 x, i32 y, i32 z);
 
   private:
+    void have_room();
     u32 index(i32 x, i32 y, i32 z) const { return static_cast<u32>(((y - min_y) << 8) | (z << 4) | x); }
     void update_heightmap(i32* map, u8 bit, i32 x, i32 y, i32 z, u16 state);
+
+    std::unique_ptr<u16[]> own_;
+    u32 room_ = 0;  // in sections
 };
 
 // What the chunks of a square are made from together, each thing found out by the first of them that needs it: the corners of

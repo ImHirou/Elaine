@@ -172,12 +172,32 @@ i32 Terrain::highest_filled_section() const {
     return -1;
 }
 
+void Terrain::have_room() {
+    if (UNLIKELY(room_ < sections)) {
+        own_ = std::make_unique_for_overwrite<u16[]>(usize{sections} * 4096);
+        room_ = sections, blocks = own_.get();
+    }
+    if (post_process.size() < sections) post_process.resize(sections);
+}
+
+Terrain& Terrain::operator=(const Terrain& o) {
+    if (this == &o) return *this;
+    chunk_x = o.chunk_x, chunk_z = o.chunk_z, min_y = o.min_y, sections = o.sections;
+    have_room();
+    std::copy_n(o.blocks, usize{sections} * 4096, blocks);
+    std::copy_n(o.world_surface_wg, 256, world_surface_wg);
+    std::copy_n(o.ocean_floor_wg, 256, ocean_floor_wg);
+    post_process = o.post_process;
+    return *this;
+}
+
 void Terrain::begin(const NoiseWorld& world, i32 cx, i32 cz) {
     chunk_x = cx;
     chunk_z = cz;
     min_y = world.level_min_y();
     sections = world.level_sections();
-    std::fill_n(blocks, sections * 4096, world::kAir);
+    have_room();
+    std::fill_n(blocks, usize{sections} * 4096, world::kAir);
     std::fill(std::begin(world_surface_wg), std::end(world_surface_wg), min_y);
     std::fill(std::begin(ocean_floor_wg), std::end(ocean_floor_wg), min_y);
     for (std::vector<u16>& marks : post_process) marks.clear();

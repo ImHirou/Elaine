@@ -275,9 +275,15 @@ bool goes_without(const std::vector<Pack>& packs, const KeptNumbers& numbers, st
 
 // `packs` come to be the same packs but for the one that is more than is read of any. `time`: how many of them there were with
 // it - from the third on none is left but the program's own, for a start is not held up for longer than that. False, with `err`:
-// goes_without.
+// goes_without, or what is too much is what the world was made with, which is no pack's and is never left out.
 bool without_refused(const Resources& all, u32 time, const KeptNumbers& numbers, std::vector<Pack>& packs, std::string& err) {
     const std::string refused = all.refused().id;
+    if (UNLIKELY(!all.refused().texts.empty())) {
+        err =
+            "Failed to load the data packs: " + refused + " is not read, for " + all.may().why() +
+            ". A world does not go on without that, so the server does not start: take a data pack out of the world's datapacks/";
+        return false;
+    }
     LOG_ERROR("The data pack %s is not read, for %s", refused.c_str(), all.may().why().c_str());
     if (time > 2) LOG_ERROR("No data pack is read: three of them are more than is read of any");
     std::vector<Pack> left, out;
@@ -386,14 +392,12 @@ bool make_with_level_type(const Settings& s, const Resources* packs, WorldKept& 
         if (name == kOverworld && settled) {
             // "worldDimensions.replaceOverworldGenerator(registries, new FlatLevelSource(parsedSettings.get()))"
             Json given;
-            if (!given.parse(s.generator_settings, why) || !yyjson_is_obj(given.root())) {
-                LOG_ERROR("generator-settings is no JSON object (%s): the world is made without it", why.c_str());
-                settled = false;
-                if (packs->own(its.back())) continue;  // (the jar's `flat` is this server's own)
-            } else {
-                text = "{\"type\":" + text_written(member(stem, "type")) +
-                       ",\"generator\":{\"type\":\"minecraft:flat\",\"settings\":" + text_written(given.root()) + "}}";
+            if (!given.parse(s.generator_settings, why, true) || !yyjson_is_obj(given.root())) {  // (set_key: so none comes here)
+                err = "generator-settings is no JSON object" + (why.empty() ? std::string() : " (" + why + ")");
+                return false;
             }
+            text = "{\"type\":" + text_written(member(stem, "type")) +
+                   ",\"generator\":{\"type\":\"minecraft:flat\",\"settings\":" + text_written(given.root()) + "}}";
         }
         world.made_with.emplace_back(std::move(name), std::move(text));
     }
