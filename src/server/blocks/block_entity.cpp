@@ -132,7 +132,7 @@ Furnace::Ticked Furnace::tick(SaysFuel says) {
             }
         }
     } else if (cook > 0) {
-        cook = std::min(std::max(cook - kCoolSpeed, 0), cook_total);  // Mth.clamp, of a total that may be below nought
+        cook = std::clamp(cook - kCoolSpeed, 0, std::max(0, cook_total));  // (a total that a tag gave it may be below nought)
     }
     out.lit = lit;
     out.lit_changed = was_lit != lit;

@@ -144,7 +144,8 @@ bool block_transform(u32 transformer, u32 block, u32 face, bool air_above, Block
                    transform.item_damage,
                    (rule.flags & gen::kRuleExact) != 0,
                    transform.loot,
-                   (transform.flags & gen::kTransformDropAtFace) != 0};
+                   (transform.flags & gen::kTransformDropAtFace) != 0,
+                   (transform.flags & gen::kTransformKeepsItem) == 0};
             return true;
         }
     }

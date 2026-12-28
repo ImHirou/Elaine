@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "item/dispense_behavior.hpp"
+#include "item/tool.hpp"
 #include "nbt/ops.hpp"
 #include "nbt/snbt.hpp"
 #include "proto/entity_codec.hpp"
@@ -28,7 +30,6 @@ using proto::Reader;
 namespace reg = proto::reg;
 namespace sreg = proto::gen::static_registry;
 namespace variant = proto::gen::variant;
-namespace snd = proto::gen::sound;
 
 namespace {
 
@@ -475,11 +476,9 @@ Verdict sound_from(Tag t, Out& out) {
     out.varint(id + 1);
     return kOk;
 }
-// ...of a field that is `otherwise` (a sound_event) where it is left out.
-Verdict sound_from(Tag record, std::string_view key, u32 otherwise, Out& out) {
-    if (const Tag t = record.get(key)) return sound_from(t, out);
-    out.varint(otherwise + 1);
-    return kOk;
+// ...of a field that need not be there: none, where it is left out.
+Verdict optional_sound_from(Tag record, std::string_view key, Out& out) {
+    return maybe(record.get(key), out, [](Tag t, Out& to) { return sound_from(t, to); });
 }
 void sound_to(Reader& in, nbt::Writer& w, std::string_view name) {
     const u32 id = in.varint();
@@ -489,12 +488,8 @@ void sound_to(Reader& in, nbt::Writer& w, std::string_view name) {
     if (in.u8v()) w.put_float("range", std::bit_cast<float>(in.be32()));
     w.end_compound();
 }
-void sound_to(Reader& in, nbt::Writer& w, std::string_view name, u32 otherwise) {
-    if (Reader ahead = in; ahead.varint() == otherwise + 1) {
-        in = ahead;
-        return;
-    }
-    sound_to(in, w, name);
+void optional_sound_to(Reader& in, nbt::Writer& w, std::string_view key) {
+    if (in.u8v()) sound_to(in, w, key);
 }
 
 // HolderSetCodec (RegistryCodecs.holderSet): "#tag", one name, or a list of names. `registry`: whose, by its key; `find`: an
@@ -736,6 +731,24 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
                 w.put_string(name);
             }
             return kOk;
+        }
+        case component::kDispenseBehavior: {  // DispenseBehavior.CODEC (RegistryFileCodec): an entry's name, or a list written
+                                              // out
+            std::string name;
+            if (as_identifier(t, name)) {
+                if (reg::find_carried(reg::registries[reg::dispense_behavior::kRegistry], name) == reg::kGone) return kBad;
+                w.root(nbt::kString);
+                w.put_string(name);
+                return kOk;
+            }
+            if (t.collection() && t.size() > kMostDispenseBehaviors) return kNotRead;
+            std::vector<DispenseBehavior> all;
+            std::string why;
+            if (!read_dispense_behaviors(t, all, why)) return kBad;
+            w.root(nbt::kList);
+            w.begin_list(all.empty() ? nbt::kEnd : nbt::kCompound, static_cast<u32>(all.size()));
+            write_dispense_behaviors(all, w);
+            return w.buf().len > kMostDispenseBytes ? kNotRead : kOk;
         }
         case component::kContainerLoot: {  // SeededContainerLoot: loot_table (a key), seed (a long, 0 if left out)
             std::string table;
@@ -1060,13 +1073,6 @@ void consume_effects_to(Reader& in, nbt::Writer& w, std::string_view name) {
 }
 
 // An optional sound of a record (SoundEvent.CODEC.optionalFieldOf(key)), and back.
-Verdict optional_sound_from(Tag record, std::string_view key, Out& out) {
-    return maybe(record.get(key), out, [](Tag t, Out& to) { return sound_from(t, to); });
-}
-void optional_sound_to(Reader& in, nbt::Writer& w, std::string_view key) {
-    if (in.u8v()) sound_to(in, w, key);
-}
-
 // A float that is left out where it is the one that is meant when nothing is said.
 void put_unless(nbt::Writer& w, std::string_view name, float v, float otherwise) {
     if (std::bit_cast<u32>(v) != std::bit_cast<u32>(otherwise)) w.put_float(name, v);
@@ -1400,7 +1406,7 @@ Verdict from(u32 type, Tag t, Out& out) {
                 return kBad;
             out.be32(std::bit_cast<u32>(seconds));
             out.varint(animation);
-            if (const Verdict v = sound_from(t, "sound", snd::kEntityGenericEat, out); v != kOk) return v;
+            if (const Verdict v = optional_sound_from(t, "sound", out); v != kOk) return v;
             out.u8v(crumbs);
             return consume_effects_from(t.get("on_consume_effects"), out);
         }
@@ -1409,7 +1415,7 @@ Verdict from(u32 type, Tag t, Out& out) {
             u32 slot;
             if (t.type != nbt::kCompound || !as_enum(t.get("slot"), equip::kNames, slot)) return kBad;
             out.varint(equip::kIds[slot]);
-            if (const Verdict v = sound_from(t, "equip_sound", snd::kItemArmorEquipGeneric, out); v != kOk) return v;
+            if (const Verdict v = optional_sound_from(t, "equip_sound", out); v != kOk) return v;
             for (const std::string_view key : {"asset_id", "camera_overlay"}) {
                 std::string id;
                 const Tag given = t.get(key);
@@ -1428,7 +1434,7 @@ Verdict from(u32 type, Tag t, Out& out) {
                 if (!optional(t, key, is, otherwise, as_bool)) return kBad;
                 out.u8v(is);
             }
-            return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
+            return optional_sound_from(t, "shearing_sound", out);
         }
         case component::kAttackRange: {
             if (t.type != nbt::kCompound) return kBad;
@@ -1707,8 +1713,10 @@ Verdict from(u32 type, Tag t, Out& out) {
         }
         case component::kTooltipDisplay: {
             if (t.type != nbt::kCompound) return kBad;
-            bool hide;
-            if (!optional(t, "hide_tooltip", hide, false, as_bool)) return kBad;
+            bool split, hide;
+            if (!optional(t, "split_lines", split, true, as_bool) || !optional(t, "hide_tooltip", hide, false, as_bool))
+                return kBad;
+            out.u8v(split);
             out.u8v(hide);
             const Tag hidden = t.get("hidden_components");
             if (hidden && !hidden.collection()) return kBad;
@@ -1966,6 +1974,13 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kRecipes:
         case component::kLock:
         case component::kContainerLoot: return tag_component(type, t, out.b);
+        case component::kDispenseBehavior: {
+            // (Of what is kept a name may be that of an entry in whose file there is a mistake today; who types it is told no.)
+            u32 entry;
+            if (std::string name; as_identifier(t, name) && !as_entry(name, reg::dispense_behavior::kRegistry, out, entry))
+                return kBad;
+            return tag_component(type, t, out.b);
+        }
         case component::kCreativeSlotLock:
         case component::kAdditionalTradeCost:
         case component::kMapPostProcessing: return kBad;  // no Codec: not a component a tag can name
@@ -2110,7 +2125,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             if (const float seconds = in.f32(); seconds != kConsumeSeconds) w.put_float("consume_seconds", seconds);
             if (const u32 animation = in.varint(); animation != kAnimationEat)
                 w.put_string("animation", kItemUseAnimations[animation]);
-            sound_to(in, w, "sound", snd::kEntityGenericEat);
+            optional_sound_to(in, w, "sound");
             if (!in.u8v()) w.put_byte("has_consume_particles", 0);
             consume_effects_to(in, w, "on_consume_effects");
             w.end_compound();
@@ -2118,13 +2133,13 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
         case component::kEquippable: {
             w.begin_compound(name);
             w.put_string("slot", equip::kNames[equip::kById[in.varint()]]);
-            sound_to(in, w, "equip_sound", snd::kItemArmorEquipGeneric);
+            optional_sound_to(in, w, "equip_sound");
             for (const std::string_view key : {"asset_id", "camera_overlay"})
                 if (in.u8v()) w.put_string(key, take_str(in));
             if (in.u8v()) holders_to(in, w, "allowed_entities", world::entity_type_name);
             for (const auto& [key, otherwise] : kEquippableBits)
                 if (const bool is = in.u8v() != 0; is != otherwise) w.put_byte(key, is);
-            sound_to(in, w, "shearing_sound", snd::kItemShearsSnip);
+            optional_sound_to(in, w, "shearing_sound");
             w.end_compound();
             break;
         }
@@ -2318,6 +2333,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
         }
         case component::kTooltipDisplay: {
             w.begin_compound(name);
+            if (!in.u8v()) w.put_byte("split_lines", 0);
             if (in.u8v()) w.put_byte("hide_tooltip", 1);
             if (const u32 n = in.varint()) {
                 w.begin_list("hidden_components", nbt::kString, n);
@@ -2503,6 +2519,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
         case component::kDebugStickState:
         case component::kRecipes:
         case component::kLock:
+        case component::kDispenseBehavior:
         case component::kContainerLoot: {
             const Stored t = take_tag(in);
             w.put_raw(name, t.type, t.payload);
@@ -2994,6 +3011,23 @@ bool contained_sizes_fit(const ItemStack& stack, u32& count, u32& max) {
     return true;
 }
 
+bool valid_stack(const ItemStack& stack, std::string* why) {
+    const auto no = [&](auto&&... said) {
+        if (why) *why = (std::string() + ... + said);
+        return false;
+    };
+    if (stack.damageable_and_stackable()) return no("Item cannot be both damageable and stackable");
+    if (u32 held, most; stack.has_patch() && !contained_sizes_fit(stack, held, most))
+        return no("Item stack with count of ", std::to_string(held), " was larger than maximum: ", std::to_string(most));
+    if (stack.count() > stack.max_stack())
+        return no("Item stack with stack size of ", std::to_string(stack.count()),
+                  " was larger than maximum: ", std::to_string(stack.max_stack()));
+    if (stack.has_patch() && broken(stack))
+        return no("Item stack damage ", std::to_string(damage_value(stack)),
+                  " was equal to or greater than maximum: ", std::to_string(max_damage(stack)));
+    return true;
+}
+
 ItemStack stack_of(const Contained& c) {
     if (c.patch.size() == 2 && (c.patch[0] | c.patch[1]) == 0) {  // no patch, as nearly all: nothing to read
         const ItemStack plain(c.item, c.count);
@@ -3002,10 +3036,7 @@ ItemStack stack_of(const Contained& c) {
     PatchId patch = 0;
     if (nested_patch(c.patch, patch) != kOk) return {};
     ItemStack stack(c.item, c.count, sanitized(c.item, patch));
-    u32 held, most;
-    if (stack.count() > stack.max_stack() || stack.damageable_and_stackable() || !contained_sizes_fit(stack, held, most))
-        return {};
-    return stack;
+    return valid_stack(stack) ? stack : ItemStack();
 }
 
 u32 unread_defaults() {

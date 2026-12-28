@@ -104,10 +104,13 @@ void Game::fire_placed(BlockState state, BlockPos pos, BlockState old) {
     if (world::block_info_of(state).kind == block_kind::kFire) schedule_tick(pos, state, 30 + static_cast<i32>(random_int(10)));
 }
 
-// BaseFireBlock.canBePlacedAt(level, pos, forwardDirection): in air, where the fire it would be can stay - or where it
-// would light a portal (isPortal: server/blocks/portal_blocks.cpp), which is asked only where it could not stay.
+// BaseFireBlock.canBePlacedAt(level, pos, forwardDirection): in air, inside the world ("level.isInValidBounds(pos)": no higher
+// than it is built), where the fire it would be can stay - or where it would light a portal (isPortal:
+// server/blocks/portal_blocks.cpp), which is asked only where it could not stay.
 bool Game::fire_can_be_placed_at(BlockPos pos, u32 forward) {
-    return world::is_air(state_for_client(pos)) && (can_survive(fire_state(pos), pos) || fire_is_portal(pos, forward));
+    if (!world::is_air(state_for_client(pos))) return false;
+    const bool inside = pos.y >= world_.min_y() && pos.y <= world_.max_y();
+    return (inside && can_survive(fire_state(pos), pos)) || fire_is_portal(pos, forward);
 }
 
 // ServerLevel.canSpreadFireAround: the game rule fire_spread_radius_around_player - everywhere at -1, else
