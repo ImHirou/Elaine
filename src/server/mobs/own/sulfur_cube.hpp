@@ -13,6 +13,12 @@ struct SulfurCubeOwn {        // SulfurCube
     // is a row of gen::mobs::sulfur_cube::kArchetypes. Its tick looks what block that is behind its fuse
     // (collectEquipmentChanges): `next` is what it goes by from then on.
     u16 archetype, next;
+    // What that block does where the cube goes (location_based_effects): the block it was in with its last tick
+    // (LivingEntity.lastPos; `placed`: there is one), and whether what it has in it has changed since - `had`: from what, a row
+    // as well.
+    i32 at[3];
+    u16 had;
+    bool placed, changed;
     // What the MoveControl of one with a block in it was told last (ai::Mind::move_op): nothing asks that until it is out.
     u8 wanted;
 };

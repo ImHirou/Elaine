@@ -277,9 +277,9 @@ TEST(Stats, WhatIsNoFileOfTheirsIsRefusedAndChangesNothing) {
     EXPECT_TRUE(refused(with(0, {2, 0, 0}))) << "...and one there never was";
     EXPECT_TRUE(refused(with(13, {5, 0}))) << "something behind the last";
     EXPECT_TRUE(refused(with(12, {78}))) << "a custom statistic there is none of";
-    EXPECT_TRUE(refused(with(2, {0x86, 0x0A}))) << "a block there is none of: 1286";
+    EXPECT_TRUE(refused(with(2, {0x9F, 0x0A}))) << "a block there is none of: 1311";
     EXPECT_TRUE(refused(with(2, {0xFF, 0xFF, 0xFF, 0xFF, 0x0F}))) << "...nor of this one";
-    EXPECT_TRUE(refused(with(1, {0x87, 0x0A}))) << "more blocks than there are: 1287";
+    EXPECT_TRUE(refused(with(1, {0xA0, 0x0A}))) << "more blocks than there are: 1312";
     EXPECT_TRUE(refused(with(1, {0xFF, 0xFF, 0xFF, 0xFF, 0x0F})));
     EXPECT_TRUE(refused(with(3, {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F}))) << "a number of six bytes";
     // Two of a kind, the second past the last.

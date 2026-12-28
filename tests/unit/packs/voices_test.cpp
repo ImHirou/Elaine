@@ -20,6 +20,7 @@
 #include "server/packs/read/sounds.hpp"
 #include "server/packs/told.hpp"
 
+#include PROTO_GEN_BLOCK_INFO_HPP
 #include PROTO_GEN_CHAT_TYPES_HPP
 #include PROTO_GEN_FOOD_HPP
 #include PROTO_GEN_MOBS_HPP
@@ -255,7 +256,7 @@ TEST_F(PackVoices, WhatIsPlayed) {
     EXPECT_TRUE(a.ticks == 59 && a.range == 512.0f && a.wear == 3 && a.sound >= proto::kFirstWrittenSound);
     EXPECT_TRUE(b.ticks == 0 && b.range == 0.5f && b.wear == 0 && b.sound == snd::kItemGoatHornSound0);
     EXPECT_EQ(food::kInstruments[kFirst + 2].ticks, INT32_MAX);
-    EXPECT_TRUE(wrong_one.ticks == 0 && wrong_one.sound == snd::kIntentionallyEmpty);
+    EXPECT_TRUE(wrong_one.ticks == 0 && wrong_one.sound == proto::gen::kNoSound);
     EXPECT_EQ(food::kJukeboxSongs[reg::jukebox_song::kCount].ticks, 41u);
     EXPECT_EQ(food::kJukeboxSongs[reg::jukebox_song::kCount].comparator, 15);
 }

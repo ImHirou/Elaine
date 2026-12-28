@@ -120,7 +120,7 @@ u32 Generators::written_out(Record& its) {
         if (out.height % 16 != 0) noise.no("height has to be a multiple of 16");
         if (out.min_y % 16 != 0) noise.no("min_y has to be a multiple of 16");
     });
-    out.default_block = read_block_state(its, "default_block"), out.default_fluid = read_block_state(its, "default_fluid");
+    out.default_fluid = read_block_state(its, "default_fluid");
     within("noise_router", [&](Record& router) {
         static constexpr std::string_view kNames[] = {"temperature", "vegetation", "continents",          "erosion",
                                                       "depth",       "ridges",     "chunk_surface_level", "final_density"};
@@ -182,9 +182,9 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
     // WorldGenerationContext: "Math.max(heightAccessor.getMinY(), generator.getMinY())", "Math.min(heightAccessor.getHeight(),
     // generator.getGenDepth())" - which is not what clampToHeightAccessor says where the noise begins above the level's bottom.
     out.gen_depth = std::min(its.height, level_height);
-    out.sea_level = its.sea_level, out.default_block = its.default_block, out.default_fluid = its.default_fluid;
+    out.sea_level = its.sea_level, out.default_fluid = its.default_fluid;
     out.legacy_random = its.legacy_random, out.aquifers = its.aquifers, out.mob_generation = its.mob_generation;
-    worldgen::Compiler compiler(functions_, noises_.ranges, program_);
+    worldgen::Compiler compiler(functions_, noises_.ranges, {out.min_y, out.gen_depth, its.sea_level}, program_);
     const auto sampler = [&](u32 function, u16& to, std::string_view what) {
         const u32 node = compiler.sampler(function, why);
         if (node == worldgen::Compiler::kNone) return why += " (" + std::string(what) + ")", false;
@@ -216,6 +216,7 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
     RuleReader::World world{{out.min_y, out.gen_depth, its.sea_level}, compiler, material_};
     out.first_vein = static_cast<u16>(material_.veins.size());
     if (!rules_.compile(its.rule, world, out.material_root, why)) return why += " (material_rule)", false;
+    out.default_block = material_.given_always(out.material_root);
     out.veins = static_cast<u16>(material_.veins.size() - out.first_vein);
     out.caches = static_cast<u16>(compiler.caches());
     constexpr u32 kSet = wg::kBlendedMinLimit + wg::kBlendedMaxLimit + wg::kBlendedMain;

@@ -2,7 +2,7 @@
 // Commands: who may run them, what running one means here, and the server's own - written
 // against the same registration a plugin will use (server/commands/command.hpp).
 //
-// The rules are vanilla's, read from the 26.3 jar; each function names what it follows:
+// The rules are vanilla's, read from the 26.4 jar; each function names what it follows:
 //   Commands (performCommand, finishParsing, sendCommands), CommandSourceStack (sendSuccess,
 //   sendFailure, broadcastToAdmins), ServerGamePacketListenerImpl (handleChatCommand,
 //   tryHandleChat, detectRateSpam), PlayerList (op, deop, sendPlayerPermissionLevel),
@@ -2763,7 +2763,7 @@ struct Game::Commands {
     // ---- /item (replace|fill|override) (entity <target>|block <target>) <slots> from (entity <source>|block <source>)
     //      <sourceSlots> [<modifier>], ... with <item> [<count>]; /item modify (entity <target>|block <target>) <slots>
     //      <modifier>
-    // ItemCommands, EntityItemAccessor and BlockItemAccessor (26.3): `replace` puts each stack in once, `fill` begins again when
+    // ItemCommands, EntityItemAccessor and BlockItemAccessor (26.4): `replace` puts each stack in once, `fill` begins again when
     // they are used up, `override` empties the slots there are no more stacks for. Whose slots, and what setting one does, is
     // Game::Slots; which slots an argument means is SlotCollection.
     //

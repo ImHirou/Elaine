@@ -164,152 +164,157 @@ void Text::encode(base::ByteBuf& out) const {
     w.put_string(plain());
 }
 
-// TranslatableContents.decompose: "%s" and "%1$s" take arguments, "%%" is a percent sign, and
-// anything else makes the whole format its own text.
+// Component.getString ("super.getString(1048576)"): so many letters at most, a letter being a char of Java's, of so many pieces
+// (FormattedText.visit: DEFAULT_MAX_ITERATION) - a sentence whose arguments are sentences, each of which says its own twice, is
+// as long as two to the power of how deep they lie.
+struct Spoken {
+    static constexpr usize kLetters = 1'048'576;
+    static constexpr u32 kPieces = 65'536;
+
+    std::string& out;
+    usize letters = kLetters;
+    u32 pieces = kPieces;
+
+    // False: that was it.
+    bool put(std::string_view s) {
+        if (pieces == 0 || letters == 0) return false;
+        --pieces;
+        usize n = 0, end = 0;
+        for (usize next = 0; next < s.size(); end = next) {
+            const u8 lead = static_cast<u8>(s[next]);
+            n += lead >= 0xF0 ? 2 : 1;  // (two surrogates)
+            if (n > letters) break;
+            while (++next < s.size() && (static_cast<u8>(s[next]) & 0xC0) == 0x80) {}
+        }
+        out += s.substr(0, end);
+        letters -= std::min(n, letters);
+        return true;
+    }
+};
+
 namespace {
 
-// Component.getString of a component that is a tag: the text, a translation's English with its
-// arguments, and the children.
-void plain_of(nbt::Tag t, std::string& out) {
-    if (t.type == nbt::kString) {
-        out += t.str();
-        return;
-    }
-    if (t.type != nbt::kCompound) return;
-    if (const nbt::Tag text = t.get("text"); text.type == nbt::kString) out += text.str();
-    if (const nbt::Tag key = t.get("translate"); key.type == nbt::kString) {
-        // TranslatableContents.decompose: "%s" and "%n$s" are the arguments, "%%" a percent sign; a format that is
-        // anything else is said as it stands.
-        const std::string_view fmt = lang(key.str());
-        std::vector<nbt::Tag> args;
-        if (const nbt::Tag with = t.get("with"); with.collection())
-            for (const nbt::Tag arg : with.elements()) args.push_back(arg);
-        std::string made;
-        bool ok = true;
-        u32 next = 0;
-        for (usize i = 0; i < fmt.size() && ok;) {
-            if (fmt[i] != '%') {
-                made += fmt[i++];
-                continue;
-            }
-            usize j = i + 1;
-            u32 index = 0;
-            bool explicit_index = false;
-            while (j < fmt.size() && fmt[j] >= '0' && fmt[j] <= '9') index = index * 10 + static_cast<u32>(fmt[j++] - '0');
-            if (j > i + 1 && j < fmt.size() && fmt[j] == '$') {
-                explicit_index = true;
+// TranslatableContents.decompose: "%s" and "%1$s" take arguments (`arg` says one: false, that was it), "%%" is a percent sign,
+// and anything else makes the whole format its own text.
+template <class F>
+bool say_format(Spoken& said, std::string_view fmt, usize args, F&& arg) {
+    for (const bool aloud : {false, true}) {
+        usize next = 0;
+        for (usize i = 0; i < fmt.size();) {
+            const usize at = std::min(fmt.find('%', i), fmt.size());
+            if (aloud && at > i && !said.put(fmt.substr(i, at - i))) return false;
+            if (at == fmt.size()) break;
+            usize j = at + 1, index = 0;
+            while (j < fmt.size() && fmt[j] >= '0' && fmt[j] <= '9')
+                index = std::min<usize>(index * 10 + static_cast<usize>(fmt[j++] - '0'), INT32_MAX);
+            const bool explicit_index = j > at + 1 && j < fmt.size() && fmt[j] == '$';
+            if (explicit_index)
                 ++j;
-            } else {
-                j = i + 1;
-            }
+            else
+                j = at + 1;
             const char kind = j < fmt.size() ? fmt[j] : '\0';
             if (kind == '%' && !explicit_index) {
-                made += '%';
-            } else if (kind == 's') {
-                const u32 at = explicit_index ? index - 1 : next++;
-                if (at >= args.size()) {
-                    ok = false;
-                    break;
-                }
-                const nbt::Tag arg = args[at];
-                if (arg.type == nbt::kFloat)
-                    made += java_float(static_cast<float>(arg.as_double()));
-                else if (arg.type == nbt::kDouble)
-                    made += java_double(arg.as_double());
-                else if (arg.numeric())
-                    made += std::to_string(arg.as_long());
-                else
-                    plain_of(arg, made);
+                if (aloud && !said.put("%")) return false;
+            } else if (const usize which = kind != 's' ? args : explicit_index ? index - 1 : next++; which < args) {
+                if (aloud && !arg(which)) return false;
             } else {
-                ok = false;
+                return said.put(fmt);
             }
             i = j + 1;
         }
-        out += ok ? std::string_view(made) : fmt;
     }
+    return true;
+}
+
+// Component.getString of a component that is a tag: the text, a translation's English with its
+// arguments, and the children. False: that was it.
+bool say_tag(nbt::Tag t, Spoken& said) {
+    if (t.type == nbt::kString) return t.str().empty() || said.put(t.str());
+    if (t.type != nbt::kCompound) return true;
+    // (PlainTextContents.create: of "" it is EMPTY, which says nothing.)
+    if (const nbt::Tag text = t.get("text"); text.type == nbt::kString && !text.str().empty() && !said.put(text.str()))
+        return false;
+    if (const nbt::Tag key = t.get("translate"); key.type == nbt::kString) {
+        const std::string_view name = key.str();
+        std::string_view fmt = lang(name);
+        // "language.getOrDefault(this.key, this.fallback)"
+        if (const nbt::Tag instead = t.get("fallback"); fmt.data() == name.data() && instead.type == nbt::kString)
+            fmt = instead.str();
+        std::vector<nbt::Tag> args;
+        if (const nbt::Tag with = t.get("with"); with.collection())
+            for (const nbt::Tag arg : with.elements()) args.push_back(arg);
+        const bool on = say_format(said, fmt, args.size(), [&](usize i) {
+            const nbt::Tag arg = args[i];
+            if (arg.type == nbt::kFloat) return said.put(java_float(static_cast<float>(arg.as_double())));
+            if (arg.type == nbt::kDouble) return said.put(java_double(arg.as_double()));
+            if (arg.numeric()) return said.put(std::to_string(arg.as_long()));
+            return say_tag(arg, said);
+        });
+        if (!on) return false;
+    }
+    // KeybindContents: a server knows no keys, and says the name (KeybindResolver.keyResolver). SelectorContents: as it is
+    // written.
+    for (const std::string_view as_it_stands : {"keybind", "selector"})
+        if (const nbt::Tag its = t.get(as_it_stands); its.type == nbt::kString && !its.str().empty() && !said.put(its.str()))
+            return false;
     // ObjectContents.visit: what it says is to stand in its place, or its defaultFallback - of a player's head "[<name> head]",
     // of a sprite "[<sprite>]" or "[<sprite>@<atlas>]".
     if (const nbt::Tag player = t.get("player"), sprite = t.get("sprite"); player || sprite) {
+        std::string made = "[unknown player head]";
         if (const nbt::Tag instead = t.get("fallback")) {
-            plain_of(instead, out);
+            if (!say_tag(instead, said)) return false;
+            made.clear();
         } else if (sprite) {
             const auto short_name = [](std::string_view id) {
                 static constexpr std::string_view kVanilla = "minecraft:";
                 return id.starts_with(kVanilla) ? id.substr(kVanilla.size()) : id;
             };
-            out += '[';
-            out += short_name(sprite.str());
-            if (const nbt::Tag atlas = t.get("atlas")) out += '@', out += short_name(atlas.str());
-            out += ']';
+            made = '[';
+            made += short_name(sprite.str());
+            if (const nbt::Tag atlas = t.get("atlas")) made += '@', made += short_name(atlas.str());
+            made += ']';
         } else if (const nbt::Tag name = player.get("name"); name.type == nbt::kString) {
-            out += '[';
-            out += name.str();
-            out += " head]";
-        } else {
-            out += "[unknown player head]";
+            made = '[';
+            made += name.str();
+            made += " head]";
         }
+        if (!made.empty() && !said.put(made)) return false;
     }
     if (const nbt::Tag extra = t.get("extra"); extra.type == nbt::kList)
-        for (const nbt::Tag child : extra.elements()) plain_of(child, out);
+        for (const nbt::Tag child : extra.elements())
+            if (!say_tag(child, said)) return false;
+    return true;
 }
 
 }  // namespace
 
-void Text::plain(std::string& out) const {
+bool Text::say(Spoken& said) const {
     if (!raw_.empty()) {
         nbt::Doc doc;
-        if (doc.parse(raw_, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) plain_of(doc.root(), out);
+        if (doc.parse(raw_, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && !say_tag(doc.root(), said)) return false;
     } else if (!translate_) {
-        out += text_;
+        if (!text_.empty() && !said.put(text_)) return false;
     } else {
-        const std::string_view fmt = lang(text_);
-        std::string made;
-        bool ok = true;
-        u32 next = 0;
-        for (usize i = 0; i < fmt.size() && ok;) {
-            if (fmt[i] != '%') {
-                made += fmt[i++];
-                continue;
+        const bool on = say_format(said, lang(text_), args_.size(), [&](usize i) {
+            const Arg& a = args_[i];
+            switch (a.kind) {
+                case Arg::kString: return said.put(a.s);
+                case Arg::kText: return a.text[0].say(said);
+                case Arg::kFloat: return said.put(java_float(static_cast<float>(a.d)));
+                case Arg::kDouble: return said.put(java_double(a.d));
+                default: return said.put(std::to_string(a.n));
             }
-            usize j = i + 1;
-            u32 index = 0;
-            bool explicit_index = false;
-            while (j < fmt.size() && fmt[j] >= '0' && fmt[j] <= '9') index = index * 10 + static_cast<u32>(fmt[j++] - '0');
-            if (j > i + 1 && j < fmt.size() && fmt[j] == '$') {
-                explicit_index = true;
-                ++j;
-            } else {
-                j = i + 1;
-            }
-            const char kind = j < fmt.size() ? fmt[j] : '\0';
-            if (kind == '%' && !explicit_index) {
-                made += '%';
-            } else if (kind == 's') {
-                const u32 at = explicit_index ? index - 1 : next++;
-                if (at >= args_.size()) {
-                    ok = false;
-                    break;
-                }
-                const Arg& a = args_[at];
-                if (a.kind == Arg::kString) {
-                    made += a.s;
-                } else if (a.kind == Arg::kText) {
-                    a.text[0].plain(made);
-                } else if (a.kind == Arg::kFloat) {
-                    made += java_float(static_cast<float>(a.d));
-                } else if (a.kind == Arg::kDouble) {
-                    made += java_double(a.d);
-                } else {
-                    made += std::to_string(a.n);
-                }
-            } else {
-                ok = false;
-            }
-            i = j + 1;
-        }
-        out += ok ? std::string_view(made) : fmt;
+        });
+        if (!on) return false;
     }
-    for (const Text& child : extra_) child.plain(out);
+    for (const Text& child : extra_)
+        if (!child.say(said)) return false;
+    return true;
+}
+
+void Text::plain(std::string& out) const {
+    Spoken said{out};
+    say(said);
 }
 
 std::string Text::plain() const {

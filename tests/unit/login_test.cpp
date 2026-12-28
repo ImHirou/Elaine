@@ -13,6 +13,7 @@
 #include "crypto/session_keys.hpp"
 #include "proto/packets.hpp"
 #include "server/login/intent.hpp"
+#include "server/login/session_auth.hpp"
 
 using namespace crypto;
 
@@ -254,6 +255,38 @@ TEST(LoginPackets, AHostMayHaveAThousandLetters) {
         EXPECT_EQ(h.port, 25565);
         EXPECT_EQ(h.intent, 2u);
     }
+}
+
+// ---------------------------------------------------------------------------- what Mojang says of somebody
+
+// Of who has joined it is asked by a name, and says a UUID: a name in the answer is passed over, and none is missed. A profile
+// that was asked for is one with a name, as long as a player's can be.
+TEST(SessionAuth, WhoseProfileItIs) {
+    const auto read = [](const std::string& body, bool named, server::AuthResult& out) {
+        out = {};
+        return server::parse_profile_json(body, named, out);
+    };
+    const std::string id = R"("id":"069a79f444e94726a5befca90e38aaf5")",
+                      props = R"("properties":[{"name":"textures","value":"v","signature":"s"}])";
+    constexpr Uuid kNotch{0x069a79f444e94726, 0xa5befca90e38aaf5};
+    server::AuthResult r;
+    for (const std::string& name :
+         {std::string(), std::string(R"("name":"nOTCH",)"), R"("name":")" + std::string(17, 'x') + "\","}) {
+        EXPECT_TRUE(read("{" + name + id + "," + props + "}", false, r)) << name;
+        EXPECT_EQ(r.uuid, kNotch);
+        EXPECT_EQ(r.name, "");
+        ASSERT_EQ(r.props.size(), 1u);
+        EXPECT_EQ(r.props[0].value, "v");
+    }
+    EXPECT_TRUE(read("{" + id + R"(,"name":"Notch"})", true, r));
+    EXPECT_EQ(r.name, "Notch");
+    EXPECT_FALSE(read("{" + id + "}", true, r));
+    EXPECT_FALSE(read("{" + id + R"(,"name":""})", true, r));
+    EXPECT_FALSE(read("{" + id + R"(,"name":")" + std::string(17, 'x') + "\"}", true, r));
+    for (const bool named : {false, true})
+        for (const std::string_view none :
+             {"", "{}", "[]", R"({"name":"Notch"})", R"({"id":"069a","name":"Notch"})", R"({"id":7,"name":"Notch"})"})
+            EXPECT_FALSE(read(std::string(none), named, r)) << none;
 }
 
 // ---------------------------------------------------------------------------- what stands behind the host

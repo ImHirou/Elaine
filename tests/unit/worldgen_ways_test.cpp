@@ -476,7 +476,8 @@ Ends ends_of(const NoiseWorld& world, u32 node) {
             return {std::min(at(world.min_y()), at(world.min_y() + world.height())),
                     std::max(at(world.min_y()), at(world.min_y() + world.height()))};
         }
-        case Op::kInterpolated:
+        case Op::kUpscale:
+        case Op::kUpscaleNearest:
         case Op::kBlendDensity:
         case Op::kCache: return of(n.a);
         case Op::kConstAdd: return each(of(n.a), [&](double v) { return v + f0; });
@@ -523,7 +524,7 @@ void each_min(u32 node, bool at_corners, F&& f) {
         case Op::kContextBound:
         case Op::kSliceY:
         case Op::kSliceXz: return;  // (of one layer or one column: sampled as such)
-        case Op::kInterpolated: return each_min(n.a, true, f);
+        case Op::kUpscale: return each_min(n.a, true, f);
         case Op::kIntervalSelect:
             for (u32 k = 0; k < n.count; ++k) each_min(wg::kSelect[n.list + k], at_corners, f);
             return each_min(n.a, at_corners, f);
@@ -684,12 +685,13 @@ TEST(WorldgenWays, TerrainByCellsIsTerrainByBlocks) {
                 {
                     by_cells->begin(world, cx, cz);
                     NoiseChunk chunk(world, sampler, cx, cz, bends, area.get());
-                    fill_from_noise(chunk, *by_cells);
+                    terrain_steps::noise_alone(world, chunk, *by_cells, world.default_block());
                 }
                 {
                     by_blocks->begin(world, cx, cz);
                     NoiseChunk chunk(world, sampler, cx, cz, bends);
-                    fill_from_every_density(chunk, *by_blocks);
+                    fill_from_every_density(chunk, *by_blocks, world.default_block());
+                    by_blocks->finish();
                 }
                 ASSERT_NO_FATAL_FAILURE(expect_same(*by_cells, *by_blocks))
                     << "preset " << preset << ", chunk " << cx << ", " << cz << (bends ? ", bent" : "");
@@ -698,15 +700,17 @@ TEST(WorldgenWays, TerrainByCellsIsTerrainByBlocks) {
     }
 }
 
-// A chunk for every biome that is come across: the surface is a list a biome, and what is left out of it, each its own.
+// A chunk for every biome that is come across: the surface is a list a biome, and what is left out of it, each its own. Every
+// other one has its caves in it.
 TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
     std::mt19937 random(9);
     const auto quick = std::make_unique<Terrain>(), plain = std::make_unique<Terrain>();
     const auto area = std::make_unique<TerrainArea>();
+    const auto mask = std::make_unique<CarvingMask>();
     std::vector<u16> own(world::kMaxSections * 64);
     for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
         const NoiseWorld world(kSeed, preset);
-        Sampler climate(world.noises()), sampler(world.noises());
+        Sampler climate(world.noises()), sampler(world.noises()), uncached(world.noises(), false);
         base::Bits seen;
         u32 tested = 0;
         for (u32 tried = 0; tried < (preset == settings::preset::kOverworld ? 1500 : 60); ++tried) {
@@ -720,19 +724,18 @@ TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
             grid.present.each([&](u32 biome) { fresh |= !seen.has(biome); });
             if (tried >= 6 && !fresh) continue;
             seen.add(grid.present);
-            ++tested;
+            const CarvingMask* const carved = tested++ % 2 ? mask.get() : nullptr;
+            if (carved) mark_carved(world, uncached, cx, cz, *mask);
             {
                 quick->begin(world, cx, cz);
                 area->begin(world, sampler, cx, cz, 1);
                 NoiseChunk chunk(world, sampler, cx, cz, nullptr, area.get());
-                fill_from_noise(chunk, *quick);
-                build_surface(world, chunk, grid, *quick);
+                build_terrain(world, chunk, grid, carved, *quick);
             }
             {
                 plain->begin(world, cx, cz);
                 NoiseChunk chunk(world, sampler, cx, cz, nullptr);
-                fill_from_every_density(chunk, *plain);
-                build_surface_by_blocks(world, chunk, grid, *plain);
+                build_terrain_by_blocks(world, chunk, grid, carved, *plain);
             }
             ASSERT_NO_FATAL_FAILURE(expect_same(*quick, *plain)) << "preset " << preset << ", chunk " << cx << ", " << cz;
         }

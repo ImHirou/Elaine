@@ -21,6 +21,7 @@
 #include "server/mobs/sulfur_cube.hpp"
 
 #include "ai/control.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/mobs/cubes.hpp"
 #include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
@@ -128,6 +129,10 @@ bool SulfurCubeCode::swallows(Game& g, u32 row, const ItemStack& stack) {
         last[eq::kBody] = had, now[eq::kBody] = g.equipment(row, eq::kBody);
         equipped(g, row, last, now);
         if (ai::Mind* m = g.mind_of(slot)) its(*m).archetype = its(*m).next;
+        // (...all of which it finds once more with its next tick, which knows of no change yet: `changed` stays.)
+        if (Game::Enchants::of_cubes(g)) Game::Enchants::block_out(g, row);
+        acts(g, row, true, archetype_of(had));
+        if ((row = g.ents_.by_slot(slot)) == kNone) return true;
     }
     g.mob_play_sound(row, snd::kEntitySulfurCubeAbsorb, 1.0f, 1.0f);
     return true;
@@ -205,8 +210,58 @@ void SulfurCubeCode::equipped(Game& g, u32 row, const ItemStack* before, const I
     o.next = static_cast<u16>(archetype_of(is));
     // (As what is worn does it, and under the same bound: what one entity has of them.)
     g.change_worn_modifiers(row, gifts(archetype_of(was)), gifts(o.next));
+    // (What the block does where it lies in the cube, and that the one before it does nothing any more: with its next tick, which
+    // is when vanilla sees that it wears something else - whoever changed it may hold on to what a new block moves.)
+    if (!o.changed) o.changed = true, o.had = static_cast<u16>(archetype_of(was));
     g.wake(slot);
 }
+
+// ---------------------------------------------------------------------------- what the block in it does where it goes
+
+// onChangedBlock and, `put_in`, the end of collectEquipmentChanges: "for (effect : archetype.locationBasedEffects()) ...
+// effect.effect().onChangedBlock(level, 1, itemInUse, this, position(), !active)" - of each archetype of what is in it now, and
+// of what has just been put in only of those that the block before it (`had`, a row) was not of. Its row may be another behind
+// it, or none: ice takes the place of water.
+void SulfurCubeCode::acts(Game& g, u32 row, bool put_in, u32 had) {
+    const auto places_of = [](u32 archetype) {
+        const Archetype& a = tables::kArchetypes[archetype];
+        return std::span(tables::kPlaces.data() + a.place, a.place_count);
+    };
+    const std::span<const tables::Place> places = places_of(archetype_of(g.equipment(row, eq::kBody)));
+    if (LIKELY(places.empty())) return;
+    const entity::Handle self = g.ents_.handle(row);
+    const std::span<const tables::Place> before = put_in ? places_of(had) : std::span<const tables::Place>{};
+    for (const tables::Place& p : places) {
+        if (std::ranges::find(before, p.archetype, &tables::Place::archetype) != before.end()) continue;
+        if (UNLIKELY(Game::Enchants::of_cubes(g))) {
+            Game::Enchants::of_the_block(g, row, p.archetype, put_in);
+        } else if (p.disk && g.stands_on_ground(row) && !(g.ents_.mounted(row) && g.is_passenger(row))) {
+            g.lay_disk(row, java_int(static_cast<double>(p.radius)), p.offset, static_cast<world::BlockState>(p.state), p.event);
+        }
+        if ((row = g.ents_.resolve(self)) == kNone) return;
+    }
+}
+
+// LivingEntity.baseTick's "if (isAlive() && ... && !Objects.equal(lastPos, pos)) { lastPos = pos; onChangedBlock(level, pos); }",
+// and what detectEquipmentUpdates finds behind it. False: it is gone.
+bool SulfurCubeCode::goes(Game& g, u32& row, ai::Mind& m) {
+    const entity::Handle self = g.ents_.handle(row);
+    SulfurCubeOwn& o = its(m);
+    const i32 at[3] = {floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
+    if (UNLIKELY(!o.placed || !std::ranges::equal(o.at, at)) && !g.dead_or_dying(row)) {
+        o.placed = true;
+        std::ranges::copy(at, o.at);
+        acts(g, row, false, 0);
+        if ((row = g.ents_.resolve(self)) == kNone) return false;
+    }
+    if (LIKELY(!o.changed)) return true;
+    o.changed = false;
+    if (Game::Enchants::of_cubes(g)) Game::Enchants::block_out(g, row);
+    acts(g, row, true, o.had);
+    return (row = g.ents_.resolve(self)) != kNone;
+}
+
+void SulfurCubeCode::lands(Game& g, u32 row) { acts(g, row, false, 0); }
 
 // ---------------------------------------------------------------------------- what it takes up
 
@@ -285,7 +340,7 @@ bool SulfurCubeCode::before(Game& g, u32 slot, u32& row, ai::Mind& m) {
         }
     }
     o.archetype = o.next;
-    return true;
+    return goes(g, row, m);
 }
 
 // tickFuse's end: "dropLeash(); dead = true; if (getGameRules().get(TNT_EXPLODES)) level.explode(this, Explosion

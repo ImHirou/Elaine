@@ -1123,7 +1123,7 @@ void Game::Enchants::run(Game& g, u32 row, u32 slots) {
         }
     }
     if (slot >= its.at_work.size()) its.at_work.resize(std::max<usize>(slot + 1, g.ents_.slot_count()));
-    if (its.at_work[slot].who != self) its.at_work[slot] = {self, {}, {}};
+    if (its.at_work[slot].who != self) its.at_work[slot] = {self, {}, {}, {}};
     Purse purse(g, row);
     for (u32 s = 0; s < equip::kCount; ++s) {
         if (!(slots >> s & 1) || LIKELY(!g.equipment(row, s).enchanted())) continue;
@@ -1170,6 +1170,61 @@ void Game::Enchants::stop(Game& g, u32 row) {
     for (const Working& a : all) end(g, row, a, static_cast<i32>(g.equipment(row, a.slot).enchantment_level(a.enchantment)));
 }
 
+// SulfurCube.onChangedBlock and collectEquipmentChanges, of one archetype: its effects are run as those of an enchantment of
+// level one, of the block in it ("new EnchantedItemInUse(item, EquipmentSlot.BODY, this)"). (An effect that two archetypes of one
+// block have both, word for word, is one in vanilla's set, and here each's own.)
+void Game::Enchants::of_the_block(Game& g, u32 row, u32 archetype, bool put_in) {
+    const std::shared_ptr<const packs::EnchantmentEffects> all = g.library_->effects;
+    if (archetype >= all->cubes.size() || !all->cubes[archetype]) return;
+    const packs::EnchantmentDoes& does = *all->cubes[archetype];
+    const u32 slot = g.ents_.slot[row];
+    const entity::Handle self = g.ents_.handle(row);
+    Enchants& its = *g.enchants_;
+    if (slot >= its.at_work.size()) its.at_work.resize(std::max<usize>(slot + 1, g.ents_.slot_count()));
+    if (its.at_work[slot].who != self) its.at_work[slot] = {self, {}, {}, {}};
+    Purse purse(g, row);
+    const InUse in_use{self, equip::kBody, equip::kBody, 0};
+    for (const packs::ConditionalEffect& e : does.effects_of(combat::kDoesLocationChanged)) {
+        if (!purse.of(does).pay(kAsked)) break;
+        const std::pair<u16, u16> number{static_cast<u16>(archetype), e.same_as};
+        const auto at_work = [&]() -> auto& { return its.at_work[slot].of_the_block; };
+        const bool was = !put_in && std::ranges::find(at_work(), number) != at_work().end();
+        Doing d{g, purse, does, 1, in_use, self, kNone, {g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]}};
+        bool holds = false;
+        {
+            Tables::Asked asked(g, Tables::kTheGame, &purse.work);  // getContext
+            Contexts::about(g, asked, row);
+            of_level(asked, purse, does, 1), asked.ctx.enchantment_active = was ? 1 : 0;
+            holds = e.needs.hold(asked.ctx);
+        }
+        if (UNLIKELY(d.work().spent)) continue;
+        if (holds) {
+            apply(d, e.effect, !was);
+            if ((row = g.ents_.resolve(self)) == kNone) return;
+            if (was) continue;
+            if (UNLIKELY(d.work().spent))  // (as `run` has it: it has not begun)
+                ended(g, row, e.effect, 1, equip::kBody);
+            else if (std::ranges::find(at_work(), number) == at_work().end())
+                at_work().push_back(number);
+        } else if (was) {
+            std::erase(at_work(), number);
+            ended(g, row, e.effect, 1, equip::kBody);
+        }
+    }
+}
+
+void Game::Enchants::block_out(Game& g, u32 row) {
+    const u32 slot = g.ents_.slot[row];
+    Enchants& its = *g.enchants_;
+    if (slot >= its.at_work.size() || its.at_work[slot].who != g.ents_.handle(row)) return;
+    const std::shared_ptr<const packs::EnchantmentEffects> all = g.library_->effects;
+    for (const auto& [archetype, effect] : std::exchange(its.at_work[slot].of_the_block, {})) {
+        if (archetype >= all->cubes.size() || !all->cubes[archetype]) continue;
+        const auto& list = all->cubes[archetype]->effects_of(combat::kDoesLocationChanged);
+        if (effect < list.size()) ended(g, row, list[effect].effect, 1, equip::kBody);
+    }
+}
+
 void Game::Enchants::forget(Game& g, u32 slot) {
     if (slot < g.enchants_->at_work.size()) g.enchants_->at_work[slot] = {};
 }
@@ -1185,7 +1240,7 @@ std::vector<Game::Enchants::AtWork> Game::Enchants::leaves(Game& g, u32 slot) {
 void Game::Enchants::arrives(Game& g, u32 slot, const std::vector<AtWork>& all) {
     Enchants& its = *g.enchants_;
     if (slot >= its.at_work.size()) its.at_work.resize(std::max<usize>(slot + 1, g.ents_.slot_count()));
-    its.at_work[slot] = {g.ents_.handle(g.ents_.by_slot(slot)), {}, {}};
+    its.at_work[slot] = {g.ents_.handle(g.ents_.by_slot(slot)), {}, {}, {}};
     for (const AtWork& a : all) its.at_work[slot].set({a.slot, a.enchantment, {}}, a.effect, true);
 }
 

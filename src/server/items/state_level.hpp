@@ -30,6 +30,7 @@ struct Game::Here final : packs::StateLevel {
     bool survives(world::BlockState s, proto::BlockPos p) override { return pay(kSurvives) && g.can_survive(s, p); }
     bool sturdy(proto::BlockPos p, u32 dir) override { return g.face_sturdy_at(p, dir); }
     u32 biome(proto::BlockPos p) override { return pay(kBiome) ? g.biome_at(p.x, p.y, p.z) : ~0u; }
+    i32 surface(u32 heightmap, i32 x, i32 z) override;  // (items/transformers.cpp)
     bool unobstructed(proto::BlockPos p) override {
         const world::Box cell{{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)},
                               {p.x + 1.0, p.y + 1.0, p.z + 1.0}};

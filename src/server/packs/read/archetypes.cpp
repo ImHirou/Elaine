@@ -12,8 +12,10 @@
 
 #include "entity/attributes.hpp"
 #include "proto/gen/current.hpp"
+#include "server/packs/enchantment_effects.hpp"
 #include "server/packs/float_provider.hpp"
 #include "server/packs/once.hpp"
+#include "server/packs/read/enchantment_effects.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
 #include "server/packs/record.hpp"
@@ -41,6 +43,7 @@ struct Made {
     cube::Archetype row{};
     std::vector<Gift> gifts;
     std::vector<cube::Touch> touches;
+    std::vector<cube::Place> places;
     u32 weight = 0;  // of the gifts, as entity::Attributes counts them
 };
 
@@ -85,7 +88,8 @@ Made archetype(Record& of, WrittenSounds& sounds) {
         out.row.horizontal_power = its.number("horizontal_power"), out.row.vertical_power = its.number("vertical_power");
     });
     of.within("sound_settings", [&](Record& its) {
-        out.row.hit_sound = sounds.of(its, "hit_sound"), out.row.push_sound = sounds.of(its, "push_sound");
+        const auto sound = [&](std::string_view key) { return its.has(key) ? sounds.of(its, key) : proto::gen::mobs::kNoSound; };
+        out.row.hit_sound = sound("hit_sound"), out.row.push_sound = sound("push_sound");
         out.row.push_sound_impulse_threshold = its.number("push_sound_impulse_threshold");
         out.row.push_sound_cooldown = its.number("push_sound_cooldown");
     });
@@ -93,7 +97,7 @@ Made archetype(Record& of, WrittenSounds& sounds) {
 }
 
 // What a cube is with all of these in it: it floats if one does, the last that explodes says how, each hurts, and the last says
-// how it is thrown and heard.
+// how it is thrown and heard. What each does where it goes it does, one behind the other.
 Made all_of(std::span<const Made* const> each) {
     Made out;
     for (const Made* const one : each) {
@@ -104,6 +108,7 @@ Made all_of(std::span<const Made* const> each) {
             out.row.fuse = before.fuse, out.row.power = before.power, out.row.causes_fire = before.causes_fire;
         out.gifts.insert(out.gifts.end(), one->gifts.begin(), one->gifts.end());
         out.touches.insert(out.touches.end(), one->touches.begin(), one->touches.end());
+        out.places.insert(out.places.end(), one->places.begin(), one->places.end());
     }
     return out;
 }
@@ -121,9 +126,30 @@ void read_archetypes(const Reading& r, Once& out) {
     std::vector<Made> made(all.count());
     std::map<u32, std::vector<u32>> of_item;  // an item, and the numbers of what it is of, in the order they are asked
     std::map<u32, u32> weights;               // ...and what they give together
+    // What they do where a cube goes: read as the server starts, and followed by its tags from there on (of_the_start.hpp).
+    const std::shared_ptr<const EnchantmentEffects> last = out.again ? of_the_start().effects : out.start.effects;
+    std::shared_ptr<EnchantmentEffects> effects;
+    if (!out.again) {
+        effects = last ? std::make_shared<EnchantmentEffects>(*last) : std::make_shared<EnchantmentEffects>();
+        effects->cubes.assign(all.count(), nullptr);
+    }
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Record its(r, e, why);
         Made one = archetype(its, sounds_of(out));
+        const u32 number = all.find(e.id);
+        // (Of the jar's own the row says it as well, for where no pack says anything of any.)
+        const auto jars = std::ranges::find(cube::jar::kPlaces, number, &cube::Place::archetype);
+        const bool of_jar = e.own && jars != std::end(cube::jar::kPlaces);
+        bool acts = of_jar;
+        if (effects) {
+            const std::shared_ptr<const EnchantmentDoes> does =
+                read_location_effects(r, its, e.own, out, effects->functions, why);
+            acts = does != nullptr;
+            if (its.good()) effects->cubes[number] = does;
+        } else if (last && !last->cubes.empty()) {
+            acts = number < last->cubes.size() && last->cubes[number] != nullptr;
+        }
+        if (acts) one.places.push_back(of_jar ? *jars : cube::Place{static_cast<u16>(number), false, 0.0f, {0, 0, 0}, 0, 0});
         std::vector<u32> items = its.entries("items", "item");
         std::ranges::sort(items);
         items.erase(std::ranges::unique(items).begin(), items.end());
@@ -135,7 +161,6 @@ void read_archetypes(const Reading& r, Once& out) {
         if (its.good() && std::ranges::any_of(items, full))
             its.no("An item of it is of more archetypes than there is room for, or they give more than an entity can have here");
         if (!its.good() || !may.keep(items.size() * 2 * sizeof(u32))) return false;
-        const u32 number = all.find(e.id);
         for (const u32 item : items) of_item[item].push_back(number), weights[item] += one.weight;
         made[number] = std::move(one);
         return true;
@@ -144,11 +169,15 @@ void read_archetypes(const Reading& r, Once& out) {
     // The lists that rows point into, in the order of the rows.
     std::vector<Gift> gifts;
     std::vector<cube::Touch> touches;
+    std::vector<cube::Place> places;
     const auto put = [&](const Made& one, cube::Archetype& row) {
         row = one.row;
         row.given = one.gifts.empty() ? 0 : static_cast<u32>(gifts.size());
         row.touch = one.touches.empty() ? 0 : static_cast<u32>(touches.size());
+        row.place = one.places.empty() ? 0 : static_cast<u32>(places.size());
         row.given_count = static_cast<u16>(one.gifts.size()), row.touch_count = static_cast<u16>(one.touches.size());
+        row.place_count = static_cast<u16>(one.places.size());
+        places.insert(places.end(), one.places.begin(), one.places.end());
         gifts.insert(gifts.end(), one.gifts.begin(), one.gifts.end());
         touches.insert(touches.end(), one.touches.begin(), one.touches.end());
     };
@@ -192,8 +221,10 @@ void read_archetypes(const Reading& r, Once& out) {
         given.push_back({kept[i].c_str(), gifts[i].amount, gifts[i].operation, gifts[i].attribute});
     out.rows.take(cube::kGiven, std::move(given));
     out.rows.take(cube::kTouches, std::move(touches));
+    out.rows.take(cube::kPlaces, std::move(places));
     out.rows.take(cube::kArchetypes, std::move(rows));
     out.rows.take(cube::kSwallowed, std::move(items));
+    if (effects) out.start.effects = std::move(effects);
 }
 
 }  // namespace server::packs

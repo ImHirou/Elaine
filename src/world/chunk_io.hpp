@@ -2,10 +2,9 @@
 // A chunk as bytes: what a region file holds for it (deflated there, world/region.hpp), and the
 // chunk outside the world that a worker makes of those bytes.
 //
-//   u8  version (6; a chunk of version 5 does not say its data version, for it is of older::kUnsaid; one of version 4 is one
-//   without
-//       the last part besides, of version 3 without the last two, of version 2 without the last three, of version 1 without the
-//       last four)
+//   u8  version (7; a chunk of version 6 has the biomes of its cells of four blocks; one of version 5 does not say its data
+//       version besides, for it is of older::kUnsaid; one of version 4 is one without the last part besides, of version 3 without
+//       the last two, of version 2 without the last three, of version 1 without the last four)
 //   u8  flags     1 lit: its light is final, lighting it again is not needed
 //                 2 modified: something changed it since the generator made it
 //                 4 terrain: sections and light follow. Without: nothing was stored of its blocks
