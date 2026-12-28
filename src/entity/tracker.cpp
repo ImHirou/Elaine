@@ -1595,6 +1595,9 @@ HOT void Tracker::send_changes(u32 e) {
             ticks = t.since_step > 0 ? static_cast<u32>(t.since_step) : 0;
             t.since_step = 0;
         }
+        // "PositionPath.stepped(List.copyOf(trackedSteps), entity.needsSync)": is its client to begin the way at once, whatever
+        // it has still to go of the one before? (Of a path alone: a point says nothing of it.)
+        const bool at_once = (f & flag::kNeedsSync) != 0;
         const double ox = x - t.bx, oy = y - t.by, oz = z - t.bz;
         // "if (entity instanceof AbstractArrow) packet = createMovePacket(position, yRotn, xRotn, true, true)": an
         // arrow is told where it is and how it is turned with every update, moved or not - one in the ground too.
@@ -1648,18 +1651,22 @@ HOT void Tracker::send_changes(u32 e) {
         }
         switch (kind) {
             case kPos:
-                write_packet(
-                    arena_, threshold_,
-                    cb::MoveEntityPos{id, on_ground, ticks, static_cast<i16>(dx), static_cast<i16>(dy), static_cast<i16>(dz)});
+                write_packet(arena_, threshold_,
+                             cb::MoveEntityPos{id, on_ground, ticks, at_once, static_cast<i16>(dx), static_cast<i16>(dy),
+                                               static_cast<i16>(dz)});
                 break;
             case kPosRot:
                 write_packet(arena_, threshold_,
-                             cb::MoveEntityPosRot{id, on_ground, ticks, static_cast<i16>(dx), static_cast<i16>(dy),
+                             cb::MoveEntityPosRot{id, on_ground, ticks, at_once, static_cast<i16>(dx), static_cast<i16>(dy),
                                                   static_cast<i16>(dz), yaw, pitch});
                 break;
             case kRot: write_packet(arena_, threshold_, cb::MoveEntityRot{id, on_ground, yaw, pitch}); break;
             case kSync:
-                write_packet(arena_, threshold_, cb::EntityPositionSync{id, ticks, x, y, z, s_.yaw[e], s_.pitch[e], on_ground});
+                write_packet(
+                    arena_, threshold_,
+                    cb::EntityPositionSync{id, ticks, at_once, x, y, z, s_.yaw[e], s_.pitch[e], s_.head_yaw[e], on_ground});
+                // "lastSentYHeadRot = Mth.packDegrees(positionSyncPacket.yHeadRot())": said with it, and not once more below.
+                t.head = pack_degrees(s_.head_yaw[e]);
                 break;
             case kNothing: break;
         }

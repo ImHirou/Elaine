@@ -278,8 +278,23 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         return h;
     };
 
-    // Players: hurt (Game::hurt knows who cannot be), and pushed - which goes into the packet below too, for
-    // those who are not flying (ServerExplosion.hitPlayers). Not who is a spectator, or dead and gone.
+    // What it throws: "if (entity.isPushedByExplosions())" - nobody that sits on something -, and "if
+    // (entity.getControllingPassengerOrSelf() instanceof ServerPlayer player) player.connection.send(new
+    // ClientboundAddEntityMotionPacket(entity.getId(), knockback))": what a player steers is that client's to throw, and has no
+    // velocity here (canSimulateMovement).
+    const auto thrown = [&](u32 row, const Hit& h) {
+        const double v[3] = {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power};
+        if (UNLIKELY(ents_.mounted(row))) {
+            if (is_passenger(row)) return;
+            if (const u32 driver = driver_of(row); driver != kNone) {
+                send(driver, cb::AddEntityMotion{ents_.net_id(row), v[0], v[1], v[2]});
+                return;
+            }
+        }
+        push(row, v[0], v[1], v[2]);
+    };
+
+    // Players: hurt (Game::hurt knows who cannot be), and pushed behind that. Not who is a spectator, or dead and gone.
     const u32 np = static_cast<u32>(players_.size());
     knock_.assign(np, Knock{});
     for (u32 pi = 0; pi < np; ++pi) {
@@ -300,17 +315,17 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             players_[pi].impulse_grace = 0;
         Tracks::thrown(*this, pi, source);
         if (kind.flying_unmoved && players_[pi].flying) h.power = 0.0;
-        // "if (!player.isSpectator() && (!player.isCreative() || !player.getAbilities().flying)) hitPlayers.put(player,
-        // knockback)"
-        const bool told = !(players_[pi].flying && players_[pi].mode == GameType::kCreative);
-        knock_[pi] = {true, told, {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power}};
+        // Player.isPushedByExplosions: "!isSpectator() && (!isCreative() || !abilities.flying) && super.isPushedByExplosions()" -
+        // what that asks, whether it sits on something, is asked behind the hits: one of them may have broken what it sat on.
+        if (players_[pi].flying && players_[pi].mode == GameType::kCreative) continue;
+        knock_[pi] = {true, {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power}};
     }
     // Primed TNT: never hurt, pushed (Entity.pushFromExplosion: the velocity, and viewers hear it at once).
     for (const u32 slot : tnt_) {
         if (slot == source) continue;
         const u32 row = ents_.by_slot(slot);
         const Hit h = hit(tnt_box(ents_, row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row]);
-        if (h.in_reach) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+        if (h.in_reach) thrown(row, h);
     }
     // Falling blocks: thrown from where their eyes are, and their viewers hear of it at once
     // (FallingBlockEntity.hurtServer: markHurt, no more).
@@ -320,7 +335,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         const Hit h = hit(entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height), ents_.x[row],
                           ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height));
         if (!h.in_reach) continue;
-        push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+        thrown(row, h);
         if (!spared(row)) ents_.flags[row] |= entity::flag::kSyncVelocity;
     }
     // What flies, but the charge that bursts: thrown likewise - but an arrow that is in the ground (AbstractArrow.push), and a
@@ -334,7 +349,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                           ents_.y[row] + static_cast<double>(entity_type::kInfo[ents_.type[row]].eye_height));
         if (!h.in_reach) return;
         const u8 flies = shots_[slot].kind;
-        if (!shots_[slot].arrow.in_ground) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+        if (!shots_[slot].arrow.in_ground) thrown(row, h);
         // (EyeOfEnder.hurtServer: "return false", no markHurt)
         if (kind.damages && !hurting_kind(flies) && flies != kShotEye && !spared(row))
             ents_.flags[row] |= entity::flag::kSyncVelocity;
@@ -348,14 +363,14 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         const u32 row = ents_.by_slot(c.slot);
         const Hit h =
             hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(size_of(row).eyes));
-        if (h.in_reach) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+        if (h.in_reach) thrown(row, h);
     }
     // What hangs over a trial spawner's players: likewise (OminousItemSpawner.hurtServer: nothing is taken of one).
     for (const ItemSpawner& s : item_spawners_) {
         const u32 row = ents_.by_slot(s.slot);
         const Hit h = hit(box_of(row), ents_.x[row], ents_.y[row], ents_.z[row],
                           ents_.y[row] + static_cast<double>(entity_type::kInfo[ents_.type[row]].eye_height));
-        if (h.in_reach) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+        if (h.in_reach) thrown(row, h);
     }
     // Items: ItemEntity.hurtServer - five points of health, and an explosion this close takes
     // more (what resists explosions stays: the nether star) - and what is left is thrown.
@@ -371,7 +386,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             const Hit h = hit(entity_box(ents_.x[row], ents_.y[row], ents_.z[row], 0.25f, 0.25f), ents_.x[row], ents_.y[row],
                               ents_.z[row], ents_.y[row] + static_cast<double>(0.25f * 0.85f));
             if (!h.in_reach) continue;
-            push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+            thrown(row, h);
             if (kind.damages && !spared(row)) hurt(row, blast, h.damage);
         }
     }
@@ -387,7 +402,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             const Hit h = hit(entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height), ents_.x[row],
                               ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height));
             if (!h.in_reach) continue;
-            push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+            thrown(row, h);
             if (kind.damages && !spared(row)) hurt_orb(row, blast, h.damage);
         }
     }
@@ -412,7 +427,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                 if (!h.in_reach) continue;
                 if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
                 const double p[3] = {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power};
-                if (p[0] * p[0] + p[1] * p[1] + p[2] * p[2] > 0.0) swept.push_back(ents_.handle(row));
+                if (p[0] * p[0] + p[1] * p[1] + p[2] * p[2] > 0.0 && !is_passenger(row)) swept.push_back(ents_.handle(row));
                 continue;
             }
             // An end crystal within reach is destroyed, whether or not the centre can see it (hurtServer: whatever the damage) -
@@ -431,7 +446,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                 const Hit h = hit(box_of(row, size), ents_.x[row], ents_.y[row], ents_.z[row],
                                   ents_.y[row] + static_cast<double>(size.eyes));
                 if (!h.in_reach || slot == source) continue;  // (a cart of TNT is no part of its own)
-                push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+                thrown(row, h);
                 if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
                 continue;
             }
@@ -447,7 +462,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                 hit(box_of(row, size), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(size.eyes),
                     ents_.attrs.value(slot, entity::attr::kExplosionKnockbackResistance));
             if (!h.in_reach) continue;
-            push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+            thrown(row, h);
             if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
         }
     }
@@ -476,10 +491,15 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     for (const entity::Handle h : swept)
         if (const u32 row = ents_.resolve(h); row != kNone) knock_off(row);
     // A player is pushed behind its hit, as everything is there (Entity.pushFromExplosion): who slept rises by the hit, which
-    // leaves it no velocity. It is in its velocity as well as in the packet below - or what it is told next, for it was hurt,
-    // would take the packet's push off it again.
-    for (u32 pi = 0; pi < np; ++pi)
-        if (UNLIKELY(knock_[pi].pushed)) push(pi, knock_[pi].v[0], knock_[pi].v[1], knock_[pi].v[2]);
+    // leaves it no velocity. Its client adds as much to what it goes by (add_entity_motion, in front of the explosion itself),
+    // and it is in its velocity here as well (MoveSimulationType.AUTHORITATIVE_SIDE_AND_SERVER) - or what it is told next, for it
+    // was hurt, would take the push off it again.
+    for (u32 pi = 0; pi < np; ++pi) {
+        const Knock& k = knock_[pi];
+        if (LIKELY(!k.pushed) || is_passenger(pi)) continue;
+        send(pi, cb::AddEntityMotion{ents_.net_id(pi), k.v[0], k.v[1], k.v[2]});
+        push(pi, k.v[0], k.v[1], k.v[2]);
+    }
 
     const u64 entities_done = base::now_ns();
 
@@ -544,24 +564,17 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     const bool small = radius < 2.0f || kind.keeps_blocks;
     pkt.particle = small ? kind.small_particle : kind.large_particle;
     pkt.made = small ? kind.small_made : kind.large_made;
-    pkt.sound = kind.sound;
+    // "source != null && source.isSilent() ? Optional.empty() : Optional.ofNullable(explosionSound)"
+    pkt.sound = silent ? cb::Explode::kNothing : kind.sound;
     pkt.block_particles = kind.block_particles ? std::span<const cb::ExplosionParticle>(kBlockParticles) : kind.rises;
-    pkt.play_sound = !silent;  // "source == null || !source.isSilent()"
     scratch_.clear();
-    write_packet(scratch_, s_.compression_threshold, pkt);  // the same for everyone it does not push
+    write_packet(scratch_, s_.compression_threshold, pkt);  // the same for everyone
     walked.bytes = scratch_.len;
     for (u32 pi = 0; pi < np; ++pi) {
         const double dx = ents_.x[pi] - x, dy = ents_.y[pi] - y, dz = ents_.z[pi] - z;
         if (dx * dx + dy * dy + dz * dz >= kExplodePacketRange2) continue;
         ++walked.told;
-        if (!knock_[pi].told) {
-            out(pi).append(scratch_.data, scratch_.len);
-            continue;
-        }
-        cb::Explode own = pkt;
-        own.knocked = true;
-        own.kx = knock_[pi].v[0], own.ky = knock_[pi].v[1], own.kz = knock_[pi].v[2];
-        send(pi, own);
+        out(pi).append(scratch_.data, scratch_.len);
     }
     if (kind.walked) *kind.walked = walked;
     const u64 done = base::now_ns();
