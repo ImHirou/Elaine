@@ -14,6 +14,7 @@
 //   u32 marks, u32 packed bytes
 //   u32 mark[marks]               section << 12 | x | y << 4 | z << 8, in the order of marking
 //   the blocks, deflated: u16 state[sections * 4096], by section and in it y << 8 | z << 4 | x
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -78,16 +79,26 @@ int main(int argc, char** argv) {
         const u32 length = static_cast<u32>(name.size());
         put(out, &length, 1), put(out, name.data(), length);
     }
+    // As NoiseGenerator::make_bases makes chunks (worldgen/generator.cpp): of what a square of sixteen shares.
+    const auto square = [](const std::pair<i32, i32>& chunk) { return std::pair(chunk.first >> 2, chunk.second >> 2); };
+    std::ranges::stable_sort(wanted, {}, square);
+    TerrainArea area;
+    CarverArea carvers;
+    std::pair<i32, i32> begun{INT32_MAX, INT32_MAX};
     for (const auto& [cx, cz] : wanted) {
-        // As NoiseGenerator::generate_whole makes a chunk (worldgen/generator.cpp).
+        if (const auto its = square({cx, cz}); its != begun) {
+            begun = its;
+            area.begin(world, sampler, its.first * 4, its.second * 4, 4);
+            carvers.begin(world, uncached, its.first * 4, its.second * 4, 4);
+        }
         terrain->begin(world, cx, cz);
         climate.reset();
         fill_biome_grid(climate, world.generation(), cx, cz, world.level_min_y(), sections, *grid, own.data());
-        NoiseChunk chunk(world, sampler, cx, cz);
+        NoiseChunk chunk(world, sampler, cx, cz, nullptr, &area);
         fill_from_noise(chunk, *terrain);
         build_surface(world, chunk, *grid, *terrain);
         CarverBiomes carver_biomes{uncached, world.generation()};
-        carve(world, chunk, carver_biomes, *mask, *terrain);
+        carve(world, chunk, carvers, carver_biomes, *mask, *terrain);
         climate.reset();
         fill_biomes(climate, world.generation(), cx, cz, world.level_min_y(), sections, again.data(), tied.data());
 

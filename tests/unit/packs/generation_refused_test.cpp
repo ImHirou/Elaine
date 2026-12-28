@@ -230,6 +230,10 @@ TEST_F(GenerationRefused, ABiomeWithTooManyCaves) {
         EXPECT_TRUE(why.starts_with("What the carvers of minecraft:plains dig may take ")) << why;
         EXPECT_NE(why.find(", and a server has 1000 ms and 64 MiB for them"), std::string::npos) << why;
     }
+    // (One that draws gaussians may go another way for each chunk of a square that asks for it: five of them are too many.)
+    const std::string normal = R"({"type":"clamped_normal","mean":2,"deviation":1,"min":1,"max":2})";
+    EXPECT_EQ(of(1, normal), "");
+    EXPECT_TRUE(of(5, normal).starts_with("What the carvers of minecraft:plains dig may take "));
 }
 
 // ...and so is one of a pack's own, by its name.

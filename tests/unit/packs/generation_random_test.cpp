@@ -390,6 +390,10 @@ TEST_F(PackNumbers, AWorldOfWhateverFunctionsIsTheSameMadeQuickly) {
                           cz = worldgen_twins::between(random, -reach, reach);
                 ASSERT_NO_FATAL_FAILURE(twins.expect_same_chunk(random, cx, cz, i == 0)) << "chunk " << cx << ", " << cz;
             }
+            // (...and of some a few that are made together, as the server makes them.)
+            if (quick % 3 != 1) continue;
+            const i32 cx = worldgen_twins::between(random, -9000, 9000), cz = worldgen_twins::between(random, -9000, 9000);
+            ASSERT_NO_FATAL_FAILURE(twins.expect_same_square(random, cx, cz, 2)) << "the square at " << cx << ", " << cz;
         }
     }
     const auto listed = [](const std::map<std::string, u32>& of) {

@@ -542,6 +542,89 @@ TEST_F(GenerationEdges, AWorldMayBeAsHighAsAny) {
     }
 }
 
+// A chunk's carvers draw from one random, and what is left of a pair of gaussians outlives the seed that each begins with: it is
+// the next one's that asks, among those the chunk hears of. So a canyon goes one way in this chunk and another in the chunk
+// beside it, which has heard of others before - and in a square of chunks that are made at once each has the canyon it has by
+// itself.
+TEST_F(GenerationEdges, WhatACarverLeavesIsTheChunksOwn) {
+    const std::string normal = R"({"type":"clamped_normal","mean":3.5,"deviation":2.5,"min":2.5,"max":13.5})",
+                      floor = R"({"type":"clamped_normal","mean":-0.7,"deviation":0.2,"min":-1,"max":0})",
+                      count = R"({"type":"clamped_normal","mean":1,"deviation":2,"min_inclusive":0,"max_inclusive":4})",
+                      height = R"("y":{"type":"uniform","min_inclusive":{"absolute":-20},"max_inclusive":{"absolute":70}},)";
+    const auto canyon = [&](double chance, const std::string& y_scale, const std::string& thickness, const std::string& length) {
+        return R"({"type":"canyon",)" + height + R"("probability":)" + number(chance) + R"(,"vertical_rotation":0.1,"shape":{)" +
+               R"("distance_factor":)" + length + R"(,"thickness":)" + thickness + R"(,"width_smoothness":2,"y_scale":)" +
+               y_scale +
+               R"(,"horizontal_radius_factor":1,"vertical_radius_default_factor":1,"vertical_radius_center_factor":0}})";
+    };
+    const auto cave = [&](double chance, const std::string& how_many, const std::string& thickness, const std::string& floor) {
+        return R"({"type":"cave",)" + height + R"("probability":)" + number(chance) + R"(,"count":)" + how_many +
+               R"(,"thickness":)" + thickness + R"(,"room_vertical_radius_multiplier":0.8,"horizontal_radius_multiplier":1.0,)" +
+               R"("vertical_radius_multiplier":1.0,"floor_level":)" + floor + "}";
+    };
+    const std::string some_of =
+        R"({"type":"weighted_list","distribution":[{"weight":1,"data":2},{"weight":2,"data":)" + count + "}]}";
+    // (One now and then, as terralith's; one in every other chunk, as nullscape's; those that draw one, two or as many as another
+    // number says; and one that draws none, between two that do.)
+    const std::vector<std::vector<std::string>> biomes = {
+        {canyon(0.03, normal, "2", "1")},
+        {canyon(0.5, "3", normal, "1")},
+        {canyon(0.1, normal, normal, "1")},
+        {cave(0.1, some_of, "2", "-0.7")},
+        {cave(0.2, count, normal, floor), cave(0.3, "2", "1.5", "-0.7"), canyon(1, normal, "1", "0.5")},
+        {cave(0.1, "2", "1.5", "-0.7"), canyon(0.02, "3", "2", "1")},
+    };
+    Strings files;
+    for (usize b = 0; b < biomes.size(); ++b) {
+        std::string names;
+        for (usize i = 0; i < biomes[b].size(); ++i) {
+            const std::string name = "c" + std::to_string(b) + std::to_string(i);
+            files.push_back("x/worldgen/carver/" + name + ".json=" + biomes[b][i]);
+            names += (i ? ",\"x:" : "\"x:") + name + "\"";
+        }
+        files.push_back("x/worldgen/biome/b" + std::to_string(b) +
+                        R"(.json={"has_precipitation":true,"temperature":0.8,"downfall":0.4,"effects":{"water_color":4159204},)"
+                        R"("features":[],"carvers":[)" +
+                        names + "]}");
+    }
+    put("one", files);
+    Worlds worlds(*this, {"one"});
+    std::vector<u32> presets;
+    for (usize b = 0; b < biomes.size(); ++b) {
+        Settings its;
+        its.source = R"({"type":"fixed","biome":"x:b)" + std::to_string(b) + "\"}";
+        std::string why;
+        presets.push_back(worlds.add(its.json(), -64, 384, why));
+        ASSERT_NE(presets.back(), ~0u) << why;
+    }
+    worlds.put();
+    using namespace worldgen;
+    const auto alone = std::make_unique<CarvingMask>(), beside = std::make_unique<CarvingMask>();
+    std::mt19937 random(5);
+    CarverArea area;
+    for (usize b = 0; b < biomes.size(); ++b) {
+        const NoiseWorld world(20261123, presets[b]);
+        Sampler uncached(world.noises(), false);
+        u32 dug = 0, otherwise = 0;
+        for (u32 round = 0; round < 16; ++round) {
+            const i32 x0 = worldgen_twins::between(random, -9000, 9000), z0 = worldgen_twins::between(random, -9000, 9000);
+            const i32 side = round % 4 == 3 ? 2 : 4;
+            area.begin(world, uncached, x0, z0, side);
+            for (i32 i = 0; i < side * side; ++i) {
+                const i32 cx = x0 + i % side, cz = z0 + i / side;
+                mark_carved(world, uncached, cx, cz, *alone);
+                beside->begin(world);
+                area.mark(cx, cz, *beside);
+                ASSERT_EQ(alone->bits, beside->bits);
+                otherwise += std::memcmp(alone->words, beside->words, (static_cast<usize>(alone->bits) + 63) / 64 * 8) != 0;
+                dug += !alone->empty();
+            }
+        }
+        EXPECT_EQ(otherwise, 0u) << "chunks that are dug otherwise in a square, of biome " << b;
+        EXPECT_GT(dug, 20u) << "biome " << b;
+    }
+}
+
 // What there is no way for by cells is sampled for each of them: a surface that is looked for in every one of them, where vanilla
 // looks for it once. A world of that is made vanilla's way, and one of cells alone by its cells. Both are the world they were.
 TEST_F(GenerationEdges, AWorldGoesTheWayThatIsTheQuickerForIt) {
