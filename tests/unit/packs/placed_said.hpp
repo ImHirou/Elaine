@@ -112,6 +112,7 @@ class Said {
                 for (u32 i = p.a; i < p.a + p.b; ++i)
                     put(static_cast<u32>(ft::kPredicateBiomes[i]), static_cast<u32>(ft::kPredicateBiomes[i] >> 32));
                 break;
+            case ft::PredicateOp::kBelowHeightmap: put(p.a); break;
             case ft::PredicateOp::kInsideWorld:
             case ft::PredicateOp::kUnobstructed: break;
         }
@@ -393,13 +394,22 @@ class Said {
                 put(c.base_block, c.pointed_block), set(c.replaceable), ints(c.height), ints(c.radius), ints(c.layer_thickness),
                     floats(c.density), floats(c.wetness);
                 put(c.floor_to_ceiling_search_range, c.max_stalagmite_stalactite_height_diff, c.height_deviation,
-                    c.chance_at_max_distance_from_center, c.max_distance_from_edge, c.max_distance_from_center);
+                    c.chance_at_max_distance_from_center, c.max_distance_from_edge, c.max_distance_from_center,
+                    static_cast<u8>(c.placement), c.attached_base, c.in_water);
                 break;
             }
-            case Type::kLargeDripstone: {
-                const ft::LargeDripstone& d = ft::kLargeDripstones[f.a];
-                set(d.replaceable), floats(d.height_scale), floats(d.stalactite_bluntness), floats(d.stalagmite_bluntness),
-                    floats(d.wind_speed);
+            case Type::kCrevasse: {
+                const ft::Crevasse& c = ft::kCrevasses[f.a];
+                put(c.max_width, c.max_length, c.min_footprint, c.cursor_surface_search_range, c.column_surface_search_range,
+                    c.twistiness, c.tapering, c.turn_factor);
+                ints(c.carve_depth), ints(c.fill_depth), provider(c.surface_block), provider(c.fill_block);
+                predicate(c.carvable_blocks), predicate(c.acceptable_barrier);
+                break;
+            }
+            case Type::kLargeSpeleothem: {
+                const ft::LargeSpeleothem& d = ft::kLargeSpeleothems[f.a];
+                put(d.base_block), set(d.replaceable), floats(d.height_scale), floats(d.stalactite_bluntness),
+                    floats(d.stalagmite_bluntness), floats(d.wind_speed);
                 put(d.floor_to_ceiling_search_range, d.radius_min, d.radius_max, d.max_column_radius_to_cave_height_ratio,
                     d.min_radius_for_wind, d.min_bluntness_for_wind);
                 break;
