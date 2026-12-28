@@ -465,3 +465,33 @@ TEST_F(GenerationEdges, AWorldMayBeAsHighAsAny) {
         EXPECT_LT(filled, kSections * 4096 - 100'000u);
     }
 }
+
+// What there is no way for by cells is sampled for each of them: a surface that is looked for in every one of them, where vanilla
+// looks for it once. A world of that is made vanilla's way, and one of cells alone by its cells. Both are the world they were.
+TEST_F(GenerationEdges, AWorldGoesTheWayThatIsTheQuickerForIt) {
+    std::string ground = of_two("add", slope(-64, 320, 1, -1), noise("cave_cheese"));
+    for (const double wide : {1.0, 1.3, 1.6, 1.9})
+        ground = of_two("add", ground, of_two("mul", "0.1", noise("cave_layer", wide)));
+    const std::string top =
+        R"({"type":"find_top_surface","upper_bound":320,"lower_bound":-64,"cell_height":4,"density":)" + ground + "}";
+    Settings dear, plain;
+    dear.density = R"({"type":"spline","spline":{"points":[{"location":-1,"value":-1,"derivative":0},)"
+                   R"({"location":1,"value":0.5,"derivative":1}],"coordinate":)" +
+                   of_two("add", of_two("mul", "0.01", top), cells(noise("cave_cheese"))) + "}}";
+    plain.density = cells(ground);
+    Worlds worlds(*this, {});
+    std::string why;
+    const u32 by_places = worlds.add(dear.json(), -64, 384, why), by_cells = worlds.add(plain.json(), -64, 384, why);
+    ASSERT_NE(by_places, ~0u) << why;
+    ASSERT_NE(by_cells, ~0u) << why;
+    worlds.put();
+    worldgen::NoiseGenerator slow(77, {}, by_places), untried(77, {}, by_places), quick(77, {}, by_cells);
+    ASSERT_TRUE(slow.world().quick()) << slow.world().not_quick();
+    slow.take_the_quicker_way(), quick.take_the_quicker_way();
+    EXPECT_FALSE(slow.world().quick());
+    EXPECT_TRUE(quick.world().quick());
+    world::GenChunk here, there;
+    slow.make_base(8, -3, world::GenAround{}, here), untried.make_base(8, -3, world::GenAround{}, there);
+    for (u32 si = 0; si < here.sections_count; ++si)
+        for (u32 i = 0; i < 4096; ++i) ASSERT_EQ(here.sections[si].get(i), there.sections[si].get(i)) << si << ", " << i;
+}

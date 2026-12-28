@@ -112,6 +112,8 @@ class Bounds {
     // which one part in three is nothing; and in a product, which is nought for one place where its left side is, and for a
     // volume may be none.
     bool same_either_way(u32 node) const { return same_[node]; }
+    // Whether it says the same at every height, by what it is made of: a noise that is not stretched up and down is one.
+    bool level(u32 node) const { return level_[node]; }
     // Whether what a context was asked for before has no say in what a function comes to there - nor how far the volume goes that
     // it is asked over, nor which sign a nought has that is divided by. A cache gives a volume again if it is the very one it
     // holds, which is what would be found anew: only where a function goes on to ask by value does it matter. A value it takes
@@ -128,12 +130,14 @@ class Bounds {
     void find_beyond();
     Bound of_curve(u32 curve, const proto::gen::worldgen::Node& n) const;
     bool find_same(u32 node) const;
+    bool find_level(u32 node) const;
     u8 find_steady(u32 node) const;
 
     Program program_;
     std::vector<float> noise_most_, blended_most_;
     std::vector<Bound> all_;
-    std::vector<bool> same_, beyond_;  // (beyond: something asks for it at places further out than a cache can tell apart)
+    std::vector<bool> same_, level_,
+        beyond_;  // (beyond: something asks for it at places further out than a cache can tell apart)
     std::vector<u8> steady_;
 };
 

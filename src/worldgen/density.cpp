@@ -112,8 +112,6 @@ ALWAYS_INLINE float linear_extend(float input, const wg::SplinePoint& p, float v
 
 }  // namespace
 
-bool uniform_in_y(u32 node) { return wg::kNodes[node].op == Op::kSliceY || wg::kNodes[node].op == Op::kConstant; }
-
 float* Scratch::take(u32 floats) {
     if (blocks_.empty() || floats > blocks_[block_].size - used_) {
         if (!blocks_.empty()) ++block_;

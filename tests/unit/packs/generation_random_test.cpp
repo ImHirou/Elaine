@@ -493,10 +493,20 @@ TEST_F(PackNumbers, WhateverFunctionsComeToIsWithinWhatWasSaidOfThem) {
                         ASSERT_TRUE(std::isnan(of) ? bound.nan : bound.may_be(of))
                             << which << " comes to " << of << ", which was said to lie in " << bound.least << " .. " << bound.most
                             << (bound.nan ? " or to be none" : "");
-                    if (bounds.same_either_way(node)) ASSERT_EQ(bits(of_volume), bits(value)) << which << ": a volume, a value";
-                    if (bounds.steady(node)) ASSERT_EQ(bits(of_volume), bits(again)) << which << ": of a volume asked for later";
-                    if (bounds.steady_by_value(node))
+                    if (bounds.same_either_way(node)) {
+                        ASSERT_EQ(bits(of_volume), bits(value)) << which << ": a volume, a value";
+                    }
+                    if (bounds.steady(node)) {
+                        ASSERT_EQ(bits(of_volume), bits(again)) << which << ": of a volume asked for later";
+                    }
+                    if (bounds.level(node)) {
+                        ASSERT_EQ(bits(value), bits(alone.value(node, x, y + 40, z))) << which << ": at another height";
+                        for (i32 up = 0; up < v.size_y; ++up)
+                            ASSERT_EQ(bits(of_volume), bits(first[v.index(ix, up, iz)])) << which << ": over the height";
+                    }
+                    if (bounds.steady_by_value(node)) {
                         ASSERT_EQ(bits(value), bits(later)) << which << ": of a place asked for later";
+                    }
                     ++asked, said[0] += bound.plain(), said[1] += bounds.same_either_way(node), said[2] += bounds.steady(node),
                         said[3] += bounds.steady_by_value(node);
                 }

@@ -20,9 +20,9 @@ chunk step by step through `ChunkMaker` - `mcgen.py worldgen golden --emit`, and
 (`tools/vanilla/compare.py terrain_probe`: what vanilla saved of chunks nothing has run in), before it is called done. A generator is called by several workers
 at once: what a call works with is its thread's (`generator.cpp`), and a chunk's terrain reads nothing of another chunk.
 **Quick, and the same** (`docs/architecture.md`, "A chunk by its cells"): the terrain of a chunk is not made by `Sampler` any more
-but by a quicker way for each of its steps - densities by cells (`cells.*`), climates by an index and once for a square of chunks
+but by a quicker way for each of its steps - densities by cells (`cells.*`), climates by an index, a column of cells at a time, and once for a square of chunks
 (`BiomeColumns`), aquifers, tunnels and corners likewise (`TerrainArea`, `CarverArea`), the surface by a list a biome and the depths in
-bulk (`material.cpp`), ores by rows - and each of these has the plain way it stands in for beside it. **Which way a world goes is said by `NoiseWorld::quick()`**, once and for all of its steps, and `not_quick()` says why not: the quick
+bulk (`material.cpp`), ores by rows - and each of these has the plain way it stands in for beside it. **Which way a world goes is said by `NoiseWorld::quick()`**, once and for all of its steps, and `not_quick()` says why not (of a world that may go either way it can be that the plain one is the quicker, which is tried: `NoiseGenerator::take_the_quicker_way`): the quick
 ways ask in an order of their own and leave out what cannot matter, which is right of functions that say the same whoever asks them (`Bounds::steady`), of terrain that is stone, sea and air, and of numbers that are not beyond
 all measure - as the jar's worlds are, and nearly all that packs make. Any other is made as vanilla makes it, question by question: `fill_from_every_density`, `build_surface_by_blocks`, an aquifer a chunk. **A `NoiseWorld(seed, preset, true)` is a world's plain
 twin**, and `tests/unit/worldgen_twins.hpp` holds a chunk of the one to that of the other, step by step: of the jar's worlds, of our pack's, and of worlds that nobody wrote (`tests/unit/packs/generation_random_test.cpp`, functions and rules drawn at

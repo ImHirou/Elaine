@@ -79,6 +79,8 @@ class NoiseWorld {
     // all measure. The jar's three worlds are of that kind, and most that a data pack makes. All others are made the plain way,
     // as vanilla makes them: fill_from_every_density, build_surface_by_blocks, and an aquifer a chunk.
     bool quick() const { return quick_; }
+    // ...or not, of a world that may (NoiseGenerator::take_the_quicker_way).
+    void go(bool quick) { quick_ = quick, not_quick_ = quick ? "" : "it is quicker as vanilla makes it"; }
     // ...and of one that is not: what it is that they are not right for.
     std::string_view not_quick() const { return not_quick_; }
 

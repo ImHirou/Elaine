@@ -27,9 +27,6 @@ namespace worldgen {
 
 class Beard;
 
-// Whether a function is one layer for every y, by what it was compiled to.
-bool uniform_in_y(u32 node);
-
 // What a function that is an operation on one other, or on two, makes of what those say, for `count` of them: `out` has the
 // first's and is given the outcome, `b` has the second's. (As a volume is computed.)
 void apply(const proto::gen::worldgen::Node& n, float* out, const float* b, u32 count);

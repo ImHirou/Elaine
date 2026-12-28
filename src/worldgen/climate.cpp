@@ -127,14 +127,21 @@ ALWAYS_INLINE i64 square_beyond(i64 value, i64 min, i64 max) {
 //
 // What is left is a handful of boxes for a whole column of cells (Near), each so far away without the depth, and for a cell
 // the least of their sums.
+//
+// A pack's boxes may leave gaps, lie over one another, or have so many faces that no grid holds them. What was said of the depths
+// is true of those as well: of the boxes that span one range of them the nearest are found by going through all, eight at a time
+// and what eight lie in ahead of the eight. (Terralith's 1708 boxes in some thousand cycles a column, where the tree took four
+// thousand a cell.)
 class ClimateIndex {
   public:
     struct Near {
         static constexpr u32 kMost = 80;  // (32 boxes that meet in a corner, at two depths, and the few of other depths)
+        static constexpr u32 kMostRanges = 32;
         u32 count = 0;
         i32 leaf[kMost];
         i64 distance[kMost];              // of all but the depth
         i32 shallow[kMost], deep[kMost];  // the depths the box spans
+        u32 guess[kMostRanges] = {};      // of each range (Ranged) the box that was the nearest last
     };
 
     explicit ClimateIndex(i32 root) {
@@ -143,14 +150,17 @@ class ClimateIndex {
         collect(root, leaves);
         whole_ = lay(leaves);
         if (whole_) return;
-        // (The tree alone answers then, and nothing of all this is kept.)
+        // (Nothing of all this is kept then.)
         for (std::vector<i32>& faces : faces_) faces = {};
         for (std::vector<u16>& grid : cell_) grid = {};
         others_ = {}, grids_ = 0;
+        by_range(leaves);
     }
 
-    // Whether the boxes are of the kind the index is made for; else there is only the tree.
+    // Whether the boxes fill their space, so that a climate is looked up.
     bool whole() const { return whole_; }
+    // Whether the nearest to a column of cells can be found together; else there is only the tree.
+    bool of_columns() const { return whole_ || !ranged_.empty(); }
     // Whether how far a climate lies from any box can be said. Vanilla adds up the squares of its six parameters' ways as a whole
     // number of 64 bits, which runs over where they are longer than this (a parameter of 120 000, where the boxes are within
     // two). Then the nearest is whatever the tree comes by.
@@ -162,8 +172,10 @@ class ClimateIndex {
     }
     usize laid() const { return laid_; }
 
-    // The boxes that can be the nearest to a climate, whatever its depth is.
-    void near(const ClimateTarget& t, Near& out) const {
+    // The boxes that can be the nearest to a climate, whatever its depth is. False: there are more of them than there is room
+    // for.
+    bool near(const ClimateTarget& t, Near& out) const {
+        if (UNLIKELY(!whole_)) return near_of_ranges(t, out);
         u32 count = 0;
         const auto add = [&](i32 leaf, i64 distance) {
             const wg::ClimateNode& n = wg::kClimate[leaf];
@@ -213,6 +225,7 @@ class ClimateIndex {
             add(leaf, distance);
         }
         out.count = count;
+        return true;
     }
 
     // The leaf a search from `last` ends at. Of several that are equally near that is `last`, if it is one of them, or the
@@ -291,6 +304,117 @@ class ClimateIndex {
         return others_.size() + 32 * grids_ <= Near::kMost;
     }
 
+    // The boxes that span one range of depths, eight to a block: of each parameter but the depth the eight least and the eight
+    // most. And over them blocks of eight boxes that are each what a block lies in.
+    static constexpr u32 kSix = 6;
+    static constexpr u32 kOfSix[kSix] = {0, 1, 2, 3, 5, 6};
+    struct alignas(32) Eight {
+        i32 min[kSix][8], max[kSix][8];
+        void put(u32 at, const i32 (&least)[kSix], const i32 (&most)[kSix]) {
+            for (u32 p = 0; p < kSix; ++p) min[p][at] = least[p], max[p][at] = most[p];
+        }
+    };
+    struct Ranged {
+        i32 shallow, deep;
+        std::vector<i32> leaves;
+        std::vector<Eight> blocks, over;
+    };
+    void by_range(const std::vector<i32>& leaves) {
+        for (const i32 leaf : leaves) {
+            const wg::ClimateNode& n = wg::kClimate[leaf];
+            auto it = std::ranges::find_if(
+                ranged_, [&](const Ranged& r) { return r.shallow == n.min[kDepth] && r.deep == n.max[kDepth]; });
+            if (it == ranged_.end()) {
+                if (ranged_.size() == Near::kMostRanges) return ranged_.clear();
+                it = ranged_.insert(it, {n.min[kDepth], n.max[kDepth], {}, {}, {}});
+            }
+            it->leaves.push_back(leaf);  // (in the tree's order: those side by side lie near each other)
+        }
+        const auto blocks_of = [&](usize count, auto&& box) {
+            std::vector<Eight> out((count + 7) / 8);
+            i32 least[kSix], most[kSix];
+            for (usize i = 0; i < out.size() * 8; ++i) {
+                box(std::min(i, count - 1), least,
+                    most);  // (the last is there more than once: who finds it again passes it over)
+                out[i / 8].put(static_cast<u32>(i % 8), least, most);
+            }
+            return out;
+        };
+        for (Ranged& r : ranged_) {
+            r.blocks = blocks_of(r.leaves.size(), [&](usize i, i32(&least)[kSix], i32(&most)[kSix]) {
+                const wg::ClimateNode& n = wg::kClimate[r.leaves[i]];
+                for (u32 p = 0; p < kSix; ++p) least[p] = n.min[kOfSix[p]], most[p] = n.max[kOfSix[p]];
+            });
+            r.over = blocks_of(r.blocks.size(), [&](usize i, i32(&least)[kSix], i32(&most)[kSix]) {
+                const usize there = std::min<usize>(r.leaves.size() - i * 8, 8);
+                for (u32 p = 0; p < kSix; ++p) {
+                    least[p] = *std::min_element(r.blocks[i].min[p], r.blocks[i].min[p] + there);
+                    most[p] = *std::max_element(r.blocks[i].max[p], r.blocks[i].max[p] + there);
+                }
+            });
+        }
+    }
+    // How far a climate lies from each of eight boxes, squared: the even ones and the odd ones.
+    struct Eighth {
+        __m256i even, odd;
+        // Which of them are no further than `least`.
+        u32 within(i64 least) const {
+            const __m256i most = _mm256_set1_epi64x(least);
+            const u32 e = static_cast<u32>(_mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpgt_epi64(even, most))));
+            const u32 o = static_cast<u32>(_mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpgt_epi64(odd, most))));
+            return ~(_pdep_u32(e, 0x55) | _pdep_u32(o, 0xAA)) & 255;
+        }
+        i64 of(u32 i) const {
+            alignas(32) i64 all[2][4];
+            _mm256_store_si256(reinterpret_cast<__m256i*>(all[0]), even),
+                _mm256_store_si256(reinterpret_cast<__m256i*>(all[1]), odd);
+            return all[i & 1][i >> 1];
+        }
+    };
+    ALWAYS_INLINE static Eighth away(const Eight& of, const __m256i (&t)[kSix]) {
+        Eighth out{_mm256_setzero_si256(), _mm256_setzero_si256()};
+        for (u32 p = 0; p < kSix; ++p) {
+            const __m256i above = _mm256_sub_epi32(t[p], _mm256_load_si256(reinterpret_cast<const __m256i*>(of.max[p])));
+            const __m256i below = _mm256_sub_epi32(_mm256_load_si256(reinterpret_cast<const __m256i*>(of.min[p])), t[p]);
+            const __m256i d = _mm256_max_epi32(_mm256_max_epi32(above, below), _mm256_setzero_si256()),
+                          odd = _mm256_srli_epi64(d, 32);
+            out.even = _mm256_add_epi64(out.even, _mm256_mul_epi32(d, d));
+            out.odd = _mm256_add_epi64(out.odd, _mm256_mul_epi32(odd, odd));
+        }
+        return out;
+    }
+    bool near_of_ranges(const ClimateTarget& t, Near& out) const {
+        __m256i at[kSix];
+        for (u32 p = 0; p < kSix; ++p) at[p] = _mm256_set1_epi32(static_cast<i32>(t.v[kOfSix[p]]));  // (measures)
+        u32 count = 0;
+        for (usize i = 0; i < ranged_.size(); ++i) {
+            const Ranged& r = ranged_[i];
+            const u32 first = count;
+            u32& guess = out.guess[i];
+            i64 least = away(r.blocks[guess / 8], at).of(guess % 8);
+            for (usize o = 0; o < r.over.size(); ++o) {
+                const Eighth over = away(r.over[o], at);
+                for (u32 some = over.within(least); some; some &= some - 1) {
+                    const u32 block = static_cast<u32>(o) * 8 + static_cast<u32>(std::countr_zero(some));
+                    if (block >= r.blocks.size() || over.of(block % 8) > least) continue;  // (one ahead of it had a nearer one)
+                    const Eighth its = away(r.blocks[block], at);
+                    for (u32 which = its.within(least); which; which &= which - 1) {
+                        const u32 k = static_cast<u32>(std::countr_zero(which));
+                        const i64 d = its.of(k);
+                        if (block * 8 + k >= r.leaves.size() || d > least) continue;
+                        if (d < least) least = d, count = first, guess = block * 8 + k;
+                        if (UNLIKELY(count == Near::kMost)) return false;
+                        out.leaf[count] = r.leaves[block * 8 + k], out.distance[count] = d;
+                        out.shallow[count] = r.shallow, out.deep[count] = r.deep;
+                        ++count;
+                    }
+                }
+            }
+        }
+        out.count = count;
+        return true;
+    }
+
     static constexpr u32 kPlace = 5, kDepth = 4;
     static constexpr u32 kOf[kPlace] = {0, 1, 2, 3, 5};  // temperature, humidity, continentalness, erosion, weirdness
     static constexpr usize kFew = 8;                     // boxes of one range of depths that are looked at one by one
@@ -333,7 +457,8 @@ class ClimateIndex {
     std::vector<u16> cell_[2];  // the leaf of every cell, for each range of depths that has a grid of its own
     u32 grids_ = 0;
     std::vector<i32> others_;
-    std::vector<u16> rank_;  // of a leaf, how many the tree comes by before it
+    std::vector<Ranged> ranged_;  // (where there is no grid)
+    std::vector<u16> rank_;       // of a leaf, how many the tree comes by before it
 };
 
 std::shared_ptr<const ClimateIndex> make_climate_index(u32 root) {
@@ -348,9 +473,9 @@ i32 climate_search(const Generation& of, const ClimateTarget& target, i32 last) 
     // (Where no way can be told from another it matters which leaf a search begins with. In vanilla that is the last of the
     // thread's; here it has to be the same whoever asks.)
     if (UNLIKELY(!ClimateIndex::measures(target))) return climate_search_tree(target, kNoLeaf, of.preset.climate_root);
-    if (UNLIKELY(!index.whole())) return climate_search_tree(target, last, of.preset.climate_root);
     ClimateIndex::Near near;
-    index.near(target, near);
+    if (UNLIKELY(!index.of_columns() || !index.near(target, near)))
+        return climate_search_tree(target, last, of.preset.climate_root);
     return index.pick(near, target.v[4], last);
 }
 
@@ -399,8 +524,8 @@ u16 place_biome(Sampler& sampler, const wg::Preset& preset, i32 qx, i32 qy, i32 
 }
 
 // The climate of columns of cells, a column by itself: the six functions of a multi-noise preset
-// (MultiNoiseBiomeSource.createResolverForChunk). Five of them do not depend on the height - which is what the compiled function
-// says, by being one layer for every y - and are asked for once a column.
+// (MultiNoiseBiomeSource.createResolverForChunk). Five of them do not depend on the height, by what they are made of
+// (Bounds::level), and are asked for once a column.
 struct ColumnsClimate {
     i32 height;
     float* place[5];  // by column: temperature, vegetation, continents, erosion, ridges
@@ -411,8 +536,8 @@ struct ColumnsClimate {
     // `v`: cells four blocks apart; column x + z * v.size_x.
     ColumnsClimate(Sampler& sampler, const wg::Preset& preset, const Volume& v) : height(v.size_y) {
         const u16 functions[5] = {preset.temperature, preset.vegetation, preset.continents, preset.erosion, preset.ridges};
-        for (const u16 node : functions) flat = flat && uniform_in_y(node);
         const Bounds& bounds = sampler.noises().bounds();
+        for (const u16 node : functions) flat = flat && bounds.level(node);
         constexpr float kFar = static_cast<float>(ClimateIndex::kFar) / 10000.0f;
         for (const u16 node : {functions[0], functions[1], functions[2], functions[3], functions[4], preset.depth})
             measures = measures && bounds[node].least >= -kFar && bounds[node].most <= kFar;
@@ -582,7 +707,7 @@ void BiomeColumns::begin(Sampler& sampler, const Generation& of, i32 chunk_x, i3
     const Scratch::Mark mark = scratch.mark();
     const ColumnsClimate climate(sampler, preset, v);
     const ClimateIndex& index = of.climate();
-    const bool by_column = climate.flat && climate.measures && index.whole();
+    const bool of_columns = climate.flat && climate.measures && index.of_columns();
     ClimateIndex::Near near;
     i32 last = kNoLeaf;
     for (i32 z = 0; z < width_; ++z) {
@@ -590,7 +715,7 @@ void BiomeColumns::begin(Sampler& sampler, const Generation& of, i32 chunk_x, i3
             const u32 column = static_cast<u32>(x + z * width_);
             u16* const out = &cells_[(x * width_ + z) * height_];
             bool& unsure = unsure_[x * width_ + z];
-            if (by_column) index.near(climate.target(column, 0), near);
+            const bool by_column = of_columns && LIKELY(index.near(climate.target(column, 0), near));
             for (i32 y = 0; y < height_; ++y) {
                 if (by_column) {
                     last =
@@ -759,10 +884,9 @@ void fill_biomes(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_
     const Scratch::Mark mark = scratch.mark();
     const ColumnsClimate climate(sampler, preset, v);
     const ClimateIndex& index = of.climate();
-    const bool by_column = climate.flat && climate.measures && index.whole();
+    bool by_column = climate.flat && climate.measures && index.of_columns();
     ClimateIndex::Near near[16];
-    if (by_column)
-        for (u32 column = 0; column < 16; ++column) index.near(climate.target(column, 0), near[column]);
+    for (u32 column = 0; column < 16 && by_column; ++column) by_column = index.near(climate.target(column, 0), near[column]);
     // ChunkAccess.fillBiomesFromNoise, LevelChunkSection.fillBiomesFromNoise: every cell asks the
     // tree, beginning where the cell before it ended.
     i32 last = kNoLeaf;

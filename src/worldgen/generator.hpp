@@ -33,6 +33,11 @@ class NoiseGenerator final : public world::ChunkGenerator {
     // of layers (FlatLevelSource) with what grows and stands on them, or, where these are null, of every state of every block,
     // one beside the other (DebugLevelSource).
     NoiseGenerator(i64 seed, base::Bits structures, u32 preset, const world::FlatSettings* layers);
+    // A world that can be made the quick ways (NoiseWorld::quick) is not always the quicker for it: what of a data pack's
+    // functions there is no way for by cells is sampled for each of them that is looked at closely (CellPlans::sampled), where
+    // vanilla samples it once. So a few chunks of such a world are made either way, ahead of any other, and it goes the way that
+    // took less. (They come to the same.) For who makes a world, before anybody else has it.
+    void take_the_quicker_way();
     std::span<const Decorator::Fill> fills() const {
         return plain_ ? std::span<const Decorator::Fill>(plain_->fills) : std::span<const Decorator::Fill>();
     }
