@@ -63,7 +63,8 @@ world that is there, whose chunks would end at a wall of what came later. **Of a
 it** (format 4: `data-packs.md`, "Dimensions"; an imported flat world is one).
 An import takes of vanilla's `data/minecraft/` what this server has a word for: the settings of the world, the clocks, the weather, how far the
 random sequences have been drawn, the stopwatches, the boss bars, what `/schedule` put off, the scoreboard, the storages, the wandering trader's
-count, and of each dimension its border and its forced chunks. What it leaves where it is: who has been there (`players/`), raids, the dragon's fight.
+count, and of each dimension its border and its forced chunks; of a chunk its scheduled ticks and what generation left to be done when it first
+ticks, too, so that what vanilla was in the middle of goes on. What it leaves where it is: who has been there (`players/`), raids, the dragon's fight.
 
 **What is of a dimension that the server leaves out** (`dimensions.nether`, `dimensions.end`) nobody opens, and it stays as it is: its directory; what
 `world.json` has of it, which the hub writes again as it read it (`time.games`, `world_border`; the world's spawn, if that lies there:

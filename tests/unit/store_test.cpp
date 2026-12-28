@@ -1719,6 +1719,17 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
         b("isLightOn", 1),
         entry(9, "sections", list(10, {section, upper, above_the_world})),
         entry(9, "block_entities", list(10, {chest, furnace, named, sign, nowhere})),
+        // What it was in the middle of: two ticks of its own blocks, in no order but this, and one of the chunk beside it...
+        entry(9, "block_ticks",
+              list(10, {compound({s("i", "minecraft:furnace"), i("x", 16 * 7 + 5), i("y", -63), i("z", -16 * 3 + 6), i("t", 40),
+                                  i("p", 0)}),
+                        compound({s("i", "minecraft:chest"), i("x", 16 * 7 + 1), i("y", -63), i("z", -16 * 3 + 2), i("t", 3),
+                                  i("p", static_cast<u32>(-1))}),
+                        compound({s("i", "minecraft:stone"), i("x", 0), i("y", -63), i("z", 0), i("t", 1), i("p", 0)})})),
+        // ...one of a fluid that nobody knows: all of them stay as they are; and what is to be let flow, in the second section.
+        entry(9, "fluid_ticks",
+              list(10, {compound({s("i", "a:mead"), i("x", 16 * 7), i("y", -63), i("z", -16 * 3), i("t", 1), i("p", 0)})})),
+        entry(9, "PostProcessing", list(9, {list(0, {}), list(2, {be16(0x321), be16(0xFFF)}), list(0, {})})),
         lng("InhabitedTime", 12345),
         lng("LastUpdate", 678),
         c("Heightmaps", {}),
@@ -1766,6 +1777,22 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
     EXPECT_FALSE(ch.block[1].present());
     ASSERT_TRUE(ch.block[25].has_array());
     EXPECT_EQ(ch.block[25].array()[100], 0x33);
+
+    // Its ticks: the layout of world/ticks.cpp - what, y from the bottom, z and x in one number; the delay; the priority.
+    ASSERT_EQ(lc.parts.ticks.size(), 5u + 2 * 9u);
+    EXPECT_EQ(load_le<u32>(lc.parts.ticks.data() + 1), 2u);
+    const u8* tick = lc.parts.ticks.data() + 5;
+    EXPECT_EQ(load_le<u32>(tick) & 0x1FFFF, 1u << 8 | 6u << 4 | 5u);
+    EXPECT_EQ(load_le<u32>(tick) >> 17, find_block("minecraft:furnace"));
+    EXPECT_EQ(load_le<i32>(tick + 4), 40);
+    EXPECT_EQ(static_cast<i8>(tick[8]), 0);
+    EXPECT_EQ(load_le<u32>(tick + 9), find_block("minecraft:chest") << 17 | 1u << 8 | 2u << 4 | 1u);
+    EXPECT_EQ(load_le<i32>(tick + 13), 3);
+    EXPECT_EQ(static_cast<i8>(tick[17]), -1);
+    EXPECT_TRUE(lc.parts.fluid_ticks.empty());
+    ASSERT_EQ(ch.post_process.len, 8u);
+    EXPECT_EQ(load_le<u32>(ch.post_process.bytes), 1u << 12 | 0x321u);
+    EXPECT_EQ(load_le<u32>(ch.post_process.bytes + 4), 1u << 12 | 0xFFFu);
 
     // Block entities: the layout of server/save/persist.cpp, read by hand.
     proto::Reader r(lc.parts.block_entities.data(), lc.parts.block_entities.size());
@@ -1845,7 +1872,8 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
     nbt::Doc rest;
     ASSERT_EQ(rest.parse({ch.keep.bytes + 5, other}), nbt::Error::kNone);
     EXPECT_EQ(rest.root().get("LastUpdate").as_long(), 678);
-    EXPECT_FALSE(rest.root().get("InhabitedTime"));  // (which is read: Chunk::inhabited)
+    for (const char* read : {"InhabitedTime", "block_ticks", "PostProcessing"}) EXPECT_FALSE(rest.root().get(read)) << read;
+    EXPECT_EQ(rest.root().get("fluid_ticks").size(), 1u);
     EXPECT_EQ(ch.inhabited, 12345);
     EXPECT_FALSE(rest.root().get("sections"));
     EXPECT_FALSE(rest.root().get("Heightmaps"));
