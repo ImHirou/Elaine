@@ -2,7 +2,8 @@
 // Particles with their options. Ports of the codecs of (26.4) ParticleTypes, BlockParticleOption, ColorParticleOption,
 // PowerParticleOption, SpellParticleOption, DustParticleOptions, DustColorTransitionOptions, SculkChargeParticleOptions,
 // ShriekParticleOption, ItemParticleOption, VibrationParticleOption, TrailParticleOption, GeyserParticleOptions,
-// GeyserBaseParticleOptions, WaterCurrentDownParticleOptions and BubbleColumnUpParticleOptions; which type carries which is a table (gen_effects.PARTICLE_OPTIONS).
+// GeyserBaseParticleOptions, WaterCurrentDownParticleOptions and BubbleColumnUpParticleOptions; which type carries which is a
+// table (gen_effects.PARTICLE_OPTIONS).
 #include "server/save/particle_tags.hpp"
 
 #include <algorithm>

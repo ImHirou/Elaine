@@ -6,13 +6,13 @@ Emitted file:
                 was built with - which class it is (its kind: the server has a case a class), its category
                 and colour, the particle it shows, the sound it is heard by, the attribute modifiers it
                 adds (MobEffect.attributeModifiers: amount times the amplifier and one); kImmune: the
-                effects an entity type cannot have (LivingEntity.canBeAffected and what overrides it);
+                effects an entity type cannot have (LivingEntity.canBeAffected);
                 kInverted: whom healing harms; kPotions: the effects of every entry of minecraft:potion and the
                 potion tags it is in; kParticleOptions: what every particle type carries besides its type.
 
 Inputs: gamedata/registries.json (the effects and potions as the game built them), entities.json (class
 chains), statics.json; the jar's classes for what no dump has - the particle an effect is constructed with,
-which entity classes say no to which effect - and its entity tags.
+which entity classes are given none at all - and its entity tags.
 
 What an effect DOES is code (server/entities/effects.cpp), written from its class: a class that is new stops this
 generator, and so does a field of one that it has no column for.
@@ -247,7 +247,7 @@ def emit(hdr: str, version: str, d: Path, data, static_regs: dict, game: dict, f
                      sounds[sound] if sound else None, first, len(modifiers) - first))
     infested = next(e for e in entries if e["class"][0] == "InfestedMobEffect")["fields"]["chanceToSpawn"]
 
-    # ---- who is not affected: the tags of LivingEntity.canBeAffected, and the classes with their own word
+    # ---- who is not affected: the tags of LivingEntity.canBeAffected, and the classes that are given none
     types = {t["name"]: t for t in game["entities"]["types"]}
     type_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:entity_type"]["entries"].items()}
     full: dict[str, str] = {}
