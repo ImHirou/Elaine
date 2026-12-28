@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Which slots a line means: SlotSource (26.3) - "container.*", or `{type:"minecraft:filtered",slot_source:...,item_filter:...}` -
+// Which slots a line means: SlotSource (26.4) - "container.*", or `{type:"minecraft:filtered",slot_source:...,item_filter:...}` -
 // and what is done to them (SlotCollection, SlotSelector, ItemProvider): their stacks copied, others put in their place, or each
 // changed where it lies.
 //
@@ -94,10 +94,12 @@ class SlotCollection {
     SlotCollection(const SlotSource& source, const SlotOwners& owners, u32 names = 0);
 
     void copies(std::vector<item::ItemStack>& out) const;  // itemCopies: appended
-    // replaceSlotItems with SlotSelector.tracking(selected): how many took their stack. `selected` counts the slots a stack was
-    // meant for, and goes on from what it is - as vanilla's does over all the entities of a line, a `limit_slots` with it.
+    // replaceSlotItems with a TrackingSlotSelector: how many took their stack. `selected` counts the slots a stack was meant for,
+    // and goes on from what it is, over all the entities of a line. (A `limit_slots` counts by itself, and anew for each of
+    // them.)
     i32 replace(ItemProvider& items, i32& selected) const;
-    // modifySlots of NON_EMPTY_SLOTS, tracked so, with a CountingModifier: how many took what `change` made of theirs.
+    // modifySlots, tracked so, with a CountingModifier: how many took what `change` made of theirs. (26.4: empty ones too, of
+    // whom most functions make nothing.)
     i32 modify(const std::function<item::ItemStack(const item::ItemStack&)>& change, i32& selected) const;
 
   private:

@@ -20,10 +20,10 @@ struct Game::Tracks {
         g.movers_[g.ents_.slot[row]].body.fall_distance = 0;
         if (row < g.players_.size() && UNLIKELY(g.players_[row].deeds.falls_from.set)) fall_over(g, row);
     }
-    // Behind whatever physics a player's body went through: has a fall ended in it? `from`: where that way began, of a packet's.
-    static void moved(Game& g, u32 pi, const double* from = nullptr) {
-        const u8 over = std::exchange(g.movers_[g.ents_.slot[pi]].body.fall_over, u8{0});
-        if (UNLIKELY(g.players_[pi].deeds.falls_from.set) && over) fall_over(g, pi, over & phys::kFallOverAhead ? from : nullptr);
+    // Behind whatever physics a player's body went through: has a fall ended in it?
+    static void moved(Game& g, u32 pi) {
+        const bool over = std::exchange(g.movers_[g.ents_.slot[pi]].body.fall_over, false);
+        if (UNLIKELY(g.players_[pi].deeds.falls_from.set) && over) fall_over(g, pi);
     }
 
     // ServerPlayer.onExplosionHit: thrown by what is in the slot `by` (kNone: "explosionCausedBy == null").
@@ -42,7 +42,7 @@ struct Game::Tracks {
     static void award_kill_score(Game& g, u32 killer, u32 victim, const DamageSource& blow);
 
   private:
-    static void fall_over(Game& g, u32 pi, const double* at = nullptr);
+    static void fall_over(Game& g, u32 pi);
 };
 
 }  // namespace server

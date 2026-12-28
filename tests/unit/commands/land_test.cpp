@@ -33,6 +33,7 @@
 
 using namespace server;
 namespace argument = proto::gen::command::argument;
+namespace suggestion = proto::gen::command::suggestion;
 namespace blk = proto::gen::block;
 
 namespace {
@@ -68,7 +69,6 @@ TEST(LandArguments, AColumnIsTwoWholeNumbers) {
     const cmd::Coordinates& from = value(p, 2)->coords;
     EXPECT_EQ(from.c[0].value, 10.0);
     EXPECT_FALSE(from.c[0].relative);
-    EXPECT_TRUE(from.c[1].relative);  // "new WorldCoordinate(true, 0.0)"
     EXPECT_EQ(from.c[2].value, -20.0);
     const cmd::Coordinates& to = value(p, 3)->coords;
     EXPECT_TRUE(to.c[0].relative && to.c[2].relative);
@@ -76,7 +76,15 @@ TEST(LandArguments, AColumnIsTwoWholeNumbers) {
     EXPECT_EQ(read(r, "forceload add 10"), "Incomplete (expected 2 coordinates) @14");
     // StringReader.readInt: all that may stand in a number is read, and then it is no int - told where it begins.
     EXPECT_EQ(read(r, "forceload add 1.5 2"), "Invalid integer '1.5' @14");
-    EXPECT_EQ(read(r, "forceload add ^ ^"), "Cannot mix world and local coordinates (everything must either use ^ or not) @14");
+    // LocalCoordinates.XZ: to the left and ahead, with fractions - both of them or none.
+    r.parse("forceload add ^ ^1.5", cmd::kOwners, p = {});
+    ASSERT_NE(p.run, nullptr) << p.error.message.plain();
+    EXPECT_TRUE(value(p, 2)->coords.local && value(p, 2)->coords.flat);
+    EXPECT_EQ(value(p, 2)->coords.c[0].value, 0.0);
+    EXPECT_EQ(value(p, 2)->coords.c[2].value, 1.5);
+    EXPECT_EQ(read(r, "forceload add ^1"), "Incomplete (expected 2 coordinates) @14");
+    EXPECT_EQ(read(r, "forceload add ^ 5"), "Cannot mix world and local coordinates (everything must either use ^ or not) @14");
+    EXPECT_EQ(read(r, "forceload add 5 ^"), "Cannot mix world and local coordinates (everything must either use ^ or not) @16");
 }
 
 TEST(LandArguments, ABiomeIsLookedUpAsItIsRead) {
@@ -103,9 +111,12 @@ TEST(LandArguments, WhatIsPlacedIsNamed) {
     // ResourceOrIdArgument.ERROR_NO_SUCH_ELEMENT, behind the name.
     EXPECT_EQ(read(r, "feature oaken"), "Can't find element 'minecraft:oaken' in registry 'minecraft:worldgen/feature' @13");
     EXPECT_EQ(read(r, "feature {type:\"minecraft:no_op\"}").rfind("Failed to parse structure: ", 0), 0u);
-    // A pool, a structure, a template: an identifier, whatever there is of it.
-    EXPECT_EQ(read(r, "jigsaw no/such_pool"), "ok");
-    EXPECT_EQ(read(r, "structure my:house"), "ok");
+    // A pool, a structure: one there is (ResourceArgument.ERROR_UNKNOWN_RESOURCE, behind the name). A template: an identifier.
+    EXPECT_EQ(read(r, "jigsaw village/plains/town_centers"), "ok");
+    EXPECT_EQ(read(r, "jigsaw no/such_pool"),
+              "Can't find element 'minecraft:no/such_pool' of type 'minecraft:worldgen/template_pool' @19");
+    EXPECT_EQ(read(r, "structure igloo"), "ok");
+    EXPECT_EQ(read(r, "structure my:house"), "Can't find element 'my:house' of type 'minecraft:worldgen/structure' @18");
     r.parse("template igloo/top 180 front_back", cmd::kOwners, p = {});
     ASSERT_NE(p.run, nullptr) << p.error.message.plain();
     EXPECT_EQ(value(p, 2)->integer, 2);
@@ -217,52 +228,52 @@ TEST(LocateBiome, IsTheFirstOfTheSpiralThatHasIt) {
 
 // ---------------------------------------------------------------------------- biomes that are set anew
 
-TEST(FilledBiomes, KeepTheFirstOfTheOldPalette) {
-    // PalettedContainer.recreate: all sixty-four cells are another biome now, and the old one stays in the palette.
-    world::BiomeFill fill(7);
-    for (u32 cell = 0; cell < 64; ++cell) fill.set(cell, 9);
-    u16 one = 0;
-    const world::BiomeSection b = fill.take(one);
-    ASSERT_EQ(b.count, 2);
-    EXPECT_EQ(b.palette[0], 7);
-    EXPECT_EQ(b.palette[1], 9);
-    for (const u8 i : b.index) EXPECT_EQ(i, 1);
-    // ...and is not written: PalettedContainer.pack.
-    const world::BiomeSection kept = world::biomes_to_keep(b, one);
-    EXPECT_EQ(kept.count, 0);
-    EXPECT_EQ(one, 9);
-    // One that stays what it was has no palette at all.
-    world::BiomeFill same(7);
-    for (u32 cell = 0; cell < 64; ++cell) same.set(cell, 7);
-    EXPECT_EQ(same.take(one).count, 0);
-    EXPECT_EQ(one, 7);
+// What a section of these biomes is packed as, and that each of its blocks has its own.
+world::BiomeSection packed(const std::vector<u16>& ids, u16& one, world::ChunkArena& arena) {
+    const world::BiomeSection b = world::pack_biomes(ids.data(), one, [&](usize bytes) { return arena.alloc(bytes); });
+    std::vector<u16> back(ids.size());
+    world::unpack_biomes(b, one, back.data());
+    EXPECT_EQ(back, ids);
+    for (u32 i = 0; b.bits && i < ids.size(); ++i) EXPECT_EQ(b.at(i), ids[i]) << i;
+    return b;
 }
 
-TEST(FilledBiomes, APaletteThatIsFullIsMadeAnewOfTheCells) {
-    // Cells set x by y by z, of the biomes 0, 1, 2 by turns: with the third the palette of two is full, and the one of four has
-    // what the cells hold in the order of the cells (y, z, x), and the new one behind it.
-    world::BiomeFill fill(5);
-    fill.set(0, 1);  // (5 is in every other cell: the palette is 5, 1)
-    fill.set(1, 2);  // full: of the cells 0, 1, 2 ... - 1, 5 -, then 2
+TEST(FilledBiomes, AreOneOrAPaletteOrTheirNumbers) {
+    world::ChunkArena arena;
     u16 one = 0;
-    world::BiomeSection b = fill.take(one);
-    ASSERT_EQ(b.count, 3);
-    EXPECT_EQ((std::vector<u16>{b.palette[0], b.palette[1], b.palette[2]}), (std::vector<u16>{1, 5, 2}));
-    EXPECT_EQ(b.palette[b.index[0]], 1);
-    EXPECT_EQ(b.palette[b.index[1]], 2);
-    EXPECT_EQ(b.palette[b.index[2]], 5);
-    // Every cell another one: each is what it was set to, however often the palette was made anew.
-    world::BiomeFill many(0);
-    for (u32 cell = 0; cell < 64; ++cell) many.set(cell, static_cast<u16>(cell % 40));
-    b = many.take(one);
-    for (u32 cell = 0; cell < 64; ++cell) EXPECT_EQ(b.palette[b.index[cell]], cell % 40);
-    // ...and with sixty-five of them there is still room: one more than a palette ever holds.
-    world::BiomeFill most(0);
-    for (u32 cell = 0; cell < 64; ++cell) most.set(cell, static_cast<u16>(cell + 1));
-    for (u32 cell = 0; cell < 64; ++cell) most.set(cell, static_cast<u16>(100 - cell));
-    b = most.take(one);
-    EXPECT_LE(b.count, 64);
-    for (u32 cell = 0; cell < 64; ++cell) EXPECT_EQ(b.palette[b.index[cell]], 100 - cell);
+    std::vector<u16> ids(world::kSectionVolume, 9);
+    EXPECT_EQ(packed(ids, one, arena).bits, 0);
+    EXPECT_EQ(one, 9);
+    // The last block is of another: a bit each, and what is first in the section first in the palette.
+    ids[4095] = 7;
+    world::BiomeSection b = packed(ids, one, arena);
+    EXPECT_EQ(b.bits, 1);
+    ASSERT_EQ(b.count, 2);
+    EXPECT_EQ(b.palette()[0], 9);
+    EXPECT_EQ(b.palette()[1], 7);
+    EXPECT_EQ(b.bytes(), 512u + 8 + 4);
+    // As many as an entry has room for, and one more.
+    for (const auto& [kinds, bits] : {std::pair<u32, u32>{3, 2},
+                                      {4, 2},
+                                      {5, 3},
+                                      {8, 3},
+                                      {9, 4},
+                                      {16, 4},
+                                      {17, 5},
+                                      {33, 6},
+                                      {65, 7},
+                                      {129, 8},
+                                      {256, 8},
+                                      {257, 16},
+                                      {4000, 16}}) {
+        for (u32 i = 0; i < ids.size(); ++i) ids[i] = static_cast<u16>(i * 37 % kinds * 13);
+        b = packed(ids, one, arena);
+        EXPECT_EQ(b.bits, bits) << kinds;
+        EXPECT_EQ(b.count, bits == 16 ? 0 : kinds) << kinds;
+        std::set<u16> all;
+        b.each([&](u16 id) { all.insert(id); });
+        EXPECT_EQ(all.size(), kinds);
+    }
 }
 
 TEST(FilledBiomes, AreToldInOnePacket) {
@@ -296,19 +307,30 @@ TEST(FilledBiomes, OfAChunkGoOutWithItAndAlone) {
     const u16 plains = static_cast<u16>(world::find_biome("minecraft:plains")),
               desert = static_cast<u16>(world::find_biome("minecraft:desert"));
     c.dirty = false;
-    w.dimension.refill_biomes(c, [&](i32 x, i32 y, i32 z, u16 now) { return x == 0 && y == -16 && z == 0 ? desert : now; });
+    // (One block; the sections over it are not looked at.)
+    w.dimension.refill_biomes(c, -64, -64, [&](i32 x, i32 y, i32 z, u16 now) {
+        EXPECT_LT(y, -48);
+        return x == 0 && y == -64 && z == 0 ? desert : now;
+    });
     EXPECT_TRUE(c.dirty);
     ASSERT_NE(c.biomes, nullptr);
     EXPECT_EQ(c.biomes[0].count, 2);
-    EXPECT_EQ(c.biomes[0].palette[c.biomes[0].index[0]], desert);
-    EXPECT_EQ(c.biomes[0].palette[c.biomes[0].index[1]], plains);
-    EXPECT_EQ(c.biomes[1].count, 0);
-    // The lowest section: one bit a cell, two in the palette, one long; every other: no bits, one biome.
+    EXPECT_EQ(c.biome_at(0, 0), desert);
+    EXPECT_EQ(c.biome_at(0, 1), plains);
+    EXPECT_EQ(c.biomes[1].bits, 0);
+    EXPECT_EQ(c.biome_at(1, 0), plains);
+    // The lowest section: one bit a block, two in the palette, 64 longs; every other: no bits, one biome.
     std::vector<u8> out(world::biomes_wire_size(c));
     ASSERT_EQ(world::put_chunk_biomes(out.data(), c), out.data() + out.size());
-    std::vector<u8> want{1, 2, static_cast<u8>(plains), static_cast<u8>(desert), 0, 0, 0, 0, 0, 0, 0, 1};
+    std::vector<u8> want{1, 2, static_cast<u8>(desert), static_cast<u8>(plains)};
+    want.insert(want.end(), {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE});
+    want.insert(want.end(), 63 * 8, 0xFF);
     for (u32 si = 1; si < 24; ++si) want.insert(want.end(), {0, static_cast<u8>(plains)});
     EXPECT_EQ(out, want);
+    // Set back, each section is of one biome again.
+    w.dimension.refill_biomes(c, -100, 1000, [&](i32, i32, i32, u16) { return plains; });
+    for (u32 si = 0; si < 24; ++si) EXPECT_EQ(c.biomes[si].bits, 0) << si;
+    EXPECT_EQ(c.biome_of(0), plains);
 }
 
 // ---------------------------------------------------------------------------- ticks that are copied

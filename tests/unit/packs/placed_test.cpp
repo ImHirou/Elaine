@@ -162,8 +162,7 @@ class Ground {
                 }
                 c->sections[si].assign(c->alloc, states.data());
             }
-            std::fill_n(c->cells, world::kMaxSections * 64, u16{3});
-            c->biomes_present.set(3);
+            c->one_biome(3);
             worldgen::prime_heightmaps(*c, (1u << hm::kCount) - 1);
             std::memcpy(heights_[i], c->height, sizeof heights_[i]);
             chunks_[i] = c.get(), owned_.push_back(std::move(c));

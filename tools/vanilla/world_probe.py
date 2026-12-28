@@ -291,9 +291,8 @@ def parts(hexed: str) -> dict:
     for i, s in enumerate(ch["sections"]):
         out[f"section {i - 4} counts"] = (s["non_air"], s["fluids"])
         out[f"section {i - 4} blocks"] = [mc.paletted_get(s["blocks"], k) for k in range(4096)]
-        out[f"section {i - 4} biomes"] = [mc.paletted_get(s["biomes"], k) for k in range(64)]
+        out[f"section {i - 4} biomes"] = [mc.paletted_get(s["biomes"], k) for k in range(4096)]
         out[f"section {i - 4} block palette"] = (s["blocks"]["bits"], s["blocks"]["palette"])
-        out[f"section {i - 4} biome palette"] = (s["biomes"]["bits"], s["biomes"]["palette"])
     light = ch["light"]
     out["light masks"] = (light["sky_mask"], light["block_mask"], light["empty_sky"], light["empty_block"])
     for kind in ("sky", "block"):

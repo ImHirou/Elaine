@@ -906,8 +906,8 @@ def test_blocks_are_found_reset_and_made(srv: Server):
     none = failure(tr("commands.test.clear.error.no_tests"))
     assert said_one(a, "test resetclosest") == said_one(a, "test clearthat") == none
     assert said_one(a, "test runthat") == tr("commands.test.no_tests")
-    wrong = run_command(a, "test run no_such")["said"]
-    assert "argument.resource_selector.not_found" in str(wrong[0]) and "minecraft:no_such" in str(wrong[0]) and len(wrong) == 2, wrong
+    for line in ("test run no_such", "test verify no_such", "test locate no_such"):     # (asked when the line runs: no place is shown)
+        assert said_one(a, line) == failure(tr("argument.resource_selector.not_found", "minecraft:no_such", "minecraft:test_instance"))
     got = run_command(a, "test create my:new 4 3 2")
     assert got["said"] == [tr("commands.test.create.success", "my:new")] and got["blocks"][8, -60, 11] == B["kTestInstanceBlock"], got
     floor = {p for p, s in got["blocks"].items() if s == B["kBedrock"]}

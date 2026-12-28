@@ -249,7 +249,7 @@ void terrain_of_presets() {
                 GenChunk made;
                 const GenAround around = squares.around(p.x, p.z, 1);
                 c.of([&] { gen.make_base(p.x, p.z, around, made); });
-                g_sink = made.cells[0];
+                g_sink = made.biome[0];
             }
             all.least(c);
         }
@@ -262,7 +262,7 @@ void terrain_of_presets() {
                 for (u32 k = 0; k < 16; ++k) area[k] = &made[k];
                 const GenAround around = squares.around(at[i].x, at[i].z, 4);
                 c.of([&] { gen.make_bases(at[i].x, at[i].z, around, area); });
-                g_sink = made[5].cells[0];
+                g_sink = made[5].biome[0];
             }
             areas.least(c);
         }
@@ -654,7 +654,7 @@ u64 hash_of(const GenChunk& g) {
         g.sections[si].unpack(states);
         h.add(states, sizeof states);
     }
-    h.add(g.cells, g.sections_count * 64 * sizeof(u16));
+    for (u32 i = 0; i < g.sections_count * 4096u; ++i) h.add(g.biome_at(i));
     h.add(g.height, sizeof g.height);
     h.add(g.marks.data(), g.marks.size() * 4);
     for (const std::vector<SavedTick>* ticks : {&g.block_ticks, &g.fluid_ticks})

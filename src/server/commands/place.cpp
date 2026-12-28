@@ -81,7 +81,7 @@ i32 Game::Land::place_jigsaw(Invocation& in) {
     Game& g = in.game;
     const std::string& name = in.value("pool")->text;
     const u32 pool = worldgen::find_pool(name);
-    if (pool == ~0u) return in.fail(tr("commands.place.jigsaw.invalid").arg(name));
+    if (pool == ~0u) return in.fail(tr("argument.resource.not_found").arg(name).arg("minecraft:worldgen/template_pool"));
     BlockPos at;
     if (!placed_at(in, "position", at)) return 0;
     if (!chunks_there(g, at.x, at.z, at.x, at.z)) return in.fail(tr("argument.pos.unloaded"));
@@ -95,7 +95,7 @@ i32 Game::Land::place_structure(Invocation& in) {
     Game& g = in.game;
     const std::string& name = in.value("structure")->text;
     const u32 structure = worldgen::find_structure(name);
-    if (structure == ~0u) return in.fail(tr("commands.place.structure.invalid").arg(name));
+    if (structure == ~0u) return in.fail(tr("argument.resource.not_found").arg(name).arg("minecraft:worldgen/structure"));
     BlockPos at;
     if (!placed_at(in, "pos", at)) return 0;
     worldgen::OwnStart start;

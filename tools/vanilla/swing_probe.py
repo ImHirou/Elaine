@@ -80,7 +80,7 @@ ARM = {"swing_animation", "entity_event", "animate", "hurt_animation", "damage_e
 WORLD = {"block_update", "section_blocks_update", "level_event", "block_destruction", "sound", "sound_entity"}
 ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 # What a hit brings besides (the section `hit`, and compared of its steps alone).
-OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
+OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode", "add_entity_motion"}
 # What the last sections bring besides (USED, and compared of their steps alone): a book that opens, what is said over the hotbar.
 OF_USED = {"open_book", "system_chat", "map_item_data"}
 USED = {"book", "horn", "spyglass", "compass", "stick", "map"}
@@ -89,7 +89,7 @@ LOGGED = ARM | WORLD | ITEMS | OF_HITS | OF_USED | {"container_set_content", "co
                                           "remove_mob_effect", "player_position"}
 
 # ServerboundPlayerActionPacket.Action
-START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, RELEASE_USE, SWAP_HANDS, STAB = 0, 2, 3, 5, 6, 7, 8
+START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, RELEASE_USE, SWAP_HANDS, STAB = 0, 2, 3, 5, 6, 8, 9
 DOWN, UP = 0, 1
 MINING_EVENTS = (2019, 2020)   # LevelEvent.PARTICLES_DESTROY_PROGRESS, PARTICLES_AND_SOUND_DESTROY_PROGRESS
 # What is compared of the steps of mining alone: the ack of a prediction, a slot that is told again (a tool
@@ -1139,13 +1139,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                         rows.append((name, f"{ids[eid]} " + " ".join(f"{v:.4f}" for v in mc.read_lp_vec3(r))))
                 elif name == "explode":
                     # ClientboundExplodePacket: the centre, the radius, how many blocks the rays reached (each
-                    # ray's strength is a draw: left out), whom it throws how, the particle, the sound.
-                    at = (r.f64() - bx, r.f64(), r.f64() - bz)
-                    radius, _ = r.f32(), r.i32()
-                    knock = " ".join(f"{v:.3f}" for v in (r.f64(), r.f64(), r.f64())) if r.bool() else "nobody here"
-                    particle, holder = r.varint(), r.varint()
-                    rows.append((name, f"at {at[0]:.3f} {at[2]:.3f} radius {radius:g} throws {knock}; particle {particle}, "
-                                 f"{sounds.get(holder - 1, holder)}, {r.varint()} block particles"))
+                    # ray's strength is a draw: left out), the particle, the sound.
+                    e = mc.read_explosion(r)
+                    rows.append((name, f"at {e['center'][0] - bx:.3f} {e['center'][2] - bz:.3f} radius {e['radius']:g}; particle {e['particle']}, "
+                                 f"{sounds.get(e['sound'], e['sound'])}, {len(e['block_particles'])} block particles"))
+                elif name == "add_entity_motion":       # ...and whom it throws how
+                    rows.append((name, f"{ids.get(r.varint(), 'itself')} " + " ".join(f"{v:.3f}" for v in mc.read_lp_vec3(r))))
                 elif name == "level_particles":
                     particle, _, _ = r.varint(), r.bool(), r.bool()
                     at = (r.f64() - bx, r.f64(), r.f64() - bz)

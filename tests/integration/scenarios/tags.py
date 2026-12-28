@@ -62,7 +62,7 @@ def tags_of_a_pack_are_known_by_their_names(srv: Server):
         for line in asked[:2]:
             assert run_command(a, line)["said"][0]["color"] == "red", line
         assert not _tags_holds(a, "entity @e[type=#x:mine]")    # (a selector takes a name it does not know: nobody is one of those)
-        assert run_command(a, asked[3])["said"][0] == failure(tr("commands.locate.structure.invalid", "#x:mine"))
+        assert run_command(a, asked[3])["said"][0] == failure(tr("argument.resource_tag.not_found", "x:mine", "minecraft:worldgen/structure"))
 
     unknown()
     _tags_pack(srv.world, "p", {**TAGS_MINE, "x:item/bad": ["stick", "x:none", "#x:nor_this"]})

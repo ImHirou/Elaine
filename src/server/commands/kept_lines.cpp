@@ -233,7 +233,13 @@ KeptLines::Line KeptLines::read(std::string_view words, u8 level, cmd::Error& wh
         }
         return line;
     }
-    if (words.size() > kLongest) return keep(words, level, false, why);
+    // ValidationWrapper.validateStandAlone: who typed it is told that it is wrong, and the log what.
+    const auto kept = [&] {
+        Line made = keep(words, level, false, why);
+        if (UNLIKELY(!made && why.kind == cmd::Error::kNotValid)) LOG_WARN("Failed to validate a line: %s", why.detail.c_str());
+        return made;
+    };
+    if (words.size() > kLongest) return kept();
     const usize hash = std::hash<std::string_view>{}(words) + level;
     Known* const set = &known_[hash % kSets * kWays];
     Known* place = set;
@@ -244,7 +250,7 @@ KeptLines::Line KeptLines::read(std::string_view words, u8 level, cmd::Error& wh
         }
         if (k->used < place->used) place = k;  // (the one that was used longest ago makes room)
     }
-    Line made = keep(words, level, false, why);
+    Line made = kept();
     if (made && may_be_kept(made)) *place = {made, ++uses_};
     return made;
 }
@@ -327,7 +333,7 @@ KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why, st
     if (filled.size() >= kFilled) filled.erase(filled.begin());
     // substituteAndParse: every line of it is read now, and one that cannot be read is all of them.
     Body made = lines_of(index, f.id + "/" + std::to_string(macros::hash_of(at->parameters)));
-    std::string words;
+    std::string words, invalid;
     for (usize i = 0, macro = 0; i < f.lines.size(); ++i) {
         if (!f.lines[i].starts_with('$')) {
             made->lines[i] = at->plain->line(static_cast<u32>(i));
@@ -340,7 +346,17 @@ KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why, st
         }
         made->lines[i] = keep(words, library_->functions->level, false, wrong);
         if (made->lines[i]) continue;
+        if (wrong.kind == cmd::Error::kNotValid) {  // (asked when all of them are read: CommandParser.close)
+            if (invalid.empty()) invalid = std::move(wrong.detail);
+            continue;
+        }
         why = Text::translatable("commands.function.error.parse").arg(f.id).arg(words).arg(cmd::error_text(wrong, words));
+        return {};
+    }
+    if (UNLIKELY(!invalid.empty())) {
+        why = Text::translatable("commands.function.error.validation")
+                  .arg(f.id)
+                  .arg("Failed to validate function '" + f.id + "': " + invalid);
         return {};
     }
     filled.push_back({std::move(values), made});

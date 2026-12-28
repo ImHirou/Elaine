@@ -91,6 +91,26 @@ Dimension::Dimension(u32 type_id, std::string name, ChunkGenerator& gen, i32 com
       ticks_(state::kBlockCount, min_y_, sections_ * 16),
       fluid_ticks_(kFluidTickTypes, min_y_, sections_ * 16, &Chunk::fluid_ticks) {}
 
+namespace {
+
+// What a chunk of the world has of its own is the heap's.
+void* own_room(usize bytes) {
+    void* p = std::malloc(bytes);
+    if (UNLIKELY(!p)) std::abort();
+    return p;
+}
+
+BiomeSection* own_biome_row(u32 sections) { return new (own_room(sizeof(BiomeSection) * sections)) BiomeSection[sections]; }
+
+void free_biomes(Chunk& c) {
+    if (LIKELY(!c.biomes)) return;
+    for (u32 si = 0; si < c.sections_count; ++si) std::free(c.biomes[si].data);
+    std::free(c.biomes);
+    c.biomes = nullptr;
+}
+
+}  // namespace
+
 Dimension::~Dimension() {
     store_.stop_generation();
     store_.finish();  // what waits to be written is written; nothing of ours is out with a worker after this
@@ -100,7 +120,7 @@ Dimension::~Dimension() {
         fluid_ticks_.release(c);
         base::aligned_delete(c.frame);
         free_block_entities(c);
-        std::free(c.biomes);
+        free_biomes(c);
         std::free(c.keep.bytes);
         std::free(c.post_process.bytes);
         std::free(c.made_entities.bytes);
@@ -133,16 +153,13 @@ void Dimension::clear_ticks(const i32 lo[3], const i32 hi[3]) {
             if (Chunk* c = map_.find(cx, cz)) ticks_.clear_waiting(*c, lo, hi);
 }
 
-void Dimension::put_biomes(Chunk& c, u32 section, const BiomeFill& fill) {
-    u16 one = 0;
-    const BiomeSection made = fill.take(one);
-    c.biome_of(section) = one;
-    if (made.count && !c.biomes) {
-        c.biomes = static_cast<BiomeSection*>(std::malloc(sizeof(BiomeSection) * sections_));
-        if (UNLIKELY(!c.biomes)) std::abort();
-        for (u32 si = 0; si < sections_; ++si) new (&c.biomes[si]) BiomeSection();
+void Dimension::put_biomes(Chunk& c, u32 section, const u16* ids) {
+    const BiomeSection made = pack_biomes(ids, c.biome_of(section), own_room);
+    if (made.bits && !c.biomes) c.biomes = own_biome_row(sections_);
+    if (c.biomes) {
+        std::free(c.biomes[section].data);
+        c.biomes[section] = made;
     }
-    if (c.biomes) c.biomes[section] = made;
     c.dirty = c.modified = true;
     invalidate(c);
 }
@@ -186,9 +203,14 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
     const Chunk& from = lc.chunk;
     Chunk* c = with_way(sections_, [&]<class S>(S) { return taken_in<S>(lc); });
     if (from.biomes) {
-        c->biomes = static_cast<BiomeSection*>(std::malloc(sizeof(BiomeSection) * sections_));
-        if (UNLIKELY(!c->biomes)) std::abort();
-        std::memcpy(static_cast<void*>(c->biomes), from.biomes, sizeof(BiomeSection) * sections_);
+        c->biomes = own_biome_row(sections_);
+        for (u32 si = 0; si < sections_; ++si) {
+            BiomeSection& b = c->biomes[si];
+            b = from.biomes[si];
+            if (b.bits == 0) continue;
+            b.data = static_cast<u8*>(own_room(b.bytes()));
+            std::memcpy(b.data, from.biomes[si].data, b.bytes());
+        }
     }
     c->keep = kept_copy(from.keep);
     c->post_process = kept_copy(from.post_process);
@@ -509,7 +531,7 @@ void Dimension::unload(Chunk& c) {
     frame_bytes_ -= c.frame_len;
     base::aligned_delete(c.frame);
     free_block_entities(c);
-    std::free(c.biomes);
+    free_biomes(c);
     std::free(c.keep.bytes);
     std::free(c.post_process.bytes);
     std::free(c.made_entities.bytes);

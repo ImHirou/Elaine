@@ -88,18 +88,23 @@ std::span<const u8> wire(u32 advancement) {
     return {t.bytes + t.rows[advancement].bytes, t.bytes + t.rows[advancement + 1].bytes};
 }
 
-std::string_view id(u32 advancement) {
-    const std::span<const u8> bytes = wire(advancement);
+namespace {
+
+std::string_view id(const Tables& t, u32 advancement) {
+    const u8* const bytes = t.bytes + t.rows[advancement].bytes;
     u32 n = 0;
-    const u32 head = get_varint(bytes.data(), bytes.data() + bytes.size(), n);
-    return {reinterpret_cast<const char*>(bytes.data()) + head, n};
+    const u32 head = get_varint(bytes, t.bytes + t.rows[advancement + 1].bytes, n);
+    return {reinterpret_cast<const char*>(bytes) + head, n};
 }
 
-u32 find(const Identifier& wanted) {
+}  // namespace
+
+std::string_view id(u32 advancement) { return id(tables(), advancement); }
+
+u32 find(const Tables& t, const Identifier& wanted) {
     // (As they lie: Identifier.compareTo has the path ahead of the namespace.)
-    const Tables& t = tables();
     const auto order = [&](u32 at) {
-        const std::string_view its = id(t.by_id[at]);
+        const std::string_view its = id(t, t.by_id[at]);
         const usize colon = its.find(':');
         const int path = its.substr(colon + 1).compare(wanted.path);
         return path ? path : its.substr(0, colon).compare(wanted.ns);
@@ -114,6 +119,8 @@ u32 find(const Identifier& wanted) {
     }
     return lo < t.count && order(lo) == 0 ? t.by_id[lo] : kNone;
 }
+
+u32 find(const Identifier& wanted) { return find(tables(), wanted); }
 
 u32 find(std::string_view name) {
     Identifier wanted;

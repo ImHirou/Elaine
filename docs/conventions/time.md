@@ -47,7 +47,7 @@ asks one takes the first ahead of the second:**
   (a particle, a music) as the tag its codec writes, by which two are one. A line that asks pays by what is there to be worked out (`Surroundings::cost`): a pack may have a thousand tracks run.
 - `gameplay/natural_mob_spawns` is rows, by the biome (`spawning::kSpawns`). A dimension that has a say in it - its type, a timeline - has rows of its own behind them, as many again for each thing its timelines come to say, laid as the server starts (`lay_spawns`): `Game::spawn_row` is where a biome's are now. A chunk is populated as it is made by what
   no hour has a say in (`spawn_rows_as_made`: `WorldGenRegion` has the static layers alone).
-- It is asked of a block, or of whoever stands there: the biome is that of the cell of four blocks (`noise_biome_at`), and only where a biome says anything of the attribute.
+- It is asked of a block, or of whoever stands there: the biome is the block's (`biome_at`: 26.4 has no other), and only where a biome says anything of the attribute.
 - What the files may say, and what is refused: `data-packs.md`, "Clocks, timelines, dimension types". Compared by `compare.py records_probe -k timelines --pack tools/vanilla/packs/timelines`; scenarios `timelines_*`.
 
 # Weather
