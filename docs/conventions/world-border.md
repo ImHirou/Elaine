@@ -32,7 +32,8 @@ outside of it, stops what is outside from working and being touched - and moves,
 - **It is in the way of who asks for himself.** `Level.noCollision(entity, box)`, `Entity.collide`: pass who asks
   (`no_collision(box, slot)`, `collide(..., source)`, `border_meets(border, x, z, box)`), by where *it* is, not by where the
   box is. Where vanilla passes nobody (`noCollision(box)`, an experience orb's look about, what an enderman asks where it
-  comes to) there is no border.
+  comes to) there is no border. A random teleport asks from where it would end
+  (`Game::random_teleport`, and what is eaten: `noCollision(x, z, box)`): nobody ends one in the line.
 - **`phys::World::edge`** says whether it may be anything to an entity in this tick (`look_around`, from the same numbers),
   and is all that a tick far from it pays. Whoever makes a `phys::World` by hand sets it, or leaves it true.
 - **A look that begins within it and ends outside ends at it** (`clip_to_border`: `clipIncludingBorder`, of what flies, of a
