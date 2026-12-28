@@ -28,16 +28,9 @@ namespace {
 
 namespace combat = proto::gen::combat;
 
-// What a context has, by the component.
-constexpr std::string_view kOfItem[] = {"minecraft:tool", "minecraft:enchantment_level"};
-constexpr std::string_view kOfEntity[] = {"minecraft:this_entity", "minecraft:enchantment_level", "minecraft:origin"};
-constexpr std::string_view kOfLocation[] = {"minecraft:this_entity", "minecraft:enchantment_level", "minecraft:origin",
-                                            "minecraft:enchantment_active"};
-constexpr std::string_view kOfBlock[] = {"minecraft:this_entity", "minecraft:enchantment_level", "minecraft:origin",
-                                         "minecraft:block_state"};
-constexpr std::string_view kOfDamage[] = {"minecraft:this_entity",      "minecraft:enchantment_level",
-                                          "minecraft:origin",           "minecraft:damage_source",
-                                          "minecraft:attacking_entity", "minecraft:direct_attacking_entity"};
+// The context a component's requirements are asked in: LootContextParamSets, by name.
+constexpr std::string_view kOfItem = "enchanted_item", kOfEntity = "enchanted_entity", kOfLocation = "enchanted_location",
+                           kOfBlock = "hit_block", kOfDamage = "enchanted_damage";
 
 enum class Shape : u8 {
     kValues,      // ConditionalEffect<EnchantmentValueEffect>, a list of them
@@ -54,7 +47,7 @@ enum class Shape : u8 {
 };
 struct Component {
     Shape shape;
-    std::span<const std::string_view> context;
+    std::string_view context;
 };
 Component component_of(Does which) {
     switch (which) {
@@ -165,7 +158,7 @@ class EffectReader {
         return std::move(out.wire);
     }
 
-    void requirements(Record& in, std::span<const std::string_view> context, Requirements& out) {
+    void requirements(Record& in, std::string_view context, Requirements& out) {
         if (!in.has("requirements")) return;
         const nbt::Tag tag = in.tag("requirements");
         std::string wrong;
@@ -191,7 +184,7 @@ class EffectReader {
     void replaces(Record& in, bool disk, EntityEffect& out);
     // ConditionalEffect, TargetedConditionalEffect: fn(the record of its `effect`)
     template <class F>
-    void conditional(Record& in, std::span<const std::string_view> context, Requirements& needs, F&& fn) {
+    void conditional(Record& in, std::string_view context, Requirements& needs, F&& fn) {
         in.within("effect", fn);
         if (in.good()) requirements(in, context, needs);
     }
