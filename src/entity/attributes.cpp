@@ -7,6 +7,7 @@
 
 #include "entity/store.hpp"
 #include "proto/identifier.hpp"
+#include "world/older.hpp"
 
 namespace entity {
 
@@ -567,6 +568,39 @@ bool Attributes::readable(std::span<const u8> bytes) {
     proto::Reader r(bytes);
     Loaded loaded;
     return read_saved(r, loaded) && r.done();
+}
+
+bool Attributes::now(std::span<const u8> bytes, const world::older::Numbers& old, base::ByteBuf& out) {
+    constexpr auto kAttribute = world::older::Kind::kAttribute;
+    if (bytes.empty() || old.same(kAttribute)) return false;
+    proto::Reader r(bytes);
+    const u8 flags = r.u8v();
+    u64 was = 0, touched = 0;
+    if (!read_varlong(r, was)) return false;
+    for (; was != 0; was &= was - 1)
+        if (const u32 a = old.now(kAttribute, static_cast<u32>(std::countr_zero(was))); a < attr::kCount) touched |= u64{1} << a;
+    const u32 n = r.varint();
+    struct One {
+        u32 attribute;
+        std::span<const u8> rest;  // its base and its modifiers
+    };
+    std::vector<One> said;
+    for (u32 i = 0; i < n && r.ok; ++i) {
+        const u32 a = old.now(kAttribute, r.u8v());
+        const u8* const from = r.p;
+        r.f64();
+        for (u32 k = r.varint(); k != 0 && r.ok; --k) r.str(32767), r.f64(), r.u8v();
+        if (r.ok && a < attr::kCount) said.push_back({a, {from, r.p}});  // (one that is there no more: without it)
+    }
+    if (!r.done()) return false;
+    u8* p = out.reserve(1 + proto::kVarLongMaxBytes + proto::kVarIntMaxBytes);
+    p = proto::put_varlong(proto::put_u8(p, flags), touched);
+    out.commit(proto::put_varint(p, static_cast<u32>(said.size())));
+    for (const One& one : said) {
+        out.commit(proto::put_u8(out.reserve(1), static_cast<u8>(one.attribute)));
+        out.append(one.rest.data(), one.rest.size());
+    }
+    return true;
 }
 
 bool Attributes::load(u32 slot, proto::Reader& r) {

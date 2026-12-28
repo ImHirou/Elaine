@@ -14,6 +14,7 @@
 // ten times what the most costly template of a hundred packs takes; a file beyond it is given up, and that is said.
 #pragma once
 
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,5 +72,11 @@ bool block_state(Tree& state, i32 from, Said& said);    // {Name, Properties} ->
 bool block_entity(Tree& entity, i32 from, Said& said);  // with its id
 bool item(Tree& stack, i32 from, Said& said);
 bool entity(Tree& entity, i32 from, Said& said);  // with its id, and who sits on it
+
+// One of these as it lies in a file of ours (Form::kNameless), which has it by itself: a mob's tag in a chunk, a chest's.
+// Appended to `out` as it is now. False, and nothing appended: it is what it was - for most there is nothing to do -, or is no
+// such tag. `id`: what it is, where the file says that beside it and not in it; what comes out does not say it either.
+enum class What : u8 { kEntity, kBlockEntity, kText };
+bool in_bytes(What what, std::string_view id, std::span<const u8> tag, i32 from, base::ByteBuf& out);
 
 }  // namespace nbt::upgrade
