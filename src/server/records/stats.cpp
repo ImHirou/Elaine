@@ -15,6 +15,7 @@
 #include "entity/riding.hpp"
 #include "proto/entity_codec.hpp"
 #include "server/game.hpp"
+#include "world/older.hpp"
 
 namespace server {
 
@@ -146,6 +147,25 @@ void Stats::take_changed(std::vector<cb::AwardStats::Count>& out) {
 
 // ---------------------------------------------------------------------------- as it is kept
 
+namespace {
+
+// The registry that the statistics of a kind are of.
+constexpr world::older::Kind kind_of(u32 type) {
+    using world::older::Kind;
+    switch (type) {
+        case stat::gen::kMined: return Kind::kBlock;
+        case stat::gen::kKilled:
+        case stat::gen::kKilledBy: return Kind::kEntityType;
+        case stat::gen::kCustom: return Kind::kCustomStat;
+        default: return Kind::kItem;  // kCrafted, kUsed, kBroken, kPickedUp, kDropped
+    }
+}
+static_assert(stat::gen::kTypeCount == 9);
+
+}  // namespace
+
+// A version, the data version whose numbers these are (be16), and of each kind of statistic how many there are and each: how far
+// its number is behind the one before it, and the count. Version 1 does not say the data version (world/older.hpp).
 void Stats::save(base::ByteBuf& out) const {
     std::vector<Entry> all;  // by their numbers: by kind, and in a kind by value
     all.reserve(size());
@@ -155,8 +175,8 @@ void Stats::save(base::ByteBuf& out) const {
         if (has_[which / 64] >> (which % 64) & 1) all.push_back({stat::of(stat::gen::kCustom, which), custom_[which]});
     std::sort(all.begin(), all.end(), [](const Entry& a, const Entry& b) { return a.key < b.key; });
 
-    u8* p = out.reserve(1 + stat::gen::kTypeCount * kVarIntMaxBytes + all.size() * 2 * kVarIntMaxBytes);
-    p = put_u8(p, kVersion);
+    u8* p = out.reserve(3 + stat::gen::kTypeCount * kVarIntMaxBytes + all.size() * 2 * kVarIntMaxBytes);
+    p = put_be16(put_u8(p, kVersion), static_cast<u16>(proto::gen::kWorldVersion));
     auto at = all.cbegin();
     for (u32 type = 0; type < stat::gen::kTypeCount; ++type) {
         const auto end = std::find_if(at, all.cend(), [type](const Entry& e) { return stat::type_of(e.key) != type; });
@@ -174,15 +194,21 @@ bool Stats::load(std::span<const u8> bytes) {
     Stats read;
     if (!bytes.empty()) {
         Reader r(bytes);
-        if (r.u8v() != kVersion) return false;
+        const u8 version = r.u8v();
+        const world::older::Numbers* old = nullptr;
+        if (version != kVersion && version != kVersionWithoutDataVersion) return false;
+        if (!(version == kVersion ? world::older::numbers_of(r.be16(), old) : world::older::numbers_unsaid(old))) return false;
         for (u32 type = 0; type < stat::gen::kTypeCount; ++type) {
-            const u32 n = r.varint(), values = stat::gen::kTypeValues[type];
+            const world::older::Kind kind = kind_of(type);
+            const u32 n = r.varint(), values = old ? old->count(kind) : stat::gen::kTypeValues[type];
             if (!r.ok || n > values) return false;
             for (u32 i = 0, next = 0; i < n; ++i) {
                 const u32 between = r.varint();
                 const i32 count = static_cast<i32>(r.varint());
                 if (!r.ok || between >= values - next) return false;
-                read.set(stat::of(static_cast<stat::gen::Type>(type), next + between), count);
+                // (Of what is there no more nothing is kept: ServerStatsCounter.parse, "Invalid statistic".)
+                if (const u32 value = world::older::now(old, kind, next + between); value != world::older::kGone)
+                    read.set(stat::of(static_cast<stat::gen::Type>(type), value), count);
                 next += between + 1;
             }
         }

@@ -61,7 +61,7 @@ class ConsumeEffects {
 struct Edible {
     bool consumable = false;  // it is consumed: without this nothing else here means anything
     i32 ticks = 0;            // Consumable.consumeTicks; 0: it is gone as soon as it is used
-    Sound sound;              // Consumable.sound: of a patch's, good for as long as somebody has the stack
+    Sound sound;              // Consumable.sound, if it has one: of a patch's, good for as long as somebody has the stack
     bool drink = false;       // Consumable.animation == DRINK
     bool food = false;        // it has a food component
     bool always = false;      // FoodProperties.canAlwaysEat

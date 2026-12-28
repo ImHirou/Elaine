@@ -61,8 +61,8 @@ struct Chest {
     bool lid_ticking = false;  // an entry of Game::lids_
     float progress = 0, progress_o = 0;
     // Of the block entities that are a few stacks and a few numbers (Game::numbered): a chiseled bookshelf's
-    // lastInteractedSlot [kLastSlot]; a jukebox's ticksSinceSongStarted [kSongTicks] and the song that plays, + 1
-    // [kSong: 0 while none does]; a campfire's cookingProgress [kCookProgress ..] and cookingTime [kCookTotal ..],
+    // lastInteractedSlot [kLastSlot]; a jukebox's ticksSinceSongStarted [kSongTicks], the song that plays, + 1
+    // [kSong: 0 while none does], and playlistPosition [kPlaylist: -1 where there is none, which kHasPlaylist says]; a campfire's cookingProgress [kCookProgress ..] and cookingTime [kCookTotal ..],
     // a number a stack.
     // A brewing stand's four numbers as its menu has them (BrewingStandBlockEntity.dataAccess: brewTime, fuel,
     // totalBrewTime, totalFuel), then the reagent it brews with (`ingredient`: an item), which of its three bottle
@@ -72,6 +72,8 @@ struct Chest {
         kLastSlot = 0,
         kSongTicks = 0,
         kSong = 1,
+        kPlaylist = 2,
+        kHasPlaylist = 3,
         kCookProgress = 0,
         kCookTotal = 4,
         kBrewTime = 0,
