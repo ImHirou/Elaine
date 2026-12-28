@@ -133,9 +133,11 @@ bool Region::set_block(i32 x, i32 y, i32 z, u16 state, u32 flags) {
     }
     const u32 up = static_cast<u32>(y - min_y_);
     if (UNLIKELY(up >= height_)) {
-        // (ProtoChunk.setBlockState answers void air and sets nothing; the region goes on to leave a
-        // block entity's placeholder beyond the world. Nothing of vanilla's does this.)
+        // (ProtoChunk.setBlockState answers void air and sets nothing, and the region goes on: what lies over a block of magma
+        // that would be under the floor of the world is marked - a ruined portal over a void. It leaves a block entity's
+        // placeholder beyond the world, too, of which nothing comes.)
         ++counts_.outside_height;
+        if ((wg::kStateFacts[state] & wg::kMarksAbove) && !(flags & 16)) mark_post_process(x, y + 1, z);
         return true;
     }
     const u32 section = slot * sections_ + (up >> 4);
