@@ -500,9 +500,8 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
     } else if (id == sbid::kResourcePack) {
         const auto said = sb::ResourcePack::decode(rd);
         if (!rd.done()) return malformed();
-        // handleResourcePackResponse: "if (packet.action().isTerminal())
-        // finishCurrentTask(ServerResourcePackConfigurationTask.TYPE)"
-        // - and no client is asked to take a pack here.
+        // handleResourcePackResponse: "if (packet.action().isTerminal()) finishCurrentTask(...)" - and no client is asked to take
+        // a pack here.
         if (said.terminal()) return failed();
     } else if (id == sbid::kAcceptCodeOfConduct) {
         if (!rd.done()) return malformed();

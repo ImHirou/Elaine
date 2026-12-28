@@ -6373,7 +6373,9 @@ class Game {
                                       // (Game::explosion_hit), and reach is SimpleExplosionDamageCalculator's
         bool flying_unmoved = false;  // SimpleExplosionDamageCalculator: who flies is not thrown
         bool block_particles = true;  // Level.DEFAULT_EXPLOSION_BLOCK_PARTICLES in the packet
-        u32 small_particle, large_particle, sound;
+        // Its cloud, by how large it is, and how it sounds; none of any, unless it is said (cb::Explode::kNothing).
+        u32 small_particle = proto::cb::Explode::kNothing, large_particle = proto::cb::Explode::kNothing,
+            sound = proto::cb::Explode::kNothing;
         u32 damage_type = kNone;     // the damage type it hurts with, where that is not `explosion`
         bool spares_blocks = false;  // its calculator gives its own place a resistance no ray gets past: no block goes
         bool fire = false;           // Explosion.fire: it leaves fire behind, on a third of what it reached
