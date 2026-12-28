@@ -262,8 +262,17 @@ bool Game::bees_stay_in(BlockPos pos) const {
 
 Hive* Game::hive_at(BlockPos pos) {
     if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind != block_kind::kBeehive) return nullptr;
-    const world::BlockEntityRef* ref = block_entity_at(pos);
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     return ref && !(ref->data & kOpaqueBlockEntity) ? hive_of(ref->data) : nullptr;
+}
+// ...to a bee that looks at it: one that is missing (block_entity_at) is one with nobody in it.
+const Hive* Game::hive_seen(BlockPos pos) {
+    if (const Hive* const h = hive_at(pos)) return h;
+    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind != block_kind::kBeehive ||
+        world_.block_entity(pos.x, pos.y, pos.z))
+        return nullptr;
+    static const Hive kNobodyIn{};
+    return &kNobodyIn;
 }
 
 // BeehiveBlockEntity.addOccupant(bee): one that is full takes none. It gets off, whoever sits on it does, its lead drops; what it
@@ -271,6 +280,7 @@ Hive* Game::hive_at(BlockPos pos) {
 // in, at the corner of the block. (It is "discarded" then, in the middle of its own thought: it goes behind it,
 // ClassCode<Bee>::after.)
 void Game::enter_hive(u32 slot, BlockPos pos) {
+    block_entity_at(pos);
     if (const Hive* h = hive_at(pos); !h || h->bees.size() >= kMostBees) return;
     stop_riding(ents_.by_slot(slot));
     eject_passengers(ents_.by_slot(slot));

@@ -1453,6 +1453,7 @@ struct Game::Commands {
         out = {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])};
         if (const char* const why = Land::not_loaded(in.game, out)) return in.fail(tr(why));
         in.game.world_.ticking(out.x >> 4, out.z >> 4);  // loaded, and now lit and open to changes
+        in.game.read_brought();
         return true;
     }
     // BlockPosArgument.getSpawnablePos: any block a world may hold, loaded or not.
@@ -1812,6 +1813,7 @@ struct Game::Commands {
         // Vanilla loads the chunks it walks into; here the region is made ready first.
         for (i32 cz = lo.z >> 4; cz <= hi.z >> 4; ++cz)
             for (i32 cx = lo.x >> 4; cx <= hi.x >> 4; ++cx) g.world_.ticking(cx, cz);
+        g.read_brought();
         cmd::BlockArg air;
         air.state = world::kAir;                              // FillCommand.HOLLOW_CORE
         std::vector<std::pair<BlockPos, BlockState>> placed;  // FillCommand.UpdatedPosition
@@ -2690,7 +2692,9 @@ struct Game::Commands {
         }
         if (v.type == cmd::Type::kBlockPos) {
             out.kind = DataTarget::kBlock;
-            return loaded_block_pos(in, name, out.pos);
+            if (!loaded_block_pos(in, name, out.pos)) return false;
+            in.game.block_entity_at(out.pos);  // (DataAccess::whole only looks)
+            return true;
         }
         out.kind = DataTarget::kEntity;
         if (name != "source") return entity(in, name, out.slot);

@@ -486,7 +486,10 @@ def worlds_what_a_world_is_made_of_is_settled_as_it_is_made():
         assert re.search("ERROR.*generator-settings: .*No key layers", log), log
         shutil.rmtree(os.path.join(w.path, "datapacks", "p"))
         a, joined = _worlds_join(w)
-        assert [a.block_at((3, y, 5)) for y in range(-64, -59)] == [B["kBedrock"], B["kDirt"], B["kDirt"], B["kGrassBlock"], AIR]
+        # (Where nobody has been: what she stands on was made with the pack.)
+        run_command(a, "tp @s 3003.5 -60 3005.5")
+        _worlds_waits(a, lambda: (3003 >> 4, 3005 >> 4) in a.chunks, "has the chunk about her")
+        assert [a.block_at((3003, y, 3005)) for y in range(-64, -59)] == [B["kBedrock"], B["kDirt"], B["kDirt"], B["kGrassBlock"], AIR]
         a.close()
     with _PacksWorld() as w:
         normal = _worlds_noise("minecraft:overworld", "minecraft:overworld", {"type": "minecraft:multi_noise", "preset": "minecraft:overworld"})
@@ -501,7 +504,7 @@ def worlds_what_a_world_is_made_of_is_settled_as_it_is_made():
         w.stop()
         with open(kept(w)) as f:
             whole = json.load(f)
-        assert whole["format"] == 3 and whole["dimensions"][DIMS_OVERWORLD] == "generator" and whole["generator"]["type"] == "noise", whole
+        assert whole["format"] == 4 and whole["dimensions"][DIMS_OVERWORLD] == "generator" and whole["generator"]["type"] == "noise", whole
         lost = {"registries": "does not say which", "dimensions": "is not what this server writes"}
         for what, why in [*lost.items(), (DIMS_OVERWORLD, lost["dimensions"])]:
             less = json.loads(json.dumps(whole))
@@ -561,11 +564,221 @@ def worlds_a_layer_of_chests_is_one_of_chests():
         a.close()
 
 
+def _worlds_draws(halves: tuple) -> tuple:
+    """Xoroshiro128PlusPlus.nextLong, and what is left behind it."""
+    turned = lambda v, n: (v << n | v >> 64 - n) & (1 << 64) - 1              # noqa: E731
+    lo, hi = halves
+    drawn = (turned((lo + hi) & (1 << 64) - 1, 17) + lo) & (1 << 64) - 1
+    hi ^= lo
+    return drawn, (turned(lo, 49) ^ hi ^ (hi << 21 & (1 << 64) - 1), turned(hi, 28))
+
+
+def _worlds_count(c: Client, condition: str) -> int:
+    """How many `/execute if` counts."""
+    said = said_one(c, f"execute if {condition}")
+    if said == failure(tr("commands.execute.conditional.fail")):
+        return 0
+    assert said["translate"] == "commands.execute.conditional.pass_count", (condition, said)
+    return said["with"][0]
+
+
+def _worlds_holds(c: Client, pos: tuple, *stacks: str) -> bool:
+    """Whether the block there holds these stacks, "4 diamond*5", and no others."""
+    items = "data block {} {} {} Items".format(*pos)
+    each = [re.fullmatch(r"(\d+) (\w+)\*(\d+)", stack).groups() for stack in stacks]
+    return _worlds_count(c, f"{items}[]") == len(each) and all(
+        _worlds_count(c, f'{items}[{{Slot:{slot}b,id:"minecraft:{name}",count:{n}}}]') == 1 for slot, name, n in each)
+
+
+WORLDS_FULL = 'chest{Items:[{Slot:4b,id:"minecraft:diamond",count:5}]}'
+
+
+def _worlds_far(w: _PacksWorld, rows: list) -> None:
+    """A world with a full chest at (656, -60, z) of each of these rows, and nobody near any."""
+    a, _ = _worlds_join(w)
+    run_command(a, f"forceload add 656 {rows[0]} 656 {rows[-1]}")
+    collect(a, ticks=5)
+    for z in rows:
+        assert said_one(a, f"setblock 656 -60 {z} {WORLDS_FULL}")["translate"] == "commands.setblock.success", z
+    run_command(a, "forceload remove all")
+    a.close()
+    w.stop()
+
+
+@test()
+def worlds_what_a_line_has_just_brought_holds_what_it_held():
+    """A line waits for a chunk that is not here (/fill, /execute if blocks) and goes on with it in the same breath: by then what stands in it has been
+    read, whoever asks for it - a filter, a comparison, a comparator and a hopper beside it, a condition, /item, a block that takes its place. An empty chest
+    that was made there would be in the place of the full one, for good. Each in a row of chunks of its own, whose ends alone are loaded."""
+    row = {name: 565 + 16 * i for i, name in enumerate(("filter", "one", "other", "comparator", "hopper", "asked", "put", "broken"))}
+    brings = "fill 560 -50 {0} 720 -50 {0} stone replace bedrock"        # (there is none: it only waits for the chunks)
+    lines = [f"forceload add 560 {z}" for z in row.values()] + [f"forceload add 720 {z}" for z in row.values()] + [
+        'fill 560 -60 {0} 720 -60 {0} stone replace chest{{CustomName:"none"}}'.format(row["filter"]),
+        "execute if blocks 560 -60 {0} 720 -60 {0} 560 -60 {1} all run tag @a add same".format(row["one"], row["other"]),
+        brings.format(row["comparator"]), "setblock 655 -60 {} comparator[facing=east]".format(row["comparator"]),
+        "setblock 655 -60 {} stone".format(row["comparator"] - 1),
+        brings.format(row["hopper"]), 'setblock 655 -60 {} hopper[facing=east]{{Items:[{{Slot:0b,id:"minecraft:gravel",count:1}}]}}'.format(row["hopper"]),
+        brings.format(row["asked"]), "execute if data block 656 -60 {} Items".format(row["asked"]),
+        brings.format(row["put"]), "item replace block 656 -60 {} container.0 with stone 2".format(row["put"]),
+        brings.format(row["broken"]), "setblock 656 -60 {} air destroy".format(row["broken"])]
+    with _PacksWorld() as w:
+        _worlds_far(w, list(row.values()))
+        _packs_write(w.path, "p", {"t/function/go.mcfunction": lines})
+        for start in ("as it was brought", "out of the file"):
+            a, _ = _worlds_join(w)
+            if start == "as it was brought":
+                run_command(a, "function t:go", ticks=10)
+                assert _worlds_count(a, "entity @a[tag=same]") == 1, "two rows that are the same are not"
+                run_command(a, f"forceload add 656 {row['filter']} 656 {row['broken']}")
+            collect(a, ticks=5)
+            for name, z in row.items():
+                if name != "broken":
+                    more = {"hopper": ["0 gravel*1"], "put": ["0 stone*2"]}.get(name, [])
+                    assert _worlds_holds(a, (656, -60, z), *more, "4 diamond*5"), (start, name, tag_of(a, (656, -60, z), "Items"))
+            assert _worlds_count(a, "data block 655 -60 {} {{OutputSignal:1}}".format(row["comparator"])) == 1, start
+            assert _worlds_count(a, 'entity @e[type=item,x=656.5,y=-60,z={}.5,distance=..3,nbt={{Item:{{id:"minecraft:diamond",count:5}}}}]'.format(
+                row["broken"])) == 1, start
+            a.close()
+            w.stop()
+
+
+@test()
+def worlds_what_is_saved_as_a_line_brings_it_is_saved_whole():
+    """/save-all is heard by a game with its mail, and the lines that come behind it in that loop may bring chunks and change them: what is written of those
+    is all that was in them. (Which loop that is the hub says: so every loop from the asking on has a row of its own, until it is said to be done.)"""
+    rows = [565 + 16 * i for i in range(40)]
+    with _PacksWorld() as w:
+        _worlds_far(w, rows)
+        _packs_write(w.path, "p", {f"t/function/row{i}.mcfunction": [f"fill 560 -63 {z} 720 -63 {z} stone"] for i, z in enumerate(rows)})
+        a, _ = _worlds_join(w)
+        for x in (560, 720):
+            run_command(a, f"forceload add {x} {rows[0]} {x} {rows[-1]}")
+        collect(a, ticks=5)
+        said = run_command(a, "save-all", ticks=1)["said"]
+        for i in range(len(rows)):
+            said += run_command(a, f"function t:row{i}", ticks=1)["said"]
+            if tr("commands.save.success") in said:
+                break
+        a.close()
+        w.stop()
+        a, _ = _worlds_join(w)
+        run_command(a, f"forceload add 656 {rows[0]} 656 {rows[-1]}")
+        collect(a, ticks=5)
+        lost = [z for z in rows if not _worlds_holds(a, (656, -60, z), "4 diamond*5")]
+        assert not lost, (i, lost)
+        a.close()
+
+
+@test()
+def worlds_half_a_chest_beside_what_is_no_half_is_a_chest():
+    """DoubleBlockCombiner.combineWithNeigbour: the other half of a chest is the same block, of the other type and the same facing - or there is none.
+    `strict` lays half a one beside anything: a hopper takes out of it and a comparator reads it as the single chest that it is."""
+    beside = ["bell", "furnace", "chest", "chest[type=left,facing=north]", "chest[type=right,facing=south]", "trapped_chest[type=right,facing=north]"]
+    with _PacksWorld() as w:
+        a, _ = _worlds_join(w)
+        run_command(a, "tick freeze")
+        # (Bells and furnaces have numbers that no chest has.)
+        run_command(a, "fill 0 -50 0 15 -42 15 daylight_detector")
+        run_command(a, "fill 0 -41 0 15 -38 15 furnace")
+        for i, what in enumerate(beside):
+            z = 2 + 2 * i
+            run_command(a, f"setblock 9 -60 {z} {what} strict")
+            run_command(a, f'setblock 8 -60 {z} chest[type=left,facing=north]{{Items:[{{Slot:0b,id:"minecraft:diamond",count:3}}]}} strict')
+            run_command(a, f"setblock 8 -61 {z} hopper[facing=down]")
+            run_command(a, f"setblock 7 -60 {z} comparator[facing=east]")
+            run_command(a, f"setblock 6 -60 {z} stone")
+        step_game(a, 4)
+        for i, what in enumerate(beside):
+            z = 2 + 2 * i
+            assert _worlds_holds(a, (8, -60, z), "0 diamond*2") and _worlds_holds(a, (8, -61, z), "0 diamond*1"), (what, tag_of(a, (8, -60, z), "Items"))
+            assert _worlds_count(a, f"data block 7 -60 {z} {{OutputSignal:1}}") == 1, what
+        # ...and one whose other half it is.
+        run_command(a, 'setblock 13 -60 2 chest[type=right,facing=north]{Items:[{Slot:0b,id:"minecraft:emerald",count:3}]} strict')
+        run_command(a, 'setblock 12 -60 2 chest[type=left,facing=north]{Items:[{Slot:0b,id:"minecraft:diamond",count:3}]} strict')
+        run_command(a, "setblock 12 -61 2 hopper[facing=down]")
+        step_game(a, 1)
+        assert _worlds_holds(a, (12, -61, 2), "0 emerald*1"), tag_of(a, (12, -61, 2), "Items")
+        a.close()
+
+
+WORLDS_CHESTS = {"biome": "minecraft:plains", "structure_overrides": [],
+                 "layers": [{"height": 1, "block": block} for block in ("bedrock", "stone", "chest")]}
+
+
+@test()
+def worlds_who_looks_into_a_chest_of_the_ground_leaves_it_so():
+    """A comparator looks whenever what is beside it has changed - in the middle of what a hopper does with a stack, a crafter, a brewing stand. At its back is
+    a chest of a layer, which nobody has asked for: it is empty, and none is made there and then, for all that the others have in hand would move. (A dozen of
+    each: somewhere among them the chests do not fit any more where they are.)"""
+    at = [(2 + 4 * (i % 4), 2 + 4 * (i // 4)) for i in range(12)]
+    comparator = "setblock {x1} -62 {z} comparator[facing=east]"
+    kinds = {
+        "a hopper takes": (1, ['setblock {x} -61 {z} barrel{{Items:[{{Slot:0b,id:"minecraft:diamond",count:10}}]}}', "setblock {x} -62 {z} hopper[facing=down]", comparator],
+                           {-61: ["0 diamond*9"], -62: ["0 diamond*1"]}),
+        "a stack falls into one": (1, ['setblock {x} -62 {z} hopper[facing=down]{{Items:[{{Slot:0b,id:"minecraft:stone",count:60}}]}}', comparator,
+                                       'summon item {x}.5 -61.2 {z}.5 {{Item:{{id:"minecraft:stone",count:20}},NoGravity:1b}}'], {-62: ["0 stone*64", "1 stone*16"]}),
+        "a crafter gives": (8, ['setblock {x} -62 {z} barrel{{Items:[{{Slot:0b,id:"minecraft:oak_planks",count:62}}]}}',
+                                'setblock {x} -61 {z} crafter[orientation=down_north]{{Items:[{{Slot:0b,id:"minecraft:oak_log",count:3}}]}}', comparator,
+                                "setblock {x} -60 {z} redstone_block"], {-62: ["0 oak_planks*64", "1 oak_planks*2"], -61: ["0 oak_log*2"]}),
+        "a brewing stand burns": (3, ['setblock {x} -62 {z} brewing_stand{{Items:[{{Slot:4b,id:"minecraft:blaze_powder",count:3}},{{Slot:3b,id:"minecraft:nether_wart",count:2}},'
+                                      '{{Slot:0b,id:"minecraft:potion",count:1,components:{{"minecraft:potion_contents":{{potion:"minecraft:water"}}}}}}]}}', comparator],
+                                  {-62: ["0 potion*1", "3 nether_wart*2", "4 blaze_powder*2"]})}
+    for kind, (ticks, lines, then) in kinds.items():
+        with _PacksWorld() as w:
+            a, _ = _worlds_join(w, generator_settings=json.dumps(WORLDS_CHESTS))
+            run_command(a, "tick freeze")
+            for line in lines:
+                for x, z in at:
+                    run_command(a, line.format(x=x, x1=x + 1, z=z), ticks=1)
+            step_game(a, ticks)
+            for x, z in at:
+                for y, stacks in then.items():
+                    assert _worlds_holds(a, (x, y, z), *stacks), (kind, x, y, z, tag_of(a, (x, y, z), "Items"))
+            assert _worlds_count(a, "entity @e[type=item]") == 0, kind
+            a.close()
+
+
+@test()
+def worlds_a_hopper_takes_what_lies_on_a_block_and_not_on_a_container():
+    """HopperBlockEntity.suckInItems looks for items only where there is no container over it: not on a chest, though that holds nothing - of a layer, whom nobody
+    has asked for, as any other -, but on a campfire, a sensor, a head, which have a block entity and are none. And what falls onto a floor of hoppers is in the
+    one it falls onto (HopperBlock.entityInside)."""
+    settings = {**WORLDS_CHESTS, "layers": [*WORLDS_CHESTS["layers"], {"height": 1, "block": "hopper"}]}
+    stone = '{Item:{id:"minecraft:stone",count:20},NoGravity:1b}'
+    with _PacksWorld() as w:
+        a, _ = _worlds_join(w, generator_settings=json.dumps(settings))
+        run_command(a, "tick freeze")
+        # Of the layers: a hopper of theirs that something falls into, a chest of theirs with a hopper under it; and one that was put there.
+        run_command(a, f"summon item 8.5 -60.2 8.5 {stone}")
+        for x, chest in ((3, None), (5, "chest[facing=south]")):
+            run_command(a, f"setblock {x} -61 3 air")
+            if chest:
+                run_command(a, f"setblock {x} -62 3 {chest}")
+            run_command(a, f"setblock {x} -63 3 hopper[facing=down]")
+            run_command(a, f"summon item {x}.5 -61.1 3.5 {stone}")
+        # A chest beside one of the layer's: they are a pair, and what is in the one is taken from under the other, whom nobody has asked for.
+        run_command(a, 'setblock 12 -62 3 chest[type=right]{Items:[{Slot:0b,id:"minecraft:emerald",count:3}]}')
+        run_command(a, "setblock 11 -63 3 hopper[facing=down]")
+        for x, block in ((3, "campfire[lit=false]"), (5, "daylight_detector"), (7, "skeleton_skull")):
+            run_command(a, f"setblock {x} -61 12 stone")
+            run_command(a, f"setblock {x} -60 12 hopper[facing=down]")
+            run_command(a, f"setblock {x} -59 12 {block}")
+            run_command(a, f"summon item {x}.5 -58.4 12.5 {stone}")
+        step_game(a, 2)
+        assert _worlds_holds(a, (8, -61, 8), "0 stone*20"), tag_of(a, (8, -61, 8), "Items")
+        assert _worlds_holds(a, (11, -63, 3), "0 emerald*1") and _worlds_holds(a, (12, -62, 3), "0 emerald*2"), tag_of(a, (11, -63, 3), "Items")
+        for x in (3, 5):
+            assert _worlds_count(a, f"entity @e[type=item,x={x}.5,y=-61.1,z=3.5,distance=..1]") == 1 and _worlds_holds(a, (x, -63, 3)), x
+        for x in (3, 5, 7):
+            assert _worlds_holds(a, (x, -60, 12), "0 stone*20"), (x, tag_of(a, (x, -60, 12), "Items"))
+        a.close()
+
+
 @test()
 def worlds_a_vanilla_world_of_a_preset_is_taken_over():
     """An import takes the dimensions that a world was made with (world_gen_settings.dat, WorldDimensions.CODEC): x:moon is in no pack, only there; the nether is
     of layers; and an end is not named, so there is none. What lies in their regions is there, and beyond it each goes on as it was made; so too at the next
-    start, out of this server's own files."""
+    start, out of this server's own files. It goes on raining, a stopwatch runs on, and a sequence gives what it would have given next."""
     import gzip
     B = mc.BLOCK
     has = [DIMS_OVERWORLD, DIMS_NETHER, "x:moon"]
@@ -581,11 +794,23 @@ def worlds_a_vanilla_world_of_a_preset_is_taken_over():
                 DIMS_OVERWORLD: flat(DIMS_OVERWORLD, "minecraft:sandstone", "minecraft:desert"),
                 DIMS_NETHER: flat(DIMS_NETHER, "minecraft:netherrack", "minecraft:crimson_forest"),
                 "x:moon": flat(DIMS_OVERWORLD, "minecraft:end_stone", "minecraft:the_end")}}})))
+        halves = (0x118891B52E65D271, 0x3FBD5E2C1C6A8F03)
+        for name, data in (("weather", {"clear_weather_time": 0, "rain_time": 90000, "thunder_time": 80000, "raining": mc.Byte(1), "thundering": mc.Byte(0)}),
+                           ("random_sequences", {"salt": 5, "include_world_seed": mc.Byte(0), "sequences": {"x:seq": {"source": mc.LongArray(halves)}}}),
+                           ("stopwatches", {"stopwatches": {"x:w": mc.Long(7_000_000)}})):
+            with open(os.path.join(w.path, "data", "minecraft", f"{name}.dat"), "wb") as f:
+                f.write(gzip.compress(anvil_named({"DataVersion": mc.META["world_version"], "data": data})))
         anvil_region(os.path.join(w.path, "dimensions", "x", "moon", "region", "r.0.0.mca"),
                      {(x, z): anvil_chunk(x, z, ground="minecraft:gold_block") for x in range(2) for z in range(2)})
         for start in ("taken over", "its own"):
             a, joined = _worlds_join(w)
             assert joined["login"]["dimensions"] == has and joined["login"]["is_flat"], (start, joined["login"])
+            assert said_one(a, 'execute if predicate {condition:"minecraft:weather_check",raining:true,thundering:false}') == tr(
+                "commands.execute.conditional.pass"), start
+            assert 7000 <= float(said_one(a, "stopwatch query x:w")["with"][-1]) < 7600, start
+            # (Xoroshiro128PlusPlus.nextLong; nextInt(bound): the low 32 bits of it by the bound, and of that the high ones.)
+            drawn, halves = _worlds_draws(halves)
+            assert said_one(a, "random value 1..1000000 x:seq")["with"][-1] == ((drawn & 0xFFFFFFFF) * 1000000 >> 32) + 1, start
             _worlds_goes(a, "x:moon", 8.5, -59.0, 8.5)
             assert [a.block_at((8, y, 8)) for y in (-64, -63, -62, -61, -60)] == [B["kBedrock"], *[B["kGoldBlock"]] * 3, AIR], start      # (what was there)
             assert [a.block_at((-3, y, 8)) for y in (-64, -63, -62, -61)] == [B["kBedrock"], *[B["kEndStone"]] * 2, AIR], start           # (what is made)
