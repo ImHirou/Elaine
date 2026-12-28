@@ -49,6 +49,15 @@ u32 shot_type(gd::Shot what, u32 item) {
     }
 }
 
+// A rocket goes by Entity.move, which looks at every block of the box that its way lies in - and how hard and how wide it is shot
+// may be 128 each, by a pack or by a stack that anybody in creative mode has made: millions of blocks a tick. (Projectile.shoot
+// draws up to so much of its power to either side.) Vanilla goes through them.
+bool too_far_for_a_rocket(float power, float uncertainty) {
+    constexpr double kMostBlocks = 1 << 17;
+    const double aside = static_cast<double>(power) * 0.0172275 * static_cast<double>(uncertainty);
+    return !((static_cast<double>(power) + aside + 1.0) * (aside + 1.0) * (aside + 1.0) < kMostBlocks);
+}
+
 }  // namespace
 
 gd::Behavior dispense_row(const item::DispenseBehavior& its) {
@@ -100,7 +109,10 @@ u32 Game::shoot_stack(const double at[3], const double towards[3], ItemStack sta
     const gd::ShotAs* const shot = shot_as(stack.item());
     if (!shot) return kNone;
     // FireworkRocketItem.asProjectile: shot at an angle.
-    if (shot->what == gd::Shot::kRocket) return make_rocket(at, std::move(stack), kNone, true, towards, power, uncertainty);
+    if (shot->what == gd::Shot::kRocket)
+        return too_far_for_a_rocket(power, uncertainty)
+                   ? kNone
+                   : make_rocket(at, std::move(stack), kNone, true, towards, power, uncertainty);
     if (shot->what == gd::Shot::kWindCharge)  // (server/entities/wind_charges.cpp)
         return shoot_wind_charge(at, towards, stack, power, uncertainty);
     // (FireChargeItem.asProjectile draws a way for its fireball, and Projectile.shoot another in its place, which is the one it
