@@ -644,8 +644,16 @@ void Game::renew_hold(u32 slot) {
 
 // ---------------------------------------------------------------------------- somebody on it
 
-// AbstractHorse.tickRidden, getRiddenRotation: it is turned as who steers it looks, and half as far up or down.
-void Game::horse_ridden(u32 row, u32 driver) { turn_ridden(row, ents_.yaw[driver], ents_.pitch[driver] * 0.5f); }
+// AbstractHorse.tickRidden, getRiddenRotation: it is turned as who steers it looks, and half as far up or down. And who does not
+// have it go ahead has it begin anew to gallop: "ServerPlayer serverPlayer: Input input = serverPlayer.getLastClientInput(); if
+// (!input.forward() || input.backward()) gallopSoundCounter = 0" - the client is who moves it (isLocalInstanceAuthoritative: no).
+void Game::horse_ridden(u32 row, u32 driver) {
+    turn_ridden(row, ents_.yaw[driver], ents_.pitch[driver] * 0.5f);
+    if (driver >= players_.size()) return;
+    const u8 keys = players_[driver].input;
+    if ((keys & sb::PlayerInput::kForward) && !(keys & sb::PlayerInput::kBackward)) return;
+    if (HorseOwn* const h = own_of(mind_of(ents_.slot[row]))) h->gallop_sounds = 0;
+}
 
 // AbstractHorse.addPassenger: "passenger.absSnapRotationTo(getViewYRot(0.0f), getViewXRot(0.0f))" - its head's, as that was when
 // its last tick began (yHeadRotO), which of one that stands to be got on is what it is. One that has had no tick yet - it has

@@ -49597,8 +49597,8 @@ def boosted(c: Client, e) -> int | None:
 def a_pig_is_ridden_by_its_carrot(srv: Server):
     """A saddled pig is got on by a hand that holds none of its food and does not sneak (Pig.mobInteract) - a bare one is not -,
     and is steered by who holds a carrot on a stick: it looks where its rider looks, half as far up or down, and is where its
-    rider's client says. Used, the stick has it run for 140 to 980 ticks (ItemBasedSteering), which everybody is told, and wears
-    by seven; while it runs, by nothing. At its end the stick is a fishing rod, with the name it had (FoodOnAStickItem.use).
+    rider's client says. Used, the stick has it run for 140 to 700 ticks (ItemBasedSteering), which everybody is told and its tag
+    keeps, and wears by seven; while it runs, by nothing. At its end the stick is a fishing rod, with the name it had (FoodOnAStickItem.use).
     Sneaking gets one off; and a pig that dies lets its rider go."""
     a, b = riding_start(srv, "Bob")
     x, y, z = SPAWN
@@ -49644,7 +49644,9 @@ def a_pig_is_ridden_by_its_carrot(srv: Server):
     collect(a, 3, teleports=[])
     settle(b)
     runs = boosted(a, pig)
-    assert runs == boosted(b, seen) and 140 <= runs <= 980, (runs, seen.data)
+    assert runs == boosted(b, seen) and 140 <= runs <= 700, (runs, seen.data)
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "item_based_steering.boosting") == "1b"
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "item_based_steering.boost_time_total") == str(runs)
     assert _entity_tag(a, "@s", DAMAGE) == "7"
     # (SUCCESS_SERVER: its arm is shown to itself too.)
     assert [what[0] for name, who, what in a.entity_log[mark:] if (name, who) == ("swing_animation", me)] == [0], a.entity_log[mark:]
@@ -49673,7 +49675,7 @@ def a_pig_is_ridden_by_its_carrot(srv: Server):
     slot = server_menu(a)[37]
     assert slot[:2] == (I["kFishingRod"], 1) and "kDamage" not in slot[2] and "kCustomName" in slot[2], slot
     # It has nothing to be steered by now, and goes its own way again; its rider sits on.
-    assert a.rides() == two.id and 140 <= boosted(a, two) <= 980
+    assert a.rides() == two.id and 140 <= boosted(a, two) <= 700
     run_command(a, "kill @e[tag=two]")
     assert loops_until(a, lambda: a.rides() is None, 40) is not None, two.passengers
     assert _entity_tag(a, "@s", "Health") == "20.0f"
@@ -49763,7 +49765,7 @@ def a_strider_is_ridden_over_lava(srv: Server):
     use(a, 2, -90.0, 0.0)
     collect(a, 3, teleports=[])
     settle(b)
-    assert 140 <= boosted(b, seen) <= 980 and _entity_tag(a, "@s", DAMAGE) == "1"
+    assert 140 <= boosted(b, seen) <= 700 and _entity_tag(a, "@s", DAMAGE) == "1"
 
 
 @test()
@@ -49850,7 +49852,7 @@ def a_camel_carries_two_and_dashes(srv: Server):
     ready = loops_until(c, lambda: S["kEntityCamelDashReady"] in [s[0] for s in c.sounds], 80)
     assert ready is not None and 38 <= ready <= 50, ready
     (sound,) = [s for s in c.sounds if s[0] == S["kEntityCamelDashReady"]]
-    assert sound[1:] == (6, (math.floor(x + 2) + 0.5, y + 0.5, math.floor(z) + 0.5), 1.0, 1.0), sound
+    assert sound[1] == 6 and math.dist(sound[2], camel.pos) < 0.2 and sound[3:] == (1.0, 1.0), sound     # (where it is itself)
 
     # The one in front gets off: the other steers it now.
     gets_off(a)
@@ -49935,7 +49937,7 @@ def a_mount_that_runs_leaves_with_its_rider(srv: Server):
             assert boosted(c, e) is None, e.data
             use(c, 1, 0.0, 0.0)
             collect(c, 3, teleports=[])
-            return 140 <= (boosted(c, e) or 0) <= 980
+            return 140 <= (boosted(c, e) or 0) <= 700
         assert e.data.get(D_DASH, (BOOL, False)) == (BOOL, False), e.data
         c.send("player_command", varint(c.entity_id) + varint(3) + varint(50))
         return loops_until(c, lambda: e.data.get(D_DASH) == (BOOL, True), 3) is not None

@@ -133,9 +133,9 @@ struct ClassCode<CopperGolem> {
     // TransportItemTarget.tryCreatePossibleTarget(blockEntity, level), of a chest: with its other half, where it is one of a pair
     // (ChestBlock.getContainer(.., false): DoubleBlockCombiner.combineWithNeigbour). False: no chest stands there that this
     // server can look into, or one of the two is kept shut.
-    static bool take(const Game& g, BlockPos pos, Transport& s) {
+    static bool take(const Game& g, BlockPos pos, Transport& s) { return take(g, pos, g.world_.block(pos.x, pos.y, pos.z), s); }
+    static bool take(const Game& g, BlockPos pos, BlockState state, Transport& s) {
         const world::BlockEntityRef* ref = g.world_.block_entity(pos.x, pos.y, pos.z);
-        const BlockState state = g.world_.block(pos.x, pos.y, pos.z);
         const world::BlockInfo& info = world::block_info_of(state);
         if (!ref || (ref->data & Game::kOpaqueBlockEntity) || info.kind != gen::block_kind::kChest || g.chest_blocked(pos))
             return false;
@@ -158,6 +158,15 @@ struct ClassCode<CopperGolem> {
         return true;
     }
 
+    // TransportItemTarget.getBlockEntityContainer(level): what is there now, by the state it was chosen with - its other half may be
+    // gone, or have come. False: null, no container.
+    static bool look_again(const Game& g, Transport& s) {
+        Transport now{};
+        if (!take(g, s.pos, s.state, now)) return false;
+        s.chest = now.chest, s.pair = now.pair, s.other = now.other, s.other_chest = now.other_chest;
+        return true;
+    }
+
     // getConnectedTargets(target, level), without the target itself: the other half, by the state the target was chosen with.
     static bool connected(const Game& g, const Transport& s, Transport& out) {
         BlockPos other;
@@ -174,14 +183,10 @@ struct ClassCode<CopperGolem> {
         return by_somebody(s.pos, s.chest) || (connected(t.g, s, half) && by_somebody(half.pos, half.chest));
     }
 
-    // The container of the target, as a hopper would see it: its halves, the right one first.
-    // (Its half that is broken while the golem stands there is a container still, to vanilla: an empty one, and what is put into
-    // it is gone. Here it is none.)
-    static ContainerView container(Game& g, const Transport& s) {
+    // The container of the target, as a hopper would see it: its halves, the right one first. (Behind look_again.)
+    static ContainerView container(const Transport& s) {
         ContainerView c;
         const auto half = [&](BlockPos pos, u32 chest) {
-            const world::BlockEntityRef* ref = g.world_.block_entity(pos.x, pos.y, pos.z);
-            if (!ref || ref->data != chest) return;
             c.chest[c.count] = chest, c.pos[c.count] = pos;
             ++c.count;
         };
@@ -448,8 +453,11 @@ struct ClassCode<CopperGolem> {
 
     // CopperGolemAi.onReachedTargetInteraction(state, sound): the lid goes up for it, and it shows what it is at; it is heard;
     // and at the end the lid goes down. (Of a double chest it does not: CompoundContainer says that nobody has it open, whoever
-    // has. Its two lids find out by themselves, with the count they make every five ticks.)
-    static void at_chest(T& t, const Transport& s) {
+    // has. Its two lids find out by themselves, with the count they make every five ticks.) Of a chest that is no container by
+    // then - its other half is kept shut - nothing.
+    static void at_chest(T& t, Transport& s) {
+        if (s.ticks != kLidUp && s.ticks != kSound && s.ticks != kInteractionTime) return;
+        if (!look_again(t.g, s)) return;
         struct Shown {
             State state;
             u32 sound;
@@ -510,7 +518,7 @@ struct ClassCode<CopperGolem> {
             let_go(t, s);
     }
 
-    // onReachedTarget: three seconds it stands there. Pushed off, it sets out again.
+    // onReachedTarget: three seconds it stands there. Pushed off, it sets out again; and what is no container any more it leaves.
     static void stands_there(T& t, Transport& s) {
         if (!within(t, s, 2.0)) return set_out(t, s);
         ++s.ticks;
@@ -521,7 +529,8 @@ struct ClassCode<CopperGolem> {
             if (t.row == kNone) return;
         }
         if (s.ticks < kInteractionTime) return;
-        const ContainerView c = container(t.g, s);
+        if (!look_again(t.g, s)) return let_go(t, s);
+        const ContainerView c = container(s);
         Slots at{t.g, c};
         switch (what_there(t, at)) {
             case Transport::kPickUp: pick_up(t, s, at); break;
@@ -555,8 +564,9 @@ struct ClassCode<CopperGolem> {
             if (within(t, s, 3.0) && in_use(t, s)) {
                 stand_still(t);
                 s.step = Transport::kQueuing;
-            } else if (within(t, s, interaction_range(t))) {
-                const ContainerView c = container(t.g, s);
+            } else if (within(t, s, interaction_range(t))) {  // startOnReachedTargetInteraction
+                if (!look_again(t.g, s)) return let_go(t, s);
+                const ContainerView c = container(s);
                 Slots at{t.g, c};
                 s.what = what_there(t, at);
                 s.step = Transport::kInteracting;
@@ -628,14 +638,15 @@ struct ClassCode<CopperGolem> {
         g.remove_entity(slot);
     }
 
-    // thunderHit: Entity's, and then - once a bolt - it is a stage less green, and its time is drawn anew.
+    // thunderHit: Entity's, and then - once a bolt - it is a stage less green, and its time is drawn anew: of one that is not waxed.
     static bool struck(Game& g, u32 row, u32 bolt) {
         const u32 slot = g.ents_.slot[row];
         g.thunder_hit(row);
         if ((row = g.ents_.by_slot(slot)) == kNone || g.changed_before(row, bolt)) return true;
         const u32 age = weather(g, row);
-        if (age == kUnaffected) return true;
-        if (ai::Mind* m = g.mind_of(slot)) own_of(*m).next_weathering = CopperGolemOwn::kUnset;
+        ai::Mind* const m = g.mind_of(slot);
+        if (age == kUnaffected || (m && own_of(*m).next_weathering == CopperGolemOwn::kWaxed)) return true;
+        if (m) own_of(*m).next_weathering = CopperGolemOwn::kUnset;
         set_weather(g, row, age - 1);
         return true;
     }

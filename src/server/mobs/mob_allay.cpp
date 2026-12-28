@@ -264,12 +264,12 @@ struct ClassCode<Allay> {
         g.ents_.set_shown(row, ed::allay::kCanDuplicate, ticks == 0);
     }
     // duplicateAllay: another where it is, that stays - and neither can be two again for five minutes. (One that is made of
-    // nothing is turned as LivingEntity's constructor turns it: "random.nextFloat() * 6.2831855f".)
+    // nothing is turned as LivingEntity's constructor turns it: "random.nextFloat() * 360.0f".)
     static void duplicate(Game& g, u32 row) {
         if (g.ents_.full()) return;
         const u32 slot = g.ents_.slot[row];
         const u32 made =
-            g.summon(entity_type::kAllay, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], g.random_float() * 6.2831855f);
+            g.summon(entity_type::kAllay, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], g.random_float() * 360.0f);
         const u32 other = g.ents_.by_slot(made);
         g.ents_.make_cold(other).bits |= entity::cold::kPersistent;  // setPersistenceRequired
         set_cooldown(g, other, allay::kDuplicationCooldown);

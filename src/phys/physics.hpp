@@ -95,6 +95,8 @@ struct Kind {
     // A Spider: Body::climbs is its onClimbable (LivingEntity's asks the block, of which nothing is ported), and
     // a cobweb does not hold it (Spider.makeStuckInBlock).
     bool wall_climber = false;
+    // A Frostbite: powder snow does not hold it (Frostbite.makeStuckInBlock).
+    bool free_in_snow = false;
     // A Shulker: it has no velocity at all ("getDeltaMovement() { return Vec3.ZERO; }"), and is where it is put.
     bool never_moves = false;
     // A Strider: lava is a floor to it (LivingEntity.canStandOnFluid: world::Who::lava), it goes on it as on the ground, and in

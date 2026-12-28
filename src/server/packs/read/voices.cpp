@@ -56,11 +56,12 @@ void sets(const Reading& r, std::string_view folder, bool young, F&& fn, std::ve
 
 void read_voices(const Reading& r, Once& out) {
     namespace reg = proto::reg;
-    WrittenSounds& sounds = sounds_of(out);
+    static_assert(WrittenSounds::kSilent == mobs::kNoSound);
+    WrittenSounds& sounds = sounds_of(out);  // (each of them may be missing: a cow of that kind says nothing there)
     const auto common = [&](Record& its, mobs::SoundSet& row, bool eats) {
-        row.ambient = sounds.of(its, "ambient_sound"), row.hurt = sounds.of(its, "hurt_sound");
-        row.death = sounds.of(its, "death_sound"), row.step = sounds.of(its, "step_sound");
-        row.eat = eats ? sounds.of(its, "eat_sound") : mobs::kNoSound;
+        row.ambient = sounds.if_there(its, "ambient_sound"), row.hurt = sounds.if_there(its, "hurt_sound");
+        row.death = sounds.if_there(its, "death_sound"), row.step = sounds.if_there(its, "step_sound");
+        row.eat = eats ? sounds.if_there(its, "eat_sound") : mobs::kNoSound;
     };
     if (constexpr std::string_view kCow = "cow_sound_variant"; r.wants(kCow)) {
         std::vector<mobs::SoundSet> rows = begin_with(r, kCow, mobs::jar::kCowSounds, 1, reg::cow_sound_variant::kClassic);
@@ -84,7 +85,7 @@ void read_voices(const Reading& r, Once& out) {
             begin_with(r, kWolf, mobs::wolf::jar::kVoices, 2, reg::wolf_sound_variant::kClassic);
         const auto wolf = [&](Record& its, u32 row) {
             common(its, rows[row], false);
-            voices[row] = {sounds.of(its, "growl_sound"), sounds.of(its, "pant_sound"), sounds.of(its, "whine_sound")};
+            voices[row] = {sounds.if_there(its, "growl_sound"), sounds.if_there(its, "pant_sound"), sounds.if_there(its, "whine_sound")};
         };
         sets(r, kWolf, true, wolf, rows, voices);
         out.rows.take(mobs::kWolfSounds, std::move(rows));
@@ -96,11 +97,11 @@ void read_voices(const Reading& r, Once& out) {
         rows.resize(r.numbers.of(kCat).count(), rows[reg::cat_sound_variant::kClassic]);
         const auto cat = [&](Record& its, u32 row) {
             mobs::cats::SoundSet& set = rows[row / 2][row % 2];
-            set.ambient = sounds.of(its, "ambient_sound"), set.stray_ambient = sounds.of(its, "stray_ambient_sound");
-            set.hiss = sounds.of(its, "hiss_sound"), set.hurt = sounds.of(its, "hurt_sound");
-            set.death = sounds.of(its, "death_sound"), set.eat = sounds.of(its, "eat_sound");
-            set.beg_for_food = sounds.of(its, "beg_for_food_sound"), set.purr = sounds.of(its, "purr_sound");
-            set.purreow = sounds.of(its, "purreow_sound");
+            set.ambient = sounds.if_there(its, "ambient_sound"), set.stray_ambient = sounds.if_there(its, "stray_ambient_sound");
+            set.hiss = sounds.if_there(its, "hiss_sound"), set.hurt = sounds.if_there(its, "hurt_sound");
+            set.death = sounds.if_there(its, "death_sound"), set.eat = sounds.if_there(its, "eat_sound");
+            set.beg_for_food = sounds.if_there(its, "beg_for_food_sound"), set.purr = sounds.if_there(its, "purr_sound");
+            set.purreow = sounds.if_there(its, "purreow_sound");
         };
         sets(r, kCat, true, cat, rows);
         out.rows.take(mobs::cats::kSounds, std::move(rows));

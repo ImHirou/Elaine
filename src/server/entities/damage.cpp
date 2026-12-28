@@ -172,6 +172,7 @@ u32 Game::sound_source(u32 row) const {
 // class that plays its sound itself multiplies the two by (ZombifiedPiglin.playAngerSound: "getSoundVolume() * 2,
 // getVoicePitch() * 1.8f").
 void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
+    if (UNLIKELY(sound == gen::mobs::kNoSound)) return;  // "if (sound != null)"
     const u32 type = ents_.type[row];
     const dmg::Entity& e = dmg::kEntity[type];
     float pitch = 1.0f;

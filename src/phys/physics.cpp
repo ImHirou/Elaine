@@ -885,7 +885,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             // are in it; frost and no fire are the step's effects (flush). (Entity.getInBlockState is kept from
             // the tick's first asking only while the entity stays in that block - setPosRaw forgets it with the
             // block position - so it is the block the feet are in now.)
-            if (LIKELY(!k.never_held) &&
+            // (Frostbite.makeStuckInBlock: not of this block.)
+            if (LIKELY(!k.never_held && !k.free_in_snow) &&
                 (!k.living || material(w.blocks.block(floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2]))).inside ==
                                   gp::kInsidePowderSnow)) {
                 end_fall(b);
@@ -2956,6 +2957,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.fall_kept = how.fall_kept;
     k.fall_kept_first = how.fall_kept_first;
     k.wall_climber = how.wall_climber;
+    k.free_in_snow = how.free_in_snow;
     k.never_moves = how.never_moves;
     k.lava_walker = how.lava_walker;
     k.water_push = how.water_push;

@@ -208,9 +208,10 @@ void Goals::eat_block_tick(T& t, const Row& row, void* state) {
     } else {
         const BlockPos below{pos.x, pos.y - 1, pos.z};
         if (!grass_block(g.world_.block(below.x, below.y, below.z))) return;
-        // "levelEvent(2001, below, Block.getId(GRASS_BLOCK.defaultBlockState())); setBlock(below, DIRT.defaultBlockState(), 2)"
+        // "LevelEvent.playParticlesAndSoundDestroyBlock(mob, level, below, GRASS_BLOCK.defaultBlockState()); setBlock(below,
+        // DIRT.defaultBlockState(), 2)"
         if (g.mob_griefing_) {
-            g.level_event(2001, below, static_cast<i32>(gen::block::kGrassBlock));
+            g.destroy_block_event(t.row, below, static_cast<world::BlockState>(gen::block::kGrassBlock));
             g.set_block(below, static_cast<world::BlockState>(gen::block::kDirt), Game::kUpdateClients);
         }
     }

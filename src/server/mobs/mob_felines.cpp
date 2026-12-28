@@ -302,6 +302,7 @@ struct ClassCode<Feline> {
                     const item::Patches::Found dye = item::effective(held, item::component::kDye);
                     if (dye.state == item::Patches::State::kSet && !dye.value.empty() && dye.value[0] < 16 &&
                         dye.value[0] != collar(g, row)) {
+                        g.entity_sound(slot, gen::sound::kItemDyeUse, cb::Sound::kSourcePlayers, 1.0f, 1.0f);  // (to that player too)
                         g.ents_.set_shown(row, ed::cat::kCollarColor, dye.value[0]);
                         g.consume(pi, hand);
                         stays_for_good();

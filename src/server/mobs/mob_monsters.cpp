@@ -44,6 +44,7 @@
 #include "server/entities/combat.hpp"
 #include "server/items/loot.hpp"
 
+#include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_LOOT_HPP
@@ -79,6 +80,7 @@ struct Game::Conversion {
     u32 into;                // convertsTo: the entity type it becomes
     u32 sound;               // conversionSound: a level event, where the new one stands
     u32 data;                // conversionId: the synchronized flag that it converts
+    u16 shown;               // ...and what has it here (entity::cold)
     bool zombie_attributes;  // postConversionStep: Zombie's, "converted.handleAttributes(..., CONVERSION)"
     const char* afflicted_key;
     const char* conversion_key;
@@ -89,8 +91,8 @@ namespace {
 // Zombie's drowningTracker: "new ConversionTracker(this, DATA_DROWNED_CONVERSION_ID, this::convertsToWhenDrowning,
 // this::getConversionSound, () -> isEyeInFluid(FluidTags.WATER), "InWaterTime", 600, "DrownedConversionTime", 300, (converted,
 // level) -> converted.handleAttributes(...))" - of a zombie convertsToWhenDrowning is EntityTypes.DROWNED and getConversionSound
-// 1040, of a husk EntityTypes.ZOMBIE and 1041. (Every other zombie has it too, with a zombie's, and never ticks it - a drowned, a
-// zombie villager, a zombified piglin: convertsInWater, "return false".)
+// 1040, of a husk EntityTypes.ZOMBIE and 1041, of a frostbite EntityTypes.ZOMBIE and 1057. (Every other zombie has it too, and never
+// ticks, writes or reads it - a drowned, a zombie villager, a zombified piglin: convertsInWater, "return false".)
 constexpr Game::Conversion zombie_drowns(u32 into, u32 sound) {
     return {.cls = mobs::kClassZombie,
             .afflicted_for = 600,
@@ -98,23 +100,67 @@ constexpr Game::Conversion zombie_drowns(u32 into, u32 sound) {
             .into = into,
             .sound = sound,
             .data = ed::zombie::kDrownedConversion,
+            .shown = cold::kConverting,
             .zombie_attributes = true,
             .afflicted_key = "InWaterTime",
             .conversion_key = "DrownedConversionTime"};
 }
 constexpr Game::Conversion kZombieDrowns = zombie_drowns(entity_type::kDrowned, 1040);
 constexpr Game::Conversion kHuskDrowns = zombie_drowns(entity_type::kZombie, 1041);
+constexpr Game::Conversion kFrostbiteDrowns = zombie_drowns(entity_type::kZombie, 1057);
+// Zombie's freezingTracker: "new ConversionTracker(this, DATA_FROSTBITE_CONVERSION_ID, this::convertsToWhenFreezing,
+// this::getFreezingConversionSound, () -> isInPowderSnow && !isWearingFreezeImmuneWearables(), "FreezingTime", 140,
+// "FrostbiteConversionTime", 300, (converted, level) -> converted.handleAttributes(...))" - of a zombie EntityTypes.FROSTBITE and
+// 1056, of a husk EntityTypes.ZOMBIE and 1041, of a drowned EntityTypes.ZOMBIE and 1058. (convertsWhenFreezing, "return false": a
+// frostbite, a zombie villager, a zombified piglin.)
+constexpr Game::Conversion zombie_freezes(u32 into, u32 sound) {
+    return {.cls = mobs::kClassZombie,
+            .afflicted_for = 140,
+            .converts_for = 300,
+            .into = into,
+            .sound = sound,
+            .data = ed::zombie::kFrostbiteConversion,
+            .shown = cold::kFreezing,
+            .zombie_attributes = true,
+            .afflicted_key = "FreezingTime",
+            .conversion_key = "FrostbiteConversionTime"};
+}
+constexpr Game::Conversion kZombieFreezes = zombie_freezes(entity_type::kFrostbite, 1056);
+constexpr Game::Conversion kHuskFreezes = zombie_freezes(entity_type::kZombie, 1041);
+constexpr Game::Conversion kDrownedFreezes = zombie_freezes(entity_type::kZombie, 1058);
+// Zombie.convertsInWater and convertsWhenFreezing, with what it becomes: null, "return false".
+constexpr const Game::Conversion* drowns_into(u32 type) {
+    return type == entity_type::kZombie      ? &kZombieDrowns
+           : type == entity_type::kHusk      ? &kHuskDrowns
+           : type == entity_type::kFrostbite ? &kFrostbiteDrowns
+                                             : nullptr;
+}
+constexpr const Game::Conversion* freezes_into(u32 type) {
+    return type == entity_type::kZombie    ? &kZombieFreezes
+           : type == entity_type::kHusk    ? &kHuskFreezes
+           : type == entity_type::kDrowned ? &kDrownedFreezes
+                                           : nullptr;
+}
 // Skeleton's freezingTracker: "new ConversionTracker(this, DATA_STRAY_CONVERSION_ID, () -> EntityTypes.STRAY, () -> 1048,
-// () -> isInPowderSnow, "FreezingTime", 140, "StrayConversionTime", 300, null)".
+// () -> isInPowderSnow && !isWearingFreezeImmuneWearables(), "FreezingTime", 140, "StrayConversionTime", 300, null)".
 constexpr Game::Conversion kSkeletonFreezes{.cls = mobs::kClassSkeleton,
                                             .afflicted_for = 140,
                                             .converts_for = 300,
                                             .into = entity_type::kStray,
                                             .sound = 1048,
                                             .data = ed::skeleton::kStrayConversion,
+                                            .shown = cold::kConverting,
                                             .zombie_attributes = false,
                                             .afflicted_key = "FreezingTime",
                                             .conversion_key = "StrayConversionTime"};
+
+// What a tracker counts: which of its class's it is.
+ConversionOwn& counts_of(ai::Mind& m, const Game::Conversion& how) {
+    if (how.cls.number != mobs::kClassZombie.number) return own<ConversionOwn>(m, how.cls);
+    ZombieOwn& z = own<ZombieOwn>(m, how.cls);
+    return how.shown == cold::kFreezing ? z.freezes : z.drowns;
+}
+const ConversionOwn& counts_of(const ai::Mind& m, const Game::Conversion& how) { return counts_of(const_cast<ai::Mind&>(m), how); }
 
 }  // namespace
 
@@ -140,25 +186,17 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
     if (is_a(*m, mobs::kClassZombie)) {
         baby_zombie_loaded(row, (tag.monster & cold::kBabyZombie) != 0);
         set_can_break_doors(row, (tag.monster & cold::kBreaksDoors) != 0);
-        // ConversionTracker.readAdditionalSaveData: "afflictionTime = getIntOr(afflictionTimeTag, 0); conversionTime =
-        // getIntOr(conversionTimeTag, -1); if (conversionTime != -1) startConversion(conversionTime); else
-        // setConverting(false)".
-        // (Of one that never ticks it what its tag says stays, and one told it converts shakes for good.)
-        ConversionOwn& c = own<ConversionOwn>(*m, mobs::kClassZombie);
-        c.affliction = tag.affliction_time;
-        if (tag.conversion_time != -1) c.conversion = tag.conversion_time;
-        ents_.set_monster(row, cold::kConverting, tag.conversion_time != -1, ed::zombie::kDrownedConversion);
+        // "if (convertsInWater()) drowningTracker.readAdditionalSaveData(input); if (convertsWhenFreezing()) freezingTracker...".
+        if (const Conversion* how = drowns_into(m->type)) conversion_loaded(row, *m, *how, tag.affliction_time, tag.conversion_time);
+        if (const Conversion* how = freezes_into(m->type)) conversion_loaded(row, *m, *how, tag.freezing_time, tag.frostbite_time);
         if (is_a(*m, mobs::kClassZombifiedPiglin)) anger_loaded(row, *m, tag);  // ZombifiedPiglin's, behind Zombie's
     } else if (is_a(*m, mobs::kClassCreeper)) {
         CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
         c.max_swell = tag.creeper_fuse, c.radius = tag.creeper_radius;
         if (tag.monster & cold::kPowered) ents_.dirty[row] |= 1u << ed::creeper::kIsPowered;
         if (tag.monster & cold::kIgnited) ents_.dirty[row] |= 1u << ed::creeper::kIsIgnited;
-    } else if (is_a(*m, mobs::kClassSkeleton)) {  // (its freezingTracker, as a husk's drowningTracker above)
-        ConversionOwn& c = own<ConversionOwn>(*m, mobs::kClassSkeleton);
-        c.affliction = tag.affliction_time;
-        if (tag.conversion_time != -1) c.conversion = tag.conversion_time;
-        ents_.set_monster(row, cold::kConverting, tag.conversion_time != -1, ed::skeleton::kStrayConversion);
+    } else if (is_a(*m, mobs::kClassSkeleton)) {
+        conversion_loaded(row, *m, kSkeletonFreezes, tag.affliction_time, tag.conversion_time);
     } else if (is_a(*m, mobs::kClassBogged)) {
         if (tag.monster & cold::kSheared) ents_.dirty[row] |= 1u << ed::bogged::kSheared;
     } else if (is_a(*m, mobs::kClassEnderman)) {
@@ -189,7 +227,9 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
     if (is_a(*m, mobs::kClassZombie)) {
         if (all || (bits & cold::kBabyZombie)) w.put_byte("IsBaby", (bits & cold::kBabyZombie) != 0);
         if (all || (bits & cold::kBreaksDoors)) w.put_byte("CanBreakDoors", (bits & cold::kBreaksDoors) != 0);
-        write_conversion(row, *m, kZombieDrowns, movers_[slot].body.eyes_in_water, w);
+        // "if (convertsInWater()) drowningTracker.addAdditionalSaveData(output); if (convertsWhenFreezing()) freezingTracker...".
+        if (const Conversion* how = drowns_into(m->type)) write_conversion(row, *m, *how, movers_[slot].body.eyes_in_water, w);
+        if (const Conversion* how = freezes_into(m->type)) write_conversion(row, *m, *how, takes_frost(row), w);
         // ZombifiedPiglin.addAdditionalSaveData, behind Zombie's: "addPersistentAngerSaveData(output)".
         if (is_a(*m, mobs::kClassZombifiedPiglin)) write_anger_tag(*m, w, all);
     } else if (is_a(*m, mobs::kClassCreeper)) {
@@ -199,7 +239,7 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
         if (all || o.radius != 3) w.put_byte("ExplosionRadius", o.radius);
         if (all || (bits & cold::kIgnited)) w.put_byte("ignited", (bits & cold::kIgnited) != 0);
     } else if (is_a(*m, mobs::kClassSkeleton)) {
-        write_conversion(row, *m, kSkeletonFreezes, movers_[slot].body.in_powder_snow, w);
+        write_conversion(row, *m, kSkeletonFreezes, takes_frost(row), w);
     } else if (is_a(*m, mobs::kClassBogged)) {  // Bogged.addAdditionalSaveData: "sheared"
         if (all || (bits & cold::kSheared)) w.put_byte("sheared", (bits & cold::kSheared) != 0);
     } else if (is_a(*m, mobs::kClassZoglin)) {  // Zoglin.addAdditionalSaveData: "IsBaby"
@@ -228,7 +268,7 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
     if (UNLIKELY(is_a(m, mobs::kClassCreaking))) creaking_before(row);  // Creaking.tick: whether its heart stands
     // Skeleton.tick: "freezingTracker.tick(); super.tick()" - in powder snow, as its last tick left it.
-    if (is_a(m, mobs::kClassSkeleton) && !conversion_tick(slot, row, m, kSkeletonFreezes, movers_[slot].body.in_powder_snow))
+    if (is_a(m, mobs::kClassSkeleton) && !conversion_tick(slot, row, m, kSkeletonFreezes, takes_frost(row)))
         return false;
     // Enderman.aiStep, before the rest of it: "jumping = false; updatePersistentAnger(level, true)".
     if (UNLIKELY(is_a(m, mobs::kClassEnderman))) {
@@ -248,12 +288,12 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
 
 // ...and behind it. Mob.aiStep: "if (is(EntityTypeTags.BURN_IN_DAYLIGHT)) burnUndead()", then what lies by a mob that may
 // pick it up (`picks`: cold::kPickUpLoot - of any mob, pickup.cpp); Spider.tick:
-// "setClimbing(horizontalCollision)", as this tick's move left that; Zombie.tick: "if (convertsInWater())
-// drowningTracker.tick()", of a zombie and of a husk, its eyes in water as this tick last found them;
+// "setClimbing(horizontalCollision)", as this tick's move left that; Zombie.tick: "if (convertsInWater()) drowningTracker.tick();
+// if (convertsWhenFreezing()) freezingTracker.tick()", its eyes in water and its body in snow as this tick last found them;
 // Endermite.aiStep: its life (mob_mites.cpp); a silverfish that went into a stone is discarded;
 // SnowGolem.aiStep - which is no monster's, and has its water and its own behind Mob's all the same -, and IronGolem's.
 // True: its next tick reads something this one did not - it is not at rest. (A husk that became a zombie is gone, and a zombie
-// that became a drowned: whoever called asks for its slot again.)
+// that became a drowned or a frostbite: whoever called asks for its slot again.)
 bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
     const mobs::Mob& type = mob_of(m);
     // (The tail of LivingEntity.aiStep, before Mob's own: water and rain hurt what is sensitive to them - and what is
@@ -270,9 +310,12 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
     const bool took = UNLIKELY(picks) && ents_.by_slot(slot) != kNone && pick_up_loot(slot);
     if ((type.classes & mobs::kClassSpider) && (row = ents_.by_slot(slot)) != kNone)
         return spider_climbs(row, (ents_.flags[row] & entity::flag::kHorizontalCollision) != 0) || took;
-    if (const bool husk{type.classes & mobs::kClassHusk};
-        (husk || m.type == entity_type::kZombie) && (row = ents_.by_slot(slot)) != kNone)
-        conversion_tick(slot, row, m, husk ? kHuskDrowns : kZombieDrowns, movers_[slot].body.eyes_in_water);
+    if ((type.classes & mobs::kClassZombie) && (row = ents_.by_slot(slot)) != kNone) {
+        if (const Conversion* how = drowns_into(m.type);
+            how && !conversion_tick(slot, row, m, *how, movers_[slot].body.eyes_in_water))
+            return false;
+        if (const Conversion* how = freezes_into(m.type); how && !conversion_tick(slot, row, m, *how, takes_frost(row))) return false;
+    }
     // Endermite.aiStep, behind Monster's: its life - it may be over, and the endermite gone.
     if ((type.classes & mobs::kClassEndermite) && (row = ents_.by_slot(slot)) != kNone) endermite_ages(slot, row, m);
     // SnowGolem.aiStep, behind Mob's: it melts, and leaves snow (mob_snow_golem.cpp).
@@ -489,16 +532,16 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
 // False: it is another now, and gone.
 bool Game::conversion_tick(u32, u32 row, ai::Mind& m, const Conversion& how, bool afflicted) {
     if (dead_or_dying(row) || no_ai(row)) return true;  // "mob.isAlive() && !mob.isNoAi()"
-    ConversionOwn& c = own<ConversionOwn>(m, how.cls);
+    ConversionOwn& c = counts_of(m, how);
     if (!afflicted) {
         c.affliction = -1;
-        ents_.set_monster(row, cold::kConverting, false, how.data);  // setConverting(false)
+        ents_.set_monster(row, how.shown, false, how.data);  // setConverting(false)
         return true;
     }
-    if (!ents_.monster(row, cold::kConverting)) {
+    if (!ents_.monster(row, how.shown)) {
         if ((c.affliction = java_add(c.affliction, 1)) >= how.afflicted_for) {  // startConversion(totalConversionTime)
             c.conversion = how.converts_for;
-            ents_.set_monster(row, cold::kConverting, true, how.data);
+            ents_.set_monster(row, how.shown, true, how.data);
         }
         return true;
     }
@@ -519,9 +562,30 @@ bool Game::conversion_tick(u32, u32 row, ai::Mind& m, const Conversion& how, boo
 // ConversionTracker.addAdditionalSaveData: "putInt(conversionTimeTag, isConverting() ? conversionTime : -1);
 // putInt(afflictionTimeTag, isAfflicted() ? afflictionTime : -1)" - whether it is afflicted as its last tick found it.
 void Game::write_conversion(u32 row, const ai::Mind& m, const Conversion& how, bool afflicted, nbt::Writer& w) const {
-    const ConversionOwn& c = own<ConversionOwn>(m, how.cls);
-    w.put_int(how.conversion_key, ents_.monster(row, cold::kConverting) ? c.conversion : -1);
+    const ConversionOwn& c = counts_of(m, how);
+    w.put_int(how.conversion_key, ents_.monster(row, how.shown) ? c.conversion : -1);
     w.put_int(how.afflicted_key, afflicted ? c.affliction : -1);
+}
+
+// ConversionTracker.readAdditionalSaveData: "afflictionTime = getIntOr(afflictionTimeTag, 0); conversionTime =
+// getIntOr(conversionTimeTag, -1); if (conversionTime != -1) startConversion(conversionTime); else setConverting(false)".
+void Game::conversion_loaded(u32 row, ai::Mind& m, const Conversion& how, i32 affliction, i32 conversion) {
+    ConversionOwn& c = counts_of(m, how);
+    c.affliction = affliction;
+    if (conversion != -1) c.conversion = conversion;
+    ents_.set_monster(row, how.shown, conversion != -1, how.data);
+}
+
+// "isInPowderSnow && !isWearingFreezeImmuneWearables()" - LivingEntity's, over EquipmentSlotGroup.ARMOR -: what the snow makes
+// another of a zombie and of a skeleton. (Not canFreeze: a skeleton never freezes, and the undead are #immune_to_freezing.)
+bool Game::takes_frost(u32 row) const {
+    if (LIKELY(!movers_[ents_.slot[row]].body.in_powder_snow)) return false;
+    namespace eq = item::equip;
+    for (const u32 slot : {eq::kFeet, eq::kLegs, eq::kChest, eq::kHead, eq::kBody})
+        if (const ItemStack& worn = equipment(row, slot);
+            !worn.empty() && gen::tag::has(gen::damage::kFreezeImmuneWearables, worn.item()))
+            return false;
+    return true;
 }
 
 // ---------------------------------------------------------------------------- a creeper

@@ -317,6 +317,7 @@ class Game {
     static constexpr u32 kUpdateAged = kUpdateUnseen | kUpdateSkipContainer;
     static constexpr i32 kUpdateLimit = 512;              // Block.UPDATE_LIMIT: how deep one change's shape updates may nest
     static constexpr u32 kLevelEventDestroyBlock = 2001;  // LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK: `data` is the state
+    static constexpr u32 kLevelEventDestroyBlockUnheard = 2014;  // ...PARTICLES_DESTROY_BLOCK: the same, less the sound
     // Relative: which parts of a teleport its client takes as offsets from where it is.
     static constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64,
                          kRelDeltaZ = 128, kRelRotateDelta = 256;
@@ -1337,8 +1338,9 @@ class Game {
         kShotLargeFireball,     // a ghast's (server/entities/wind_charges.cpp)
         kShotSpit,              // a llama's (server/mobs/mob_llama.cpp)
         kShotWitherSkull,       // a wither's (server/mobs/wither_skulls.cpp)
+        kShotIceBall,           // a frostbite's, and anybody's: a ThrowableBallProjectile, as a snowball is
     };
-    static constexpr u32 kShotKinds = kShotWitherSkull + 1;
+    static constexpr u32 kShotKinds = kShotIceBall + 1;
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
@@ -1488,7 +1490,7 @@ class Game {
     EventSource shot_source(u32 slot);
     void shot_landed(u32 slot, const EventSource& itself, double x, double y, double z);
     void shot_landed_in(u32 slot, proto::BlockPos pos, const EventSource* itself = nullptr);
-    void thrown_hit(u32 slot);
+    void thrown_hit(u32 slot, const double (&at)[3]);
     // ---- what breaks and spills (server/entities/potions.cpp): a splash potion, a lingering one, a bottle o' enchanting.
     // `at`: where it hit; `block`: ...a block, null: `victim`.
     void potion_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
@@ -2267,7 +2269,6 @@ class Game {
     bool without_item_ = false;
     Used name_with_tag(u32 pi, u32 row, u32 hand);
     Used egg_on_mob(u32 pi, u32 row, u32 hand);
-    Used dye_sheep(u32 pi, u32 row, u32 hand);
     // ---- a fight (server/mobs/mobs.cpp: whom a mob is after and how it hits; server/mobs/mob_monsters.cpp: what a
     // monster is beside its goals - the sun, a zombie's young, a creeper's fuse, a spider's wall, a skeleton's bow)
     MobTick tick_of(u32 slot, u32 row, ai::Mind& mind, const phys::Kind& kind);
@@ -2351,6 +2352,8 @@ class Game {
     void zombie_attributes(u32 row, float special, SpawnReason reason);
     bool conversion_tick(u32 slot, u32 row, ai::Mind& mind, const Conversion& how, bool afflicted);
     void write_conversion(u32 row, const ai::Mind& mind, const Conversion& how, bool afflicted, nbt::Writer& w) const;
+    void conversion_loaded(u32 row, ai::Mind& mind, const Conversion& how, i32 affliction, i32 conversion);
+    bool takes_frost(u32 row) const;
     bool baby_zombie(u32 row) const { return ents_.monster(row, entity::cold::kBabyZombie); }
     // Is it the body of a young one now - an AgeableMob below its age of nought, a Zombie whose DATA_BABY_ID says so?
     bool is_small(u32 row, const entity::Cold& cold) const {
@@ -2585,6 +2588,7 @@ class Game {
         i16 creeper_fuse = 30;
         i8 creeper_radius = 3;
         i32 affliction_time = 0, conversion_time = -1;
+        i32 freezing_time = 0, frostbite_time = -1;  // ...and its second tracker's: a zombie's
         // NeutralMob.readPersistentAngerSaveData's: `anger_end_time`, the old `AngerTime`, `angry_at`.
         i64 anger_end = -1;
         i32 anger_time = 0;
@@ -4529,6 +4533,7 @@ class Game {
         i8 creeper_radius = 3;
         // A ConversionTracker's (a zombie's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
         i32 affliction_time = 0, conversion_time = -1;
+        i32 freezing_time = 0, frostbite_time = -1;  // ...and a zombie's other: `FreezingTime`, `FrostbiteConversionTime`
         // What is neutral: NeutralMob's `anger_end_time` (or the old `AngerTime`) and `angry_at`.
         i64 anger_end = -1;
         i32 anger_time = 0;
@@ -4671,6 +4676,10 @@ class Game {
     void pop_resource_from_face(proto::BlockPos pos, u32 face, ItemStack stack);
     void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone) { tell_level_event(type, pos, data, except); }
     u32 tell_level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone);  // ...and how many it was told to
+    // LevelEvent.playParticlesAndSoundDestroyBlock: what breaking `state` looks and sounds like - of a silent one, what it looks like.
+    void destroy_block_event(u32 row, proto::BlockPos pos, world::BlockState state) {
+        level_event(silent(row) ? kLevelEventDestroyBlockUnheard : kLevelEventDestroyBlock, pos, static_cast<i32>(state));
+    }
     void spawn_destroy_particles(proto::BlockPos pos, world::BlockState state);
     void update_neighbors_at(proto::BlockPos pos, u32 source_block);
     void update_neighbour_shapes(world::BlockState state, proto::BlockPos pos, u32 flags, i32 limit);

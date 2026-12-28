@@ -33,7 +33,7 @@ FAMILIES = [
     "shared", "tamable", "fish", "squids", "dolphin", "axolotl", "tadpole", "turtle", "guardians", "drowned", "nautiluses",
     "cubes", "sulfur_cube", "phantom", "bat", "ghasts", "illagers", "vex", "raiders", "wither", "piglins", "warden", "breeze",
     "wolf", "cats", "parrot", "allay", "bee", "fox", "panda", "rabbit", "copper_golem", "merchant", "villager", "villager_brain", "trader",
-    "camel_husk", "giant", "spears",
+    "camel_husk", "giant", "spears", "frostbite",
 ]
 
 

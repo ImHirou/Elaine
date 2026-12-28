@@ -47,13 +47,13 @@ i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
 // "X.create(level(), JOCKEY)", "snapTo(getX(), getY(), getZ(), getYRot(), 0.0f)" and "finalizeSpawn(level, difficulty, reason,
 // null)": one more where the mob in `slot` is, turned as it is or, not `turned`, as it was made (LivingEntity's constructor:
-// "setYRot(random.nextFloat() * (float) (Math.PI * 2))", of its own source: some six degrees at the most). Its slot; kNone: in
-// peace nobody makes a monster, and a full table nobody at all.
+// "setYRot(random.nextFloat() * 360.0f)", of its own source). Its slot; kNone: in peace nobody makes a monster, and a full table
+// nobody at all.
 u32 Game::make_beside(u32 slot, u32 type, SpawnReason reason, bool turned) {
     const u32 row = ents_.by_slot(slot);
     if (row == kNone || !can_spawn(type) || ents_.full()) return kNone;
     const u32 made =
-        summon(type, ents_.x[row], ents_.y[row], ents_.z[row], turned ? ents_.yaw[row] : random_float() * 6.2831855f);
+        summon(type, ents_.x[row], ents_.y[row], ents_.z[row], turned ? ents_.yaw[row] : random_float() * 360.0f);
     finalize_spawn(made, nullptr, reason);
     return ents_.by_slot(made) == kNone ? kNone : made;
 }

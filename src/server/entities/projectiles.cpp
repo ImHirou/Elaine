@@ -88,6 +88,7 @@ u8 Game::shot_kind(u32 type) {
         case entity_type::kLlamaSpit: return kShotSpit;
         case entity_type::kFireball: return kShotLargeFireball;
         case entity_type::kWitherSkull: return kShotWitherSkull;
+        case entity_type::kIceBall: return kShotIceBall;
         default: return kNoShot;
     }
 }
@@ -115,10 +116,11 @@ ItemStack Game::default_shot_item(u8 kind) {
                                      0,
                                      gen::item::kFireCharge,
                                      0,
-                                     0};
+                                     0,
+                                     gen::item::kIceBall};
     static_assert(std::size(kItems) == kShotKinds && kShotBullet == 6 && kShotDragonFireball == 11 && kShotRocket == 12 &&
                   kShotTrident == 13 && kShotEye == 16 && kShotHook == 17 && kShotLargeFireball == 18 && kShotSpit == 19 &&
-                  kShotWitherSkull == 20);
+                  kShotWitherSkull == 20 && kShotIceBall == 21);
     // (a ShulkerBullet is no item's, nor is a DragonFireball, a wind charge, a hook, spit, a WitherSkull)
     if (!has_item(kind)) return {};
     return ItemStack(kItems[kind], 1);
@@ -980,16 +982,25 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
             experience_bottle_hit(slot, at, nullptr);
         return false;
     }
-    // Snowball / ThrownEgg / ThrownEnderpearl.onHitEntity: "entity.hurt(damageSources().thrown(this, getOwner()), 0)"
-    // - a snowball three points to a blaze.
+    // ThrownEgg / ThrownEnderpearl.onHitEntity: "entity.hurt(damageSources().thrown(this, getOwner()), 0)"; and
+    // ThrowableBallProjectile's: "wasHurt = entity.hurtServer(serverLevel, source, (float) damage); if (wasHurt && damage > 0 &&
+    // entity instanceof LivingEntity mob) EnchantmentHelper.doPostAttackEffectsWithItemSource(serverLevel, mob, source,
+    // getWeaponItem())" - the stack it is shown as -, where getDamage is 3 of a snowball to a blaze, and of a ball of ice
+    // "Mth.ceil(Math.clamp(pow * 1.3f, 0.0f, 2.1474836E9f))", by how fast it is.
     const u32 owner = shot_owner(slot);
     entity::DamageSource source;
     source.type = dmg::kThrown;
     source.direct = slot;
     source.cause = owner == kNone ? entity::kNoEntity : ents_.slot[owner];
-    hurt_part(row, shots_[slot].met_part, source, kind == kShotSnowball && ents_.type[row] == entity_type::kBlaze ? 3.0f : 0.0f);
+    float damage = kind == kShotSnowball && ents_.type[row] == entity_type::kBlaze ? 3.0f : 0.0f;
+    const u32 self = ents_.by_slot(slot);
+    if (kind == kShotIceBall) damage = hit::ice_ball_damage(ents_.vx[self], ents_.vy[self], ents_.vz[self]);
+    const u32 part = shots_[slot].met_part;
+    const ItemStack thrown = damage > 0.0f ? ents_.item[self] : ItemStack();
+    if (hurt_part(row, part, source, damage) && damage > 0.0f && part == kNone)
+        post_attack_effects(target, source, &thrown, Enchants::kShotItem);
     shot_landed(slot, itself, at[0], at[1], at[2]);
-    if (is_shot(slot)) thrown_hit(slot);
+    if (is_shot(slot)) thrown_hit(slot, {at[0], at[1], at[2]});
     return false;
 }
 
@@ -1128,7 +1139,7 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     if (kind == kShotDragonFireball) return dragon_fireball_hit(slot, 0);
     if (kind == kShotSpit) return remove_shot(slot);  // LlamaSpit.onHitBlock
     if (kind == kShotExperienceBottle) return experience_bottle_hit(slot, hit.at, &hit);
-    thrown_hit(slot);
+    thrown_hit(slot, hit.at);
 }
 
 // Projectile.mayInteract: a player's where that one may (Level.mayInteract: within the world border), and nobody's, always; of
@@ -1254,15 +1265,18 @@ void Game::amethyst_chimes(BlockPos pos) {
                0.5f + random_float() * 1.2f);
 }
 
-// Snowball.onHit, and what an egg and a pearl share with it: it breaks - seen by whoever sees it, entity event 3
-// (a pearl's burst is its client's own) - and is gone.
-void Game::thrown_hit(u32 slot) {
+// ThrowableBallProjectile.onHit, and what an egg and a pearl share with it: it breaks - seen by whoever sees it, entity event 3
+// (a pearl's burst is its client's own), and heard of a ball of ice that is not silent (getHitSound), where it hit - and is gone.
+void Game::thrown_hit(u32 slot, const double (&at)[3]) {
     const u8 kind = shots_[slot].kind;
     if (kind == kShotEgg) egg_hit(slot);
     if (kind == kShotPearl) pearl_hit(slot);
     // (A chick, an endermite, a hit: entities were made, and rows moved.)
     if (!is_shot(slot)) return;
     if (kind != kShotPearl) entity_event(ents_.by_slot(slot), kEventHit);
+    if (kind == kShotIceBall && !silent(ents_.by_slot(slot)))
+        play_sound(gen::sound::kEntityIceBallBreak, cb::Sound::kSourceNeutral, at[0], at[1], at[2], 0.5f,
+                   0.4f / (random_float() * 0.4f + 0.8f));
     remove_shot(slot);
 }
 

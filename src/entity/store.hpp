@@ -219,7 +219,7 @@ inline constexpr u16 kSleeping = 16384;       // LivingEntity.SLEEPING_POS_ID is
 // (canBreakDoors: Game::set_can_break_doors); a creeper that is charged (DATA_IS_POWERED), lit by a hand
 // (DATA_IS_IGNITED) and swelling (DATA_SWELL_DIR is 1, not -1); a spider at a wall (Spider.DATA_FLAGS_ID's bit 1);
 // a zombie or a skeleton that is becoming another (ConversionTracker.isConverting: DATA_DROWNED_CONVERSION_ID,
-// DATA_STRAY_CONVERSION_ID - a client shakes it); a bogged that is shorn (Bogged.DATA_SHEARED) and a snow golem whose
+// DATA_STRAY_CONVERSION_ID - a client shakes it), and a zombie that the frost makes another (DATA_FROSTBITE_CONVERSION_ID); a bogged that is shorn (Bogged.DATA_SHEARED) and a snow golem whose
 // pumpkin is off (SnowGolem.DATA_PUMPKIN_ID without its bit 16: kSheared too, though it is no monster); an enderman that is
 // after somebody (Enderman.DATA_CREEPY: its jaw is open) and one that was stared at (DATA_STARED_AT: a client that is
 // told both plays the stare); a blaze that is charged (Blaze.DATA_FLAGS_ID's bit 1: its client shows it burning); a
@@ -228,7 +228,7 @@ inline constexpr u16 kSleeping = 16384;       // LivingEntity.SLEEPING_POS_ID is
 // (Hoglin.DATA_IMMUNE_TO_ZOMBIFICATION: an animal's too - the client of one that does shakes it by this and the place).
 inline constexpr u16 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowered = 8, kIgnited = 16, kSwelling = 32,
                      kClimbing = 64, kConverting = 128, kSheared = 256, kCreepy = 512, kStaredAt = 1024, kCharged = 2048,
-                     kStanding = 4096, kPlayerCreated = 8192, kImmuneToZombification = 16384;
+                     kStanding = 4096, kPlayerCreated = 8192, kImmuneToZombification = 16384, kFreezing = 32768;
 }  // namespace cold
 // Cold::horse, as AbstractHorse.DATA_ID_FLAGS has it: tamed, bred by a player, grazing, on its hind legs, its mouth open.
 namespace horse {
