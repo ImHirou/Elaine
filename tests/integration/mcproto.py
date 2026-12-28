@@ -3071,14 +3071,17 @@ def pack_degrees(angle: float) -> int:
 
 def direction_from_rotation(pitch: float, yaw: float) -> tuple[float, float, float]:
     """Vec3.directionFromRotation(xRot, yRot) - Entity.getForward - to the bit: in float arithmetic, off Mth's table of
-    65536 sines ("(float) Math.sin(i / 10430.378350470453)")."""
+    65536 sines ("(float) Math.sin(i / 10430.378350470453)", and 0, 1, 0, -1 at the quarters), the nearest one."""
     import math
     f32 = lambda v: struct.unpack(">f", struct.pack(">f", v))[0]  # noqa: E731
     steps = 10430.378350470453
-    sin = lambda v, on=0.0: f32(math.sin((int(v * steps + on) & 65535) / steps))  # noqa: E731    ((long) cuts, & 65535 wraps)
+    quarters = {0: 0.0, 16384: 1.0, 32768: 0.0, 49152: -1.0}
+    at = lambda i: quarters.get(i & 65535, f32(math.sin((i & 65535) / steps)))  # noqa: E731
+    sin = lambda v: (-1.0 if v < 0 else 1.0) * at(int(abs(v) * steps + 0.5))  # noqa: E731    (int() cuts, as (long) does)
+    cos = lambda v: at(int(abs(v) * steps + 16384.0 + 0.5))  # noqa: E731
     about, up = f32(f32(-f32(yaw) * f32(0.017453292)) - f32(3.1415927)), f32(-f32(pitch) * f32(0.017453292))
-    flat = -sin(up, 16384.0)    # (Mth.cos: the sine a quarter of the table further)
-    return f32(sin(about) * flat), sin(up), f32(sin(about, 16384.0) * flat)
+    flat = -cos(up)
+    return f32(sin(about) * flat), sin(up), f32(cos(about) * flat)
 
 
 def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
