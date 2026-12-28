@@ -120,7 +120,8 @@ python3 tools/mcgen/mcgen.py data blocks '^minecraft:oak_stairs$'   # a fact tha
 python3 tools/mcgen/mcgen.py worldgen_packs                # what vanilla makes of worlds out of data packs, written down for the unit tests
                                                            # (it runs Mojang's code: ask first)
 python3 tools/vanilla/compare.py records_probe -k tall_ --pack tools/vanilla/packs/tall   # a probe with a data pack in both servers' worlds;
-                                                           # `terrain_probe --pack=<folder or .zip>`: a pack's ground
+                                                           # `terrain_probe --pack=<folder or .zip>`: a pack's ground;
+                                                           # `--height=<lowest>:<how high>`: the game's own, in a world as high as that
 python3 tools/mcgen/roadmap.py                             # after porting a block class, adding a command or moving an area: docs/blocks-roadmap.md, site/data.js, site/areas.js, README.md's Roadmap, site/roadmap.html's lists (--check: stale?)
 ```
 

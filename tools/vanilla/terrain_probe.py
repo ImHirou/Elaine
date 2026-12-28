@@ -8,6 +8,7 @@
     tools/vanilla/compare.py terrain_probe       # all three
     ... --dimension=the_nether | the_end         # (each of the three steps) that level instead of the overworld
     ... --pack=DIR | ZIP                         # (the first two; repeatable) a data pack that lies in the world: compare.py's --pack
+    ... --height=MIN_Y:HEIGHT[:MIN_Y:HEIGHT]     # (the first two) that level as high as this, and its noise as high as that (or as the level)
 
 The unit tests hold every step of the generator to vanilla's own classes, called one by one
 (`mcgen.py worldgen golden`). This holds the whole of it to a vanilla *server*: the chunks a
@@ -34,8 +35,11 @@ cached jar, Java 25, `--world terrain-probe`: server.properties stays as it is),
 few places far apart, and stops the server. The world is removed and made anew every time.
 
 With `--pack` the world has those data packs beneath that one, which then is every biome of theirs as well: their ground, their caves
-and where their biomes lie, and nothing that stands on it. (A pack whose dimensions are of another height than the game's is none for
-this probe: it reads what the game's are.)
+and where their biomes lie, and nothing that stands on it. How high the level is, is what the last of them says of its dimension type.
+
+With `--height` it has one more, made of the jar's own files like that of the biomes: the level's dimension type and its noise settings
+with other heights in them. So the game's own terrain is compared where it lies in the middle of a higher world, and where its functions
+are asked at heights at which no world of the game asks them.
 
 `ours` asks the generator itself, not a server: build/<preset>/terrain_dump, a few lines over
 src/worldgen that write a chunk as the steps of `terrain` leave it (tools/vanilla/terrain_dump.cpp;
@@ -83,7 +87,7 @@ BARE = ("terrain", "features", "initialize_light", "light", "spawn")
 MIN_Y, SECTIONS = -64, 24
 # --dimension=the_nether | the_end: that level instead - its name, its generator here (terrain_dump's
 # WORLDGEN_PRESET), and where its sections begin and how many it has (its dimension type).
-PACKS: list[Path] = []      # --pack=...: the lowest first
+PACKS: list[Path] = []      # --pack=...: the lowest first; behind them that of --height
 DIMENSION = "overworld"
 DIMENSIONS = {"overworld": (None, -64, 24), "the_nether": ("nether", 0, 16), "the_end": ("end", 0, 16)}
 
@@ -98,9 +102,9 @@ def named(tag: dict) -> bytes:
 PACK = "no-features"
 
 
-def biomes_of_pack(pack: Path, data: int) -> dict:
-    """The files of a data pack that are biomes, by their names: those of its overlays for this version lie over its own (PackMetadataSection,
-    OverlayMetadataSection). Read, and nothing else: a pack is a stranger's."""
+def files_of_pack(pack: Path, data: int, kind: str) -> dict:
+    """The files of a data pack that are of this kind (`worldgen/biome`), by their names: those of its overlays for this version lie over its own
+    (PackMetadataSection, OverlayMetadataSection). Read, and nothing else: a pack is a stranger's."""
     archive = zipfile.ZipFile(pack) if pack.is_file() else None
     names = archive.namelist() if archive else [p.relative_to(pack).as_posix() for p in pack.rglob("*") if p.is_file()]
     read = archive.read if archive else (lambda name: (pack / name).read_bytes())
@@ -120,20 +124,52 @@ def biomes_of_pack(pack: Path, data: int) -> dict:
     out = {}
     for root in lie:
         for name in names:
-            if name.startswith(root + "data/") and "/worldgen/biome/" in name and name.endswith(".json"):
+            if name.startswith(root + "data/") and f"/{kind}/" in name and name.endswith(".json"):
                 out[name[len(root):]] = json.loads(read(name))
     return out
+
+
+def jar_and_format() -> tuple[zipfile.ZipFile, int]:
+    jar = zipfile.ZipFile(ROOT / ".cache" / "mc" / mc.META["version"] / "server-inner.jar")
+    return jar, json.loads(jar.read("version.json"))["pack_version"]["data_major"]
+
+
+def write_height_pack(path: Path, dimension: str, level: tuple[int, int], noise: tuple[int, int]) -> None:
+    """The jar's own dimension type and noise settings of this dimension, with these heights. Made of the jar every time, inside .cache, and gone with
+    the world."""
+    jar, data = jar_and_format()
+    kind = f"data/minecraft/dimension_type/{dimension}.json"
+    settings = f"data/minecraft/worldgen/noise_settings/{DIMENSIONS[dimension][0] or dimension}.json"
+    for name, says in ((kind, {"min_y": level[0], "height": level[1]}), (settings, {"noise": {"min_y": noise[0], "height": noise[1]}})):
+        its = json.loads(jar.read(name))
+        for key, value in says.items():
+            its[key] = {**its[key], **value} if isinstance(value, dict) else value
+        if "logical_height" in its:
+            its["logical_height"] = min(its["logical_height"], its["height"])
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text(json.dumps(its))
+    (path / "pack.mcmeta").write_text(json.dumps({"pack": {"description": "terrain_probe.py: another height", "min_format": data, "max_format": data}}))
+
+
+def level_of(packs: list[Path], dimension: str) -> tuple[int, int]:
+    """The lowest block of this level and how many sections it has: what the last of the packs says that says anything of its type."""
+    _, min_y, sections = DIMENSIONS[dimension]
+    data = jar_and_format()[1]
+    for pack in packs:
+        its = files_of_pack(pack, data, "dimension_type").get(f"data/minecraft/dimension_type/{dimension}.json")
+        if its:
+            min_y, sections = its["min_y"], its["height"] // 16
+    return min_y, sections
 
 
 def write_pack(path: Path, beneath: list[Path] = ()) -> int:
     """A data pack of the jar's own biomes and of those of the packs beneath it, each without its features. Made of the jar every time,
     inside .cache, and gone with the world."""
-    jar = zipfile.ZipFile(ROOT / ".cache" / "mc" / mc.META["version"] / "server-inner.jar")
-    data = json.loads(jar.read("version.json"))["pack_version"]["data_major"]
+    jar, data = jar_and_format()
     prefix = "data/minecraft/worldgen/biome/"
     biomes = {n: json.loads(jar.read(n)) for n in jar.namelist() if n.startswith(prefix) and n.endswith(".json")}
     for pack in beneath:
-        biomes |= biomes_of_pack(pack, data)
+        biomes |= files_of_pack(pack, data, "worldgen/biome")
     for name, biome in biomes.items():
         biome["features"] = []
         target = path / name
@@ -272,7 +308,8 @@ def read_chunk(tag: dict, states: States, biome_ids: dict) -> dict | None:
     out["blocks"] = base64.b64encode(zlib.compress(bytes(blocks), 1)).decode()
     for kind in ("WORLD_SURFACE_WG", "OCEAN_FLOOR_WG"):
         packed = tag.get("Heightmaps", {}).get(kind)
-        out[kind] = [MIN_Y + v for v in unpack(packed, 9, 256)] if packed is not None else None
+        bits = (SECTIONS * 16).bit_length()     # ("Mth.ceillog2(chunk.getHeight() + 1)")
+        out[kind] = [MIN_Y + v for v in unpack(packed, bits, 256)] if packed is not None else None
     marks = []
     for index, of in enumerate(tag.get("PostProcessing", [])):
         marks += [index << 12 | (int(m) & 0xFFF) for m in of]
@@ -295,7 +332,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
             for cx, cz in STOPS:
                 v.cmd(f"execute in minecraft:{DIMENSION} run tp {bot.name} {cx * 16 + 8} 200 {cz * 16 + 8}")
                 # Until the chunks of the view have come and nothing more does.
-                seen, quiet, end = set(), 0, time.time() + 60
+                seen, quiet, end = set(), 0, time.time() + 60 * max(1, SECTIONS // 24)
                 while time.time() < end and (quiet < 15 or len(seen) < 25):
                     got = [mc.Reader(data) for name, data in raw_pump(bot, 0.2) if name == "level_chunk_with_light"]
                     near = {(x, z) for x, z in ((r.i32(), r.i32()) for r in got) if max(abs(x - cx), abs(z - cz)) <= 2}
@@ -319,7 +356,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
                 chunk = read_chunk(tag, states, biome_ids)
                 if chunk:
                     chunks[f"{int(tag['xPos'])},{int(tag['zPos'])}"] = chunk
-        Path(out).write_text(json.dumps({"seed": seed, "biomes": list(biome_ids), "chunks": chunks}))
+        Path(out).write_text(json.dumps({"seed": seed, "min_y": MIN_Y, "sections": SECTIONS, "biomes": list(biome_ids), "chunks": chunks}))
         print(f"vanilla saved {sum(statuses.values())} chunks: " + ", ".join(f"{n} {s.removeprefix('minecraft:')}" for s, n in sorted(statuses.items())))
         print(f"{len(chunks)} with biomes, {sum(1 for c in chunks.values() if c['status'] in BARE)} with terrain nothing has run in -> {out}")
     finally:
@@ -379,7 +416,9 @@ def read_ours(path: str) -> tuple[int, list, dict]:
 # ----------------------------------------------------------------------------- diff
 
 def diff(a_path: str, b_path: str) -> int:
+    global MIN_Y, SECTIONS
     theirs = json.loads(Path(a_path).read_text())
+    MIN_Y, SECTIONS = theirs["min_y"], theirs["sections"]
     seed, our_names, ours = read_ours(b_path)
     if theirs["seed"] != seed:
         raise SystemExit(f"two seeds: {theirs['seed']} and {seed}")
@@ -405,7 +444,7 @@ def diff(a_path: str, b_path: str) -> int:
             biome_differ += len(hard)
             failed += 1
             i = hard[0]
-            print(f"chunk {key} ({a['status']}): {len(hard)} biome cells differ, first: section {i // 64 - 4} cell {i % 64}: "
+            print(f"chunk {key} ({a['status']}): {len(hard)} biome cells differ, first: section {i // 64 + (MIN_Y >> 4)} cell {i % 64}: "
                   f"vanilla {names[a['biomes'][i]]}, ours {our_names[b['biomes'][i]]}")
         if a["status"] not in BARE:
             continue
@@ -445,11 +484,23 @@ def main() -> int:
     DIMENSION = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--dimension=")), DIMENSION)
     if DIMENSION not in DIMENSIONS:
         raise SystemExit(f"--dimension={DIMENSION}: one of {', '.join(DIMENSIONS)}")
-    _, MIN_Y, SECTIONS = DIMENSIONS[DIMENSION]
-    if len(args) >= 2 and args[0] == "vanilla":
-        record_vanilla(args[1], seed, args[2] if len(args) > 2 else None)   # (compare.py names the bot)
-    elif len(args) >= 3 and args[0] == "ours":
-        record_ours(args[1], args[2], seed)
+    height = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--height=")), None)
+    if len(args) >= 2 and args[0] in ("vanilla", "ours"):
+        with tempfile.TemporaryDirectory(dir=ROOT / ".cache", prefix="terrain-height-") as made:
+            if height:
+                its = [int(v) for v in height.split(":")]
+                if len(its) not in (2, 4):
+                    raise SystemExit(f"--height={height}: MIN_Y:HEIGHT, or that and as much for the noise")
+                write_height_pack(Path(made) / "height", DIMENSION, (its[0], its[1]), (its[-2], its[-1]))
+                PACKS.append(Path(made) / "height")
+            MIN_Y, SECTIONS = level_of(PACKS, DIMENSION)
+            if args[0] == "vanilla":
+                record_vanilla(args[1], seed, args[2] if len(args) > 2 else None)   # (compare.py names the bot)
+            elif len(args) >= 3:
+                record_ours(args[1], args[2], seed)
+            else:
+                print(__doc__)
+                return 2
     elif len(args) >= 3 and args[0] == "diff":
         return diff(args[1], args[2])
     else:

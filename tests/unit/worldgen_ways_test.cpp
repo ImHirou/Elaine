@@ -627,7 +627,7 @@ TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
     std::mt19937 random(9);
     const auto quick = std::make_unique<Terrain>(), plain = std::make_unique<Terrain>();
     const auto area = std::make_unique<TerrainArea>();
-    std::vector<u16> own(Terrain::kMaxSections * 64);
+    std::vector<u16> own(world::kMaxSections * 64);
     for (u32 preset = 0; preset < settings::preset::kCount; ++preset) {
         const NoiseWorld world(kSeed, preset);
         Sampler climate(world.noises()), sampler(world.noises());

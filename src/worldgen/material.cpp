@@ -800,9 +800,10 @@ namespace {
 class Depths {
   public:
     // `levels`: of each column (x + z * 16) the height its surface was built down to; `left`: what was left of it over that, a
-    // bit a block by row (y * 16 + z, from the lowest block up), of the rows from y = `left_from` to `left_to`.
+    // bit a block by row (y * 16 + z, from the lowest block up), of the rows from y = `left_from` to `left_to`; `held`: room for
+    // as many rows as the chunk has.
     Depths(const NoiseWorld& world, NoiseChunk& chunk, const Rules& rules, const ZoomedBiomes& biomes, ChunkVeins& veins,
-           const i32* levels, const u16* left, i32 left_from, i32 left_to, Terrain& terrain)
+           const i32* levels, const u16* left, i32 left_from, i32 left_to, u16* held, Terrain& terrain)
         : world_(world),
           chunk_(chunk),
           rules_(rules),
@@ -812,7 +813,8 @@ class Depths {
           left_(left),
           left_from_(left_from),
           left_to_(left_to),
-          top_(left_to + 1) {
+          top_(left_to + 1),
+          held_(held) {
         for (u32 c = 0; c < 256; ++c) {
             levels_[c] = static_cast<i16>(std::clamp(levels[c], terrain.min_y, terrain.max_y() + 1));
             top_ = std::max(top_, i32{levels_[c]});
@@ -974,7 +976,7 @@ class Depths {
     alignas(32) i16 levels_[256];
     i32 top_;               // the first height over all of it
     u16* asked_ = nullptr;  // by row (y * 16 + z), once there are any: the blocks that were asked one by one
-    u16 held_[Terrain::kMaxSections * 256];
+    u16* const held_;
 };
 
 }  // namespace
@@ -1026,9 +1028,13 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
     }
 
     // What of the surface's stone lies too far in to be anything but what the depths are, left to them.
-    u16 left[Terrain::kMaxSections * 256];
+    // (A word a row, and as much again for Depths.)
+    Scratch& scratch = sampler.scratch();
+    const Scratch::Mark mark = scratch.mark();
+    const usize rows = usize{terrain.sections} * 256;
+    u16* const left = in_bulk ? reinterpret_cast<u16*>(scratch.take(static_cast<u32>(rows))) : nullptr;
     i32 left_from = std::numeric_limits<i32>::max(), left_to = std::numeric_limits<i32>::min();
-    if (in_bulk) std::memset(left, 0, static_cast<usize>(terrain.sections) * 256 * sizeof(u16));
+    if (in_bulk) std::memset(left, 0, rows * sizeof(u16));
     const auto of_the_depths = [&](u16 biome) { return in_bulk && rules.inner[biome] == plain && rules.under[biome] == plain; };
 
     // Further in than any biome around counts: whether all of that is left to them whatever its biome; and of a surface that goes
@@ -1135,8 +1141,9 @@ void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
         }
     }
     if (in_bulk)
-        Depths(world, chunk, rules, biomes, *veins, lowest, left, left_from, left_to, terrain)
+        Depths(world, chunk, rules, biomes, *veins, lowest, left, left_from, left_to, left + rows, terrain)
             .build(rules.rules[static_cast<usize>(plain)], others, static_cast<u16>(plain));
+    scratch.release(mark);
 }
 
 namespace {

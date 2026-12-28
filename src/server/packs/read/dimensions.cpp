@@ -38,10 +38,6 @@ constexpr std::string_view kDimension = "dimension", kType = "dimension_type", k
 constexpr u32 kOwn = static_cast<u32>(std::size(kOwnDimensions));
 constexpr i32 kYSize = (1 << 12) - 32;  // DimensionType.Y_SIZE
 
-std::string from_to(const dim::Type& type) {
-    return "from " + std::to_string(type.min_y) + " to " + std::to_string(type.min_y + type.height);
-}
-
 }  // namespace
 
 std::span<const DimensionRow> dimensions_of(const Once& made) {
@@ -119,16 +115,6 @@ void read_flat_settings(const Reading& r, Once& made, Record& in, world::FlatSet
 
 const dim::Type& Stems::type_of(u32 type) const { return so_far(out_, dim::kTypes)[type]; }
 
-// How high terrain may be here, so far. (docs/data-packs-design.md, W7: this goes when the generator's own memory is as tall.)
-bool Stems::made_so_high(u32 type, std::string& why) const {
-    if (!kept_) return true;
-    const dim::Type& its = type_of(type);
-    if (its.height <= wg::kMaxLevelHeight) return true;
-    why = "A dimension of terrain that lies " + from_to(its) + ": this server makes terrain of " +
-          std::to_string(wg::kMaxLevelHeight) + " blocks from the bottom to the top at the most, so far";
-    return false;
-}
-
 // (What makes its chunks is the world's to say, and whatever that is asks the preset of the dimension's number for its heights:
 // NoiseSettings.clampToHeightAccessor, which may leave out of the settings what lay in the world as it was.)
 bool Stems::stays(u32 at, std::string& why) const {
@@ -137,7 +123,7 @@ bool Stems::stays(u32 at, std::string& why) const {
         const dim::Type& its = type_of(type);
         const wg::Preset& own = wg::jar::kPresets[at];
         if (its.min_y == own.level_min_y && its.height == own.level_height) return true;
-        return made_so_high(type, why) && Generators::of(r_, out_).in_another_level(at, its.min_y, its.height, why);
+        return Generators::of(r_, out_).in_another_level(at, its.min_y, its.height, why);
     }
     // (A filter has taken it: a world that is made of nothing.)
     why = "Unbound values in registry ResourceKey[minecraft:root / minecraft:dimension_type]: [" +
@@ -161,7 +147,6 @@ void Stems::noise(Record& generator, u32 at, DimensionRow& row) {
     const u32 settings = made.settings(generator, "settings");
     if (settings == Generators::kNone || !made.sources.source(generator, "biome_source", preset)) return;
     const dim::Type& type = type_of(row.type);
-    if (std::string why; !made_so_high(row.type, why)) return void(generator.no(std::move(why)));
     if (std::string why; !made.preset(settings, type.min_y, type.height, preset, why)) return void(generator.no(std::move(why)));
     row.generator = DimensionRow::kNoise;
     row.sea_level = preset.sea_level;

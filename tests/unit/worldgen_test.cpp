@@ -835,7 +835,7 @@ TEST(Worldgen, GeneratorHandsAWorkerItsChunk) {
         build_surface(world, chunk, *grid, *terrain);
         CarverBiomes carver_biomes{uncached, overworld()};
         carve(world, chunk, carver_biomes, *mask, *terrain);
-        for (const u16 state : terrain->blocks) want_blocks = fnv(want_blocks, state);
+        for (u32 i = 0; i < kSections * 4096; ++i) want_blocks = fnv(want_blocks, terrain->blocks[i]);
     }
 
     NoiseGenerator generator(seed);

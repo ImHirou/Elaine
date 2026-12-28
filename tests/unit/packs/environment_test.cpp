@@ -541,9 +541,8 @@ TEST_F(PackNumbers, WhatIsWrongOfAnEnvironment) {
         {"x/dimension_type/a.json=" + type_of(",\"timelines\":\"x:none\""),
          "Failed to get element x:none from registry minecraft:timeline"},
         {"minecraft/dimension_type/overworld_caves.json=" + type_of("", "576"), ""},  // (no dimension's)
-        {"minecraft/dimension_type/overworld.json=" + type_of("", "576"),
-         "minecraft:overworld: A dimension of terrain that lies from -64 to 512: this server makes terrain of 384 blocks from "
-         "the bottom to the top at the most, so far"},
+        {"minecraft/dimension_type/overworld.json=" + type_of("", "576"), ""},        // (as high as any may be)
+        {"minecraft/dimension_type/overworld.json=" + type_of("", "4064", "-2032"), ""},
     };
     for (const auto& [file, why] : kWrong) {
         put("a", {file});

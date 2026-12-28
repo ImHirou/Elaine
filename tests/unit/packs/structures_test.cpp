@@ -6,7 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -831,9 +831,10 @@ TEST_F(PackTemplatesOfAWorld, ManyJigsawsAreSortedAtOnce) {
     read({"template_pool/p=" + pool_of(of_template("x:many")), "structure/a=" + jigsaw_file()},
          {"x/structure/many.nbt=" + file_of(many)});
     ASSERT_EQ(wrong, Strings{});
-    const auto began = std::chrono::steady_clock::now();
+    // (Of the processor's time, for other programs run beside this one. By insertion it was minutes.)
+    const std::clock_t began = std::clock();
     EXPECT_EQ(pieces("x:a").size(), 1u);
-    EXPECT_LT(std::chrono::steady_clock::now() - began, std::chrono::seconds(30));
+    EXPECT_LT(std::clock() - began, 30 * CLOCKS_PER_SEC);
 }
 
 // The jar's own code places a pack's template of that name, and the world's own `generated/` is ahead of every pack.

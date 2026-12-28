@@ -2,7 +2,7 @@
 
 What it takes that everything a data pack of 26.3 may hold works on this server - and that a server without one stays as fast, as small and as quick to start as it is.
 
-**What is built of it: all sixteen packages of part 6, but for terrain more than 384 blocks high (the last of W4 and W7).** How it works is said in `docs/conventions/data-packs.md`, `world-generation.md`, `dimensions.md` and `time.md`, which have the last word. Here is why it is so, and what was counted and measured
+**What is built of it: all sixteen packages of part 6.** How it works is said in `docs/conventions/data-packs.md`, `world-generation.md`, `dimensions.md` and `time.md`, which have the last word. Here is why it is so, and what was counted and measured
 for it. Where parts 2 to 6 speak of what is to come they say what was planned on 2026-12-26.
 
 How to read it. `item/recipes.cpp:299` is a place in our code as it was on 2026-12-26, below `src/` (`mobs/`, `blocks/`, `entities/`, `items/`, `commands/`, `records/`, `save/`, `login/` and `game.*` are in `src/server/`): the lines have moved, the names hold longer. `packs:`, `engine:`, `loot:`, `land:`,
@@ -130,7 +130,7 @@ None of it is told to a client but `worldgen/biome` (climate, effects, attribute
 | `noise_settings` (7), `noise` (64), `density_function` (55) | `wg::`, 102 reads in 11 files; a row of `kPresets` is all of a dimension's noise (`worldgen/terrain.hpp:33-78`) | 18 caches (`kCacheCells`: `density.hpp`, `cells.hpp`), 8 interpolated functions (`CellPlans::kMostInputs`), 2 ore veins (`CellPlans::kVeins`: with more a preset goes the plain way). (Noises, trees and rules have none since W0) | 11 / 9, 10 / 4, 10 / 6 (1245) |
 | `material_rule` (42), `material_condition` (8) | `material.cpp` | as above | 5, 1 (68) |
 | `carver` (4) | `kCarvers`, one list a preset: "every biome of a preset has the same" (`carver.cpp:289`) | that | 7 (37) |
-| `multi_noise_biome_source_parameter_list` (2) | `kClimate[8024]`: `climate.cpp` alone, 20 reads | `kMaxLevelHeight` 384 (`climate.cpp:414`) | 2 |
+| `multi_noise_biome_source_parameter_list` (2) | `kClimate[8024]`: `climate.cpp` alone, 20 reads | `kMaxLevelHeight` 384 (`climate.cpp:414`; gone with W7) | 2 |
 | `world_preset` (7), `flat_level_generator_preset` (9) | what `level-type` may be (`save/world_setup.cpp:36-60`) | two of them | 1, 0 |
 | `dimension` (0) | `server/dimensions.hpp:46-57`, `kDimensionCount` 53 times, `kDimensions[` 52 times | 4.6 | 7 (10) |
 
@@ -497,7 +497,7 @@ incendium): that part is worth more than new dimensions, and needs none of what 
 
 ### 4.7 Height
 
-`Chunk` is made for 24 sections (`world/chunk.hpp:18`), a mask of sections has 32 bits (`:261`), the pool has one size (`world/dimension.hpp:380`). A type of more than 384 blocks stops the start until W7, which builds two ways: masks of 64 bits, less a section of light above and one below, for up to **62 sections, 992 blocks**; and for what is taller, to
+`Chunk` is made for 24 sections (`world/chunk.hpp:18`), a mask of sections has 32 bits (`:261`), the pool has one size (`world/dimension.hpp:380`). A type of more than 384 blocks stopped the start until W7, which built two ways: masks of 64 bits, less a section of light above and one below, for up to **62 sections, 992 blocks**; and for what is taller, to
 vanilla's 4064, masks of four words. Which of the two a dimension goes is asked once a dimension. The arrays by section go to the end of the chunk, as long as the dimension needs; each dimension's pool has its size. The three as they are must not grow by a byte that a tick reads: that is measured with `bench` before and after.
 
 ---
@@ -669,7 +669,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - *Owns.* `worldgen/{feature,tree,shape,survive,props}.*`, `mobs/spawning.cpp`, `spawn_rules.cpp`, `packs/read/{features,placed,providers,biomes}.cpp`. *Reads.*
   `FeatureSorter`, `levelgen.feature.*`, `levelgen.placement.*`, `BiomeGenerationSettings`, `MobSpawnSettings`. *Compared by.* `feature_probe.py` with a pack.
 
-**W4 Noise** · built (`docs/conventions/data-packs.md`, "Worlds of noise"), but for terrain more than 384 blocks high
+**W4 Noise** · built (`docs/conventions/data-packs.md`, "Worlds of noise")
 - *Scope.* The compiler (4.3) with the samplers the jar does not use; noises, settings, routers, material rules and conditions, carvers by biome, the biome sources, the
   climate's tree (`Climate.RTree`), spawn targets; wider plans until most packs are on the quick way.
 - *Owns.* `worldgen/{density,cells,noise,material,climate,carver,terrain}.*`, a new `worldgen/compile.*`, `packs/read/{density,noise,settings,rules,carvers,sources}.cpp`.
@@ -691,7 +691,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
 - It has read `dimension_type/` as well, which was W5's: the attributes begin there. (A type's height came with W7, dimensions of a pack's types with W5.)
 - With it came what nobody had: numbers with a name that items name (`packs::Loot::own_numbers`), the feature `trade_rebalance`, and respawn anchors that work.
 
-**W7 Height** · built (`docs/conventions/dimensions.md`, "How high one is"), but for terrain
+**W7 Height** · built (`docs/conventions/dimensions.md`, "How high one is")
 - 4.7. *Owns.* `world/chunk.hpp`, `chunk*.cpp`, `light*.cpp`, `section.cpp`, `gen_chunk.*`. 30 uses of `kMaxSections` in 16 files, the masks, heightmaps of 9 bits
   (`world/dimension.cpp:26-35`: 10 from 512 blocks on), the light's queue. *Done when.* `bench` of light, chunk and tick within noise; a client in a world of 576 blocks
   digs at the top and at the bottom; `terrain_probe.py` and a light probe there, against vanilla.

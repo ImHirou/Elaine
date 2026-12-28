@@ -46,7 +46,6 @@ class Stems {
     void noise(Record& generator, u32 at, DimensionRow& row);
     void without_noise(u32 at, DimensionRow& row);
     void has_preset(u32 at, DimensionRow& row, const proto::gen::worldgen::Preset& preset);
-    bool made_so_high(u32 type, std::string& why) const;
     const proto::gen::dimension::Type& type_of(u32 type) const;
 
     const Reading& r_;

@@ -15,9 +15,9 @@ def _tall_pack(world: str, min_y: int, height: int) -> None:
                               "x/dimension/tower.json": _worlds_flat([(1, "bedrock"), (20, "stone"), (1, "grass_block")], "minecraft:plains", "x:tall")})
 
 
-def _tall_join(w: _PacksWorld) -> tuple:
+def _tall_join(w: _PacksWorld, **args) -> tuple:
     """(Something runs, falls or grows here at any moment, the light of it with it.)"""
-    a = w.start().client()
+    a = w.start(**args).client()
     a.ignore = {"light_update"}
     joined = join(a, "Alice")
     a.send("player_loaded")
@@ -226,3 +226,87 @@ def tall_what_grows_asks_for_the_biome():
                 assert sum(b in grown for b in has) > 10, (height, ground, set(has))
                 assert said_one(a, f"place feature minecraft:freeze_top_layer 8 {ground + 1} 8")["translate"] == "commands.place.feature.success"
             a.close()
+
+
+@test(heavy=True)
+def tall_terrain_goes_from_the_bottom_to_the_top():
+    """Dimensions whose noise is as high as they are, of 576 blocks and of 4064: ground from the lowest layer to a surface far above where an ordinary world
+    ends, a pack's rules at both ends of it, hollows where its carver digs - a thousand blocks and more over the bottom -, and what grows on top, or the
+    snow that lies there. After a restart it is what it was."""
+    bedrock, stone, grass, dirt = (mc.BLOCK[k] for k in ("kBedrock", "kStone", "kGrassBlock", "kDirt"))
+    for low, height, top in ((-64, 576, 420), (-2032, 4064, 1900)):
+        hills = {"type": "add", "left": _noise_slope(top), "right": {"type": "noise", "noise": "x:hills", "xz_scale": 1.0, "y_scale": 0.0}}
+        rule = {"type": "sequence", "sequence": [_noise_if(NOISE_LOWEST, _noise_block("bedrock")), _noise_if(NOISE_ON_TOP, _noise_block("grass_block"))]}
+        digs = {**NOISE_NEVER, "probability": 1.0, "count": 6, "thickness": 4.0,
+                "y": {"type": "uniform", "min_inclusive": {"absolute": top - 300}, "max_inclusive": {"absolute": top - 250}}}
+        files = {**NOISE_WHOLE, "minecraft/worldgen/carver/cave.json": digs, "x/worldgen/noise/hills.json": {"base_octave": -5, "octave_count": 2, "base_amplitude": 0.08},
+                 "x/dimension_type/high.json": _tall_type(low, height),
+                 "x/dimension/hills.json": _worlds_noise("x:high", {**_noise_settings(hills, rule), "noise": {"min_y": low, "height": height}},
+                                                         {"type": "minecraft:fixed", "biome": "minecraft:plains"})}
+        with _PacksWorld() as w:
+            _ground_pack(w.path, "p", files)
+            a, _ = _tall_join(w, level_seed=20261123, generate_structures="false")   # (a trial chamber is hollow as well)
+            a.heights["x:hills"] = (low, height // 16)
+            cross_over(a, f"execute in x:hills run tp @s 8.5 {top + 30} 8.5")
+            near = _noise_near(a, (8, 0, 8))
+            tops, hollow, kinds, seen = set(), 0, set(), {}
+            for cx, cz in near:
+                for x, z in ((cx * 16 + 1, cz * 16 + 3), (cx * 16 + 9, cz * 16 + 12)):
+                    column = seen[x, z] = _noise_column(a, x, z, low, low + height - 1)
+                    ground = max(i for i, state in enumerate(column) if state in (grass, grass - 1, dirt))    # (under snow; a tree's)
+                    tops.add(low + ground)
+                    assert column[0] == bedrock and column.count(stone) > (top - low) // 2, (x, z, column[:3], column[ground - 3:ground + 2])
+                    # (A tunnel is 112 blocks long at the most, whichever way it goes, and some ten wide.)
+                    open_at = [low + i for i, state in enumerate(column[:ground]) if state == AIR]
+                    assert not open_at or top - 440 < min(open_at) and max(open_at) < top - 120, (x, z, low + ground, min(open_at), max(open_at))
+                    hollow += len(open_at)
+                    assert column[top + 60 - low:] == [AIR] * (height - (top + 60 - low)), (x, z)
+                kinds |= {a.block_at((x, y, z)) for x in range(cx * 16, cx * 16 + 16, 2) for z in range(cz * 16, cz * 16 + 16, 2) for y in range(top - 20, top + 24)}
+            assert len(tops) > 3 and top - 20 < min(tops) and max(tops) < top + 20, tops
+            assert hollow > 10, "the carver has dug"
+            # (At y 1900 it is so cold that it snows on plains: what is on top there is decorated by its height.)
+            assert kinds & ({mc.BLOCK["kSnow"]} if top > 1000 else {mc.BLOCK["kShortGrass"], mc.BLOCK["kDandelion"], mc.BLOCK["kPoppy"]}), kinds
+            assert said_one(a, f"execute positioned 8 {low} 8 positioned over world_surface if entity @s[distance=..80]") == \
+                tr("commands.execute.conditional.pass_count", 1), "the surface is under her"
+            a.close()
+            w.stop()
+
+            a, joined = _tall_join(w)
+            assert joined["login"]["dimension"] == "x:hills" and "cannot be read" not in w.srv.read_log()
+            a.heights["x:hills"] = (low, height // 16)
+            _noise_near(a, (8, 0, 8))
+            for (x, z), column in seen.items():
+                now = _noise_column(a, x, z, low, top - 20)
+                assert now == column[:len(now)], (x, z)
+            a.close()
+
+
+@test(heavy=True)
+def tall_the_games_own_terrain_lies_in_a_higher_world_as_ever():
+    """A pack that says nothing but that the overworld goes up to 2032 (as one that people play with does): from -64 to 319 every block of it is what it is
+    without the pack, what grows there too, and over that is room to build in."""
+    seen = []
+    for height in (384, 2096):
+        with _PacksWorld() as w:
+            files = {} if height == 384 else {"minecraft/dimension_type/overworld.json": {**_tall_type(-64, height), "logical_height": 384}}
+            if files:
+                _ground_pack(w.path, "p", files)
+            srv = w.start(**NOISE_TERRAIN)
+            srv.console("tick freeze")
+            srv.typed()
+            a = srv.client()
+            a.ignore = {"light_update"}
+            a.heights["minecraft:overworld"] = (-64, height // 16)
+            at = tuple(math.floor(v) for v in join(a, "Alice")["teleport"]["pos"])
+            a.send("player_loaded")
+            hears(4, a)
+            seen.append((at, [a.block_at((cx * 16 + dx, y, cz * 16 + dz)) for cx, cz in _noise_near(a, at) for dx in range(0, 16, 3) for dz in range(0, 16, 3)
+                              for y in range(-64, 320)]))
+            if files:
+                make_op(srv, a, "Alice")
+                run_command(a, f"setblock {at[0]} 2031 {at[2]} glowstone")
+                assert a.block_at((at[0], 2031, at[2])) == mc.BLOCK["kGlowstone"] and a.block_at((at[0], 1000, at[2])) == AIR
+            a.close()
+    assert seen[0][0] == seen[1][0], (seen[0][0], seen[1][0])
+    assert seen[0][1] == seen[1][1], sum(p != q for p, q in zip(seen[0][1], seen[1][1]))
+    assert len(set(seen[0][1])) > 8, "it is terrain"

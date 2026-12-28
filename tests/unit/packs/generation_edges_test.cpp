@@ -4,6 +4,7 @@
 // quick ways.
 #include "../worldgen_twins.hpp"
 #include "generation_worlds.hpp"
+#include "worldgen/generator.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -399,4 +400,68 @@ TEST_F(GenerationEdges, ChoicesOneInTheOtherAreNotTheSquareOfThem) {
     // (Four times nine hundred: five seconds, where the plain way takes a fifth of one.)
     const double plain = seconds_of(as_vanilla);
     EXPECT_LT(seconds_of(world), 10 * plain + 1);
+}
+
+// A world may be ten times as high as the jar's, and its noise as high as that: a chunk of it is made in more pieces, and is the
+// one that vanilla's way makes, from the lowest of its blocks to the highest and whoever makes it.
+TEST_F(GenerationEdges, AWorldMayBeAsHighAsAny) {
+    constexpr i32 kLowest = -2032, kHeight = 4064;
+    constexpr u32 kSections = kHeight / 16;
+    Edge high{"as high as any"};
+    high.its.noise = R"({"min_y":-2032,"height":4064})";
+    high.its.density =
+        of_two("add", cells(of_two("add", noise("cave_cheese"), slope(kLowest, kLowest + kHeight - 1, 1.5, -1.5))), kBeard);
+    high.its.level = "300";
+    high.its.aquifers =
+        aquifers(noise("aquifer_barrier"), noise("aquifer_fluid_level_floodedness"), noise("aquifer_fluid_level_spread"), "300");
+    high.its.rule = in_turn({where(kOverTheLevel, "dirt"), where(below(-1800, -1700), "deepslate"), vein("tuff")});
+    high.bent = true, high.chunks = 2;
+    // (And one whose noise ends in the middle of it, with pillars over that.)
+    Edge within = high;
+    within.what = "a noise within a higher world";
+    within.its.noise = R"({"min_y":-512,"height":1024})";
+    within.its.source = R"({"type":"fixed","biome":"eroded_badlands"})", within.its.level = "600";
+    hold({high, within}, kLowest, kHeight);
+
+    Worlds worlds(*this, {});
+    std::string why;
+    const u32 preset = worlds.add(high.its.json(), kLowest, kHeight, why);
+    ASSERT_NE(preset, ~0u) << why;
+    worlds.put();
+    using namespace worldgen;
+    NoiseGenerator generator(77, {}, preset);
+    ASSERT_TRUE(generator.world().quick()) << generator.world().not_quick();
+    const NoiseWorld as_vanilla(77, preset, true);
+    Sampler sampler(as_vanilla.noises()), climate(as_vanilla.noises()), uncached(as_vanilla.noises(), false);
+    const auto terrain = std::make_unique<Terrain>();
+    const auto grid = std::make_unique<BiomeGrid>();
+    const auto mask = std::make_unique<CarvingMask>();
+    std::vector<u16> own(kSections * 64);
+    for (const i32 cx : {3, -700}) {
+        const std::unique_ptr<world::GenChunk> room(world::GenChunk::make(kSections));
+        world::GenChunk& made = *room;
+        generator.make_base(cx, 5, world::GenAround{}, made);
+        ASSERT_EQ(made.sections_count, kSections);
+        sampler.reset(), climate.reset(), uncached.reset();
+        terrain->begin(as_vanilla, cx, 5);
+        fill_biome_grid(climate, as_vanilla.generation(), cx, 5, kLowest, kSections, *grid, own.data());
+        NoiseChunk chunk(as_vanilla, sampler, cx, 5);
+        fill_from_noise(chunk, *terrain);
+        build_surface(as_vanilla, chunk, *grid, *terrain);
+        CarverBiomes biomes{uncached, as_vanilla.generation()};
+        carve(as_vanilla, chunk, biomes, *mask, *terrain);
+        u32 stone = 0, filled = 0;
+        for (u32 si = 0; si < kSections; ++si) {
+            u32 differ = 0;
+            for (u32 i = 0; i < 4096; ++i) {
+                const u16 block = terrain->blocks[si * 4096 + i];
+                differ += made.sections[si].get(i) != block, stone += block == terrain->blocks[0], filled += block != world::kAir;
+            }
+            ASSERT_EQ(differ, 0u) << "section " << si << " of chunk " << cx;
+            for (u32 i = 0; i < 64; ++i) ASSERT_EQ(made.cells[si * 64 + i], own[si * 64 + i]) << si;
+        }
+        EXPECT_GT(stone, 50'000u);  // (as the lowest of all, and what lies on that)
+        EXPECT_GT(filled, stone);
+        EXPECT_LT(filled, kSections * 4096 - 100'000u);
+    }
 }
