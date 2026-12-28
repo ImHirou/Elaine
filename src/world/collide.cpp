@@ -1110,35 +1110,6 @@ bool clip_hits(const Dimension& w, const double from[3], const double to[3]) {
     return clip_impl(w, from, to, [&](BlockState s, i32 x, i32 y, i32 z) { return collision_boxes_now(w, s, x, y, z, own); });
 }
 
-bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const double to[3], FallsThrough portals) {
-    // Asked every tick of everything that falls fast, and there is next to never such a block
-    // near: the sections the line passes through say so without a block being read.
-    if (!(w.holds(floor_i(std::min(from[0], to[0])) - 1, floor_i(std::min(from[1], to[1])) - 1,
-                  floor_i(std::min(from[2], to[2])) - 1, floor_i(std::max(from[0], to[0])) + 1,
-                  floor_i(std::max(from[1], to[1])) + 1, floor_i(std::max(from[2], to[2])) + 1) &
-          (Dimension::kFallBlocks | Dimension::kFluids |
-           (portals == FallsThrough::kPortals ? 0 : Dimension::kEntityBlocks))))  // (a portal is told who is in it)
-        return false;
-    namespace blk = proto::gen::block;
-    const auto portal = [&](BlockState s) {
-        const u32 block = block_of(s);
-        return block == block_of(blk::kEndPortal) || block == block_of(blk::kEndGateway) ||
-               (portals == FallsThrough::kNone && block == block_of(blk::kNetherPortal));
-    };
-    // ClipContext.Fluid.WATER: the water of a cell is hit too, as high as it stands in it. (Vanilla
-    // keeps the shape of a fluid state as it was first asked for - FlowingFluid.getShape, a map by
-    // state - so whether a cell under more water counts as full there depends on what was asked
-    // before; here it is what the cell is.)
-    Box water{{0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}};
-    return clip_impl(w, from, to, [&](BlockState s, i32 x, i32 y, i32 z) {
-        if (physics::kTagged[s] & physics::kFallResetting) return std::span<const Box>(kFullBlock, 1u);
-        if (UNLIKELY(portals != FallsThrough::kPortals) && portal(s)) return std::span<const Box>(kFullBlock, 1u);
-        if (!holds_water(s)) return std::span<const Box>();
-        water.max[1] = static_cast<double>(fluid_height(w, fluid_of(s), x, y, z));
-        return std::span<const Box>(&water, 1u);
-    });
-}
-
 // ---------------------------------------------------------------------------- explosions
 
 // WitherBoss.canDestroy: "!state.isAir() && !state.is(BlockTags.WITHER_IMMUNE)".

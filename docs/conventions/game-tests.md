@@ -74,6 +74,9 @@ is asked once, at the head of each packet's handler (`Game::game_master`: an ope
 | `server/tests/word.hpp` | `TestsWord`, `Shared`'s: where the run is, which tests failed |
 | `server/commands/test.*` | `/test`, but for `export` and what is like it: vanilla has those in an IDE alone |
 
+**What a pattern means is asked when the line runs**: one that means no test is `argument.resource_selector.not_found`, without a place. A test that is `manual_only` runs where only such are meant, and is
+left out where any that is not is meant beside it (`server/commands/test.cpp`). `rotationSteps` is 0 to 3.
+
 **There is one run in the server** (`GameTestTicker.SINGLETON`), and it is one object, in one game at a time: `Game::tests_` of the dimension whose batch is under way. Whoever begins one
 stops the one there is, wherever it is. When the next batch is another dimension's the run goes there, by a call where lines of commands are run (`command-execution.md`, "The floor"): `TestRunner::tick`
 stands there, behind the players and ahead of the chunks, which is where vanilla has it. A game without one asks a pointer a loop.

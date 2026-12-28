@@ -539,7 +539,7 @@ def a_spear_finds_a_sulfur_cube_that_is_lit(srv: Server):
         _sulfur(a, (x, y, z + 3), "stone", f"Size:1,NoAI:1b,Tags:[ball],Invulnerable:1b{more}")
         settle(a, ticks=30)
         mark = len(a.sounds)
-        a.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
+        a.send("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
         settle(a)
         assert bool([s for s in a.sounds[mark:] if s[0] == mc.SOUND["kItemSpearHit"]]) == found, (more, a.sounds[mark:])
         _sulfur_gone(a)

@@ -102,7 +102,7 @@ def structures_of_a_pack_stand_where_their_set_puts_them():
         # ...and where somebody has one placed, twice: the first time a worker reads its templates ahead of the line.
         for _ in range(2):
             assert _structures_told(a, f"place structure x:own {x} 0 {z}")["translate"] == "commands.place.structure.success"
-        assert _structures_located(a, "x:none") == failure(tr("commands.locate.structure.invalid", "x:none"))
+        assert not_there(a, "locate structure x:none", "x:none", "minecraft:worldgen/structure")
         offered = str(suggestions(a, "/locate structure x:"))
         assert "x:tops" in offered and "x:hay" in offered and "x:own" in offered and "minecraft:x:" not in offered, offered
         log = w.srv.read_log()
@@ -115,7 +115,8 @@ def structures_of_a_pack_go_with_it():
     of the game's away: it is the structures that are there which start, each time, and the world is nobody's (a world that was made with
     a pack was one that no server started without)."""
     def asked(a: Client, *names: str) -> list[bool]:
-        return [_structures_located(a, name) != failure(tr("commands.locate.structure.invalid", name)) for name in names]
+        return [failure(tr("argument.resource.not_found", name, "minecraft:worldgen/structure")) not in run_command(a, "locate structure " + name)["said"]
+                for name in names]
 
     with _PacksWorld() as w:
         there = os.path.join(w.path, "datapacks", "p")

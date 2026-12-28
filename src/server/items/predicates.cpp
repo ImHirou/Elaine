@@ -1009,8 +1009,8 @@ constexpr std::string_view kFlagNames[] = {"is_on_ground", "is_on_fire", "is_sne
 constexpr std::string_view kInputs[] = {"forward", "backward", "left", "right", "jump", "sneak", "sprint"};
 constexpr std::string_view kModes[] = {"survival", "creative", "adventure", "spectator"};  // GameType, by id
 constexpr std::pair<std::string_view, u8> kWorn[] = {
-    {"head", equip::kHead}, {"chest", equip::kChest},       {"legs", equip::kLegs},      {"feet", equip::kFeet},
-    {"body", equip::kBody}, {"mainhand", equip::kMainhand}, {"offhand", equip::kOffhand}};
+    {"head", equip::kHead}, {"chest", equip::kChest},   {"legs", equip::kLegs},         {"feet", equip::kFeet},
+    {"body", equip::kBody}, {"saddle", equip::kSaddle}, {"mainhand", equip::kMainhand}, {"offhand", equip::kOffhand}};
 // The registry the statistics of a StatType are of, by its id (minecraft:custom_stat's names are the generated ones).
 constexpr std::string_view kStatsOf[stat::gen::kTypeCount] = {"minecraft:block",       "minecraft:item",        "minecraft:item",
                                                               "minecraft:item",        "minecraft:item",        "minecraft:item",

@@ -236,10 +236,19 @@ void local_position(const double (&from)[3], float yaw, float pitch, const Coord
     const double u[3] = {static_cast<double>(y_cos * up_cos), static_cast<double>(up_sin), static_cast<double>(y_sin * up_cos)};
     const double l[3] = {-(f[1] * u[2] - f[2] * u[1]), -(f[2] * u[0] - f[0] * u[2]), -(f[0] * u[1] - f[1] * u[0])};
     const double left = c.c[0].value, up = c.c[1].value, forwards = c.c[2].value;
+    if (c.flat) {  // LocalCoordinates.XZ.apply: ahead is where it is turned, however high it looks; left is
+                   // "forwards.cross(UP).scale(-1)"
+        const double ahead_x = static_cast<double>(y_cos), ahead_z = static_cast<double>(y_sin);
+        out[0] = from[0] + (ahead_x * forwards + ahead_z * left);
+        out[1] = from[1];
+        out[2] = from[2] + (ahead_z * forwards - ahead_x * left);
+        return;
+    }
     for (u32 a = 0; a < 3; ++a) out[a] = from[a] + (f[a] * forwards + u[a] * up + l[a] * left);
 }
 
-// BlockPosArgument.parse, Vec3Argument.parse, Vec2Argument.parse, RotationArgument.parse
+// Coordinates.parseXYZ (BlockPosArgument, Vec3Argument) and parseXZ (Vec2Argument, ColumnPosArgument); RotationArgument.parse,
+// which knows no "^".
 bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinates& out, Error& err) {
     Reader r{line, cursor};
     const u32 start = r.at;
@@ -248,7 +257,8 @@ bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinate
     const std::string_view incomplete = type == Type::kRotation ? "argument.rotation.incomplete"
                                         : two                   ? "argument.pos2d.incomplete"
                                                                 : "argument.pos3d.incomplete";
-    out.local = !two && r.can_read() && r.peek() == '^';
+    out.local = type != Type::kRotation && r.can_read() && r.peek() == '^';
+    out.flat = out.local && two;
     if (two && !r.can_read()) {
         err = here(r, tr(incomplete));
         return false;
@@ -269,9 +279,10 @@ bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinate
                                                   : world_double(r, type != Type::kVec3Exact && (i != 1 || two), out.c[i], err);
         if (!ok) return false;
     }
-    if (type == Type::kVec2 || type == Type::kColumnPos) {  // "new WorldCoordinates(x, new WorldCoordinate(true, 0.0), z)"
+    if (type == Type::kVec2 ||
+        type == Type::kColumnPos) {  // "new WorldCoordinates(x, UNUSED, z)", "new LocalCoordinates.XZ(left, forwards)"
         out.c[2] = out.c[1];
-        out.c[1].relative = true, out.c[1].value = 0.0;
+        out.c[1].relative = true, out.c[1].value = 0.0;  // (nobody asks how high)
     }
     cursor = r.at;
     return true;

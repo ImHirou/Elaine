@@ -98,7 +98,7 @@ LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_s
           "set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
           "respawn", "set_entity_motion", "change_difficulty", "update_mob_effect", "remove_mob_effect", "animate",
           "set_experience", "set_default_spawn_position", "set_cursor_item", "swing_animation", "player_rotation", "transfer",
-          "set_chunk_cache_center", "container_set_content", "player_info_remove", "forget_level_chunk", "explode",
+          "set_chunk_cache_center", "container_set_content", "player_info_remove", "forget_level_chunk", "explode", "add_entity_motion",
           "boss_event"}
 # What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
 # client reads of what it sees. A vanilla server tells every viewer all of them: of another's
@@ -3238,20 +3238,22 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 
 # ----------------------------------------------------------------------------- the command tree
 
-def _argument_names() -> dict[int, str]:
-    """minecraft:command_argument_type by id, from Mojang's registries report."""
+def _registry_names(registry: str) -> dict[int, str]:
+    """The entries of a registry by id, from Mojang's registries report."""
     report = sorted((ROOT / ".cache" / "mc").glob("*/reports/registries.json"))
     if not report:
         sys.exit("command_probe: reports/registries.json is missing (mcgen.py reports)")
-    entries = json.loads(report[-1].read_text())["minecraft:command_argument_type"]["entries"]
+    entries = json.loads(report[-1].read_text())[registry]["entries"]
     return {e["protocol_id"]: name for name, e in entries.items()}
 
 
 def parse_tree(r: mc.Reader) -> dict:
     """ClientboundCommandsPacket with every argument type of vanilla (the test client's
     parse_commands reads the ones this server names). The properties per type are those of the
-    ArgumentTypeInfo classes in net.minecraft.commands.synchronization and .arguments."""
-    names = _argument_names()
+    TYPE of each class of net.minecraft.commands.arguments (SerializableArgumentTypes), and who completes a node is
+    a type of net.minecraft.commands.suggestions (SerializableSuggestionTypes)."""
+    names = _registry_names("minecraft:command_argument_type")
+    suggestions, contexts = _registry_names("minecraft:command_suggestion_type"), _registry_names("minecraft:context_key_set")
     nodes = []
     for _ in range(r.varint()):
         flags = r.u8()
@@ -3264,28 +3266,32 @@ def parse_tree(r: mc.Reader) -> dict:
         if flags & 3 == 2:
             parser = names[r.varint()]
             props = {}
-            if parser in ("brigadier:float", "brigadier:double", "brigadier:integer", "brigadier:long"):
-                bounds = r.u8()
-                read = {"brigadier:float": r.f32, "brigadier:double": r.f64, "brigadier:integer": r.i32, "brigadier:long": r.i64}[parser]
+            if parser in ("minecraft:float", "minecraft:double", "minecraft:integer", "minecraft:long", "minecraft:time"):
+                bounds = r.u8()     # (MinMaxBounds.Bounds.createStreamCodec)
+                read = {"float": r.f32, "double": r.f64, "integer": r.i32, "long": r.i64, "time": r.i32}[parser.split(":")[1]]
                 if bounds & 1:
                     props["min"] = read()
                 if bounds & 2:
                     props["max"] = read()
-            elif parser == "brigadier:string":
-                props["type"] = ("word", "phrase", "greedy")[r.varint()]
             elif parser == "minecraft:entity":
                 mask = r.u8()
                 props = {"amount": "single" if mask & 1 else "multiple", "type": "players" if mask & 2 else "entities"}
             elif parser == "minecraft:score_holder":
-                props["amount"] = "multiple" if r.u8() & 1 else "single"
-            elif parser == "minecraft:time":
-                props["min"] = r.i32()
-            elif parser in ("minecraft:resource_or_tag", "minecraft:resource_or_tag_key", "minecraft:resource",
-                            "minecraft:resource_key", "minecraft:resource_selector"):
+                props["amount"] = "multiple" if r.bool() else "single"
+            elif parser in ("minecraft:vec2", "minecraft:vec3"):
+                props["center"] = r.bool()
+            elif parser == "minecraft:pattern":
+                props = {"pattern": r.str(), "error": r.nbt() if r.bool() else None}
+            elif parser in ("minecraft:resource_or_tag", "minecraft:resource", "minecraft:resource_selector"):
                 props["registry"] = r.str()
+            elif parser in ("minecraft:loot_table", "minecraft:loot_predicate", "minecraft:loot_modifier", "minecraft:slot_source",
+                            "minecraft:context_int_provider", "minecraft:context_float_provider"):
+                props["context"] = contexts[r.varint()]     # (ValidatableArgument.codecWithValidation)
             node["parser"], node["properties"] = parser, props
             if flags & 16:
-                node["suggestions"] = r.str()
+                node["suggestions"] = suggestions[r.varint()]
+                if node["suggestions"] == "minecraft:literal":
+                    node["suggestions"] = ["literal", *(r.str() for _ in range(r.varint()))]
         nodes.append(node)
     root = nodes[r.varint()]
     r.done()
@@ -3496,14 +3502,16 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
     if name == "player_combat_end":
         return [(name, "(how long is not compared)")], []
     if name == "respawn":
-        # CommonPlayerSpawnInfo, then what is kept. The seed's hash is each world's own.
-        kind, dimension, _seed = r.varint(), r.str(), r.i64()
-        mode, before, debug, flat = r.varint(), r.varint() - 1, r.bool(), r.bool()
+        # CommonPlayerSpawnInfo, then what is kept.
+        kind, dimension = r.varint(), r.str()
+        mode, before, flat = r.varint(), r.varint() - 1, r.bool()
         died = (r.str(), rel(mc.unpack_block_pos(r.u64()))) if r.bool() else None
         cooldown, sea, kept = r.varint(), r.varint(), r.u8()
         r.done()
-        return [(name, f"dimension type {kind} {dimension} mode {mode} before {before} debug {debug} flat {flat} died at {died} "
+        return [(name, f"dimension type {kind} {dimension} mode {mode} before {before} flat {flat} died at {died} "
                        f"portal {cooldown} sea {sea} kept {kept}")], []
+    if name == "add_entity_motion":     # ...and what a blast throws whom it is told by
+        return [(name, f"{whose(r.varint())}: {tuple(round(v, 4) for v in mc.read_lp_vec3(r))}")], []
     if name == "set_entity_motion":
         # A player's, which a hit sends (Entity.markHurt) and a blow changes. A mob's is how it
         # falls and what it is pushed by, and an item's how it was thrown: physics_probe.py's.
@@ -3646,12 +3654,11 @@ def _bed_rule_rows(name: str, hexdata: str, st: dict, origin, blocks: dict):
         blocks.update(near)
         return [], []
     if name == "explode":
-        centre, radius, _count = rel((r.f64(), r.f64(), r.f64())), r.f32(), r.i32()
-        knocked = tuple(round(v, 6) for v in (r.f64(), r.f64(), r.f64())) if r.bool() else None
-        particle, sound = r.varint(), r.varint() - 1
-        shown = [(r.varint(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
-        return [(name, f"at {centre} radius {radius} knockback {knocked} particle {particle} sound {sound} "
-                       f"block particles {shown} heard {r.bool()} (how many blocks it reached: drawn)")], []
+        e = mc.read_explosion(r)
+        return [(name, f"at {rel(e['center'])} radius {e['radius']} particle {e['particle']} sound {e['sound']} "
+                       f"block particles {e['block_particles']} (how many blocks it reached: drawn)")], []
+    if name == "add_entity_motion":     # (what a blast throws whom it is told by)
+        return [(name, f"by {(r.varint(), tuple(round(v, 4) for v in mc.read_lp_vec3(r)))[1]}")], []
     if name == "level_event":       # (elsewhere: what the terrain of vanilla's nether does by itself)
         kind, at = r.i32(), rel(mc.unpack_block_pos(r.u64()))
         return ([(name, f"{kind} at {at} data {r.i32()} global {r.bool()}")] if at is not None else []), []
@@ -3707,12 +3714,12 @@ def _dimension_rows(name: str, hexdata: str, st: dict, bots: set, origin):
     if name == "system_chat" and st["step"] in OWN_WORDS:
         return [("  (not compared)", "a vanilla server's answer, and this server's refusal in its own words")], []
     if name == "respawn":
-        kind, dimension, _seed = r.varint(), r.str(), r.i64()      # (the seed's hash is each world's own)
-        mode, before, debug, flat = r.varint(), r.varint() - 1, r.bool(), r.bool()
+        kind, dimension = r.varint(), r.str()
+        mode, before, flat = r.varint(), r.varint() - 1, r.bool()
         died = (r.str(), mc.unpack_block_pos(r.u64())) if r.bool() else None
         cooldown, sea, kept = r.varint(), r.varint(), r.u8()
         r.done()
-        return [(name, f"dimension type {kind} {dimension} mode {mode} before {before} debug {debug} flat {flat} died at {died} "
+        return [(name, f"dimension type {kind} {dimension} mode {mode} before {before} flat {flat} died at {died} "
                        f"portal {cooldown} sea {sea} kept {kept}")], []
     if name == "change_difficulty":
         return [(name, f"{r.varint()} locked {r.bool()}")], []
@@ -3979,6 +3986,9 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                         value["with"][1].get("translate") == "commands.tick.sprint.report":
                     rows.append((name, f"{key} {_plain(value['with'][0])} commands.tick.sprint.report (how fast is each server's own)"))
                     continue
+                if key == "commands.tick.sprint.report":    # (26.4: who ends a sprint is told by itself)
+                    rows.append((name, f"{key} (how fast is each server's own)"))
+                    continue
                 if key == "commands.attribute.modifier.value.get.success" and value["with"][0] == "minecraft:random_spawn_bonus":
                     # What Mob.finalizeSpawn drew for this mob: each server's own (here it is made of the mob's UUID).
                     rows.append((name, f"{key} {value['with'][0]} of {mc.snbt(value['with'][1])}: <drawn>"))
@@ -4146,7 +4156,7 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
             elif name == "player_rotation":
                 rows.append((name, f"yaw {r.f32()!r} {'by' if r.bool() else 'to'}, pitch {r.f32()!r} {'by' if r.bool() else 'to'}"))
             elif name == "transfer":
-                rows.append((name, f"to {r.str()!r} port {r.varint()}"))
+                rows.append((name, f"to {r.str()!r} port {r.varint()} with {dict((r.str(), r.str()) for _ in range(r.varint()))}"))
             elif name == "swing_animation":
                 if st.get("section") != "entities":
                     continue     # (a bot's own swings elsewhere are swing_probe.py's)

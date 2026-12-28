@@ -84,6 +84,7 @@ Lists of_this_version() {
     put(l, "custom_stat", gen::stats::kCustomNames);
     DCHECK(l.of.size() == kKinds);
     for (const reg::Registry& r : kJar) {
+        if (&r == &kJar[reg::dimension::kRegistry]) continue;  // (the three are the program's own, and no file of the jar's)
         if (r.names)
             put(l, folder(r), std::span(r.names, r.jar));
         else if (&r == &kJar[reg::worldgen_structure::kRegistry])
@@ -171,6 +172,7 @@ u64 sum(const Lists& lists) {
 struct Making {
     static void fill(Numbers::Table& t, u32 count, auto&& now) {
         t.count = count;
+        t.number.clear();
         bool same = true;
         for (u32 i = 0; i < count; ++i) same &= now(i) == i;
         if (same) return;
@@ -184,8 +186,10 @@ struct Making {
     static Numbers numbers(i32 version, const Lists& lists) {
         Numbers n;
         n.version_ = version;
-        for (u32 r = 0; r < reg::kRegistries; ++r)
-            n.data_[r].count = kJar[r].jar;  // (of one without names no file has a number, but of the structures)
+        for (u32 r = 0; r < reg::kRegistries; ++r) {
+            n.data_[r].count = kJar[r].jar;
+            if (!kJar[r].names) n.data_[r].number.assign(kJar[r].jar, Numbers::kNone);  // (but the structures: below)
+        }
         for (u32 k = 0; k < lists.of.size(); ++k) {
             const Lists::Of& of = lists.of[k];
             const auto at = std::ranges::find(kJar, of.registry, folder);
@@ -207,8 +211,7 @@ struct Making {
             if (step.version >= gen::kWorldVersion) continue;
             if (!undo(step, lists) || sum(lists) != step.names) {
                 LOG_ERROR(
-                    "the numbers of Minecraft %.*s cannot be worked out of this version's: no file of it, or of one before it, "
-                    "is "
+                    "the numbers of Minecraft %.*s cannot be worked out of this version's: no file of it or of one before it is "
                     "read (tools/mcgen/older.py)",
                     static_cast<int>(step.name.size()), step.name.data());
                 break;

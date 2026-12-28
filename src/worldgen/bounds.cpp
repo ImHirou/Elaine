@@ -10,6 +10,7 @@
 #include "worldgen/functions.hpp"
 #include "worldgen/jmath.hpp"
 #include "worldgen/noise.hpp"
+#include "worldgen/upscale.hpp"
 
 namespace worldgen {
 
@@ -191,18 +192,27 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
         case Op::kLerp: return mixed(a, b, c);
         case Op::kLerpConstFirst: return mixed(a, f0, b);
         case Op::kLerpConstSecond: return mixed(a, b, f0);
-        case Op::kInterpolated: {
-            if (a.least == a.most && a.plain()) return a;  // (between a number and itself there is no other)
-            // (Up a cell a step is added a block, and rounds each time, the same way for as long as it likes: a cell as high as
-            // the world has thousands of them. And what lies between two corners may run over where neither does.)
-            Bound its = with_room(a);
-            const float up = static_cast<float>(std::min(n.i1, 4096)) * (std::fabs(a.least) + std::fabs(a.most)) * 1.2e-7f;
-            if (a.least != a.most) its.least -= up, its.most += up;
+        case Op::kUpscale: {
+            // (Weights that come to one, and none below nought but a cubic's, of which two are, an eighth together at the most: so
+            // far beyond the least and the most it goes, along each axis. What lies between two corners may run over where neither
+            // does. And of a number and itself comes that number but for the last place, or nought of nought.)
+            if (a.least == a.most && a.least == 0.0f && !a.nan) return a;
+            Bound its = a;
+            for (u32 axis = 0; axis < 3; ++axis)
+                if (upscale_of(n.list, axis) == Upscale::kCubic) {
+                    const float over = (its.most - its.least) * 0.125f + (std::fabs(its.least) + std::fabs(its.most)) * 1e-6f;
+                    its.least -= over, its.most += over;
+                }
+            its = with_room(its);
             its.nan |= its.endless();
             return its;
         }
         case Op::kCache:
         case Op::kBlendDensity:
+        case Op::kUpscaleNearest:
+        case Op::kDomainWarp:
+        case Op::kDomainWarpFlat:
+        case Op::kDomainWarpConst:
         case Op::kSliceX:
         case Op::kSliceY:
         case Op::kSliceZ:
@@ -320,7 +330,7 @@ void Bounds::work_out() {
     // (A node comes behind those it reads.)
     const u32 count = static_cast<u32>(program_.nodes.size());
     all_.reserve(count);
-    same_.resize(count), steady_.resize(count), level_.resize(count);
+    same_.resize(count), steady_.resize(count), level_.resize(count), layered_.resize(count);
     for (u32 i = 0; i < count; ++i) {
         const Node& n = program_.nodes[i];
         const auto of = [&](u16 part) { return part < i ? all_[part] : kAnything; };
@@ -347,7 +357,10 @@ void Bounds::work_out() {
         }
     }
     find_beyond();
-    for (u32 i = 0; i < count; ++i) same_[i] = find_same(i), steady_[i] = find_steady(i), level_[i] = find_level(i);
+    for (u32 i = 0; i < count; ++i) {
+        layered_[i] = find_layered(i), same_[i] = find_same(i);
+        steady_[i] = find_steady(i), level_[i] = find_level(i);
+    }
 }
 
 // A cache knows the last single place it was asked about by a number of 64 bits, of which the height has twelve and either way 26
@@ -371,8 +384,21 @@ void Bounds::find_beyond() {
             case Op::kFindTopSurface:
                 within = up(n.i0) && all_[n.b].plain() && all_[n.b].most <= static_cast<float>(kHigh);
                 break;
-            // (Whose corners lie as far beyond a place as it is large.)
-            case Op::kInterpolated: within = n.i0 <= 1 << 20 && n.i1 <= 1024; break;
+            // (Those further off than a cell is large - an upscale's - are not: it is no more than 64.)
+            case Op::kDomainWarp:
+            case Op::kDomainWarpFlat:
+            case Op::kDomainWarpConst: {
+                const auto near = [](const Bound& by, float most) { return by.plain() && by.least >= -most && by.most <= most; };
+                constexpr float kNear = 1 << 20, kNearUp = 1024;
+                const auto of = [](i32 by) { return Bound{static_cast<float>(by), static_cast<float>(by), false}; };
+                if (n.op == Op::kDomainWarpConst)
+                    within = near(of(n.i0), kNear) && near(of(n.i1), kNearUp) && near(of(n.i2), kNear);
+                else if (n.op == Op::kDomainWarpFlat)
+                    within = near(all_[n.b], kNear) && near(all_[n.c], kNear);
+                else
+                    within = near(all_[n.b], kNear) && near(all_[n.c], kNearUp) && near(all_[n.list], kNear);
+                break;
+            }
             default: break;
         }
         if (!within) open.push_back(n.a);
@@ -404,11 +430,28 @@ bool Bounds::find_level(u32 node) const {
         case Op::kContextBound:
             if (n.i0 == wg::kContextBeardifier) return false;
             break;
+        case Op::kUpscale:  // (up a cell of several blocks the weights of one number and itself round in ways of their own)
+            if (n.i1 != 1 && upscale_of(n.list, 1) != Upscale::kNearest) return false;
+            break;
         default: break;
     }
     bool level = true;
     each_part(program_, node, [&](u32 part) { level = level && level_[part]; });
     return level;
+}
+
+// Whether a layer of it is not what the same layer is in a volume of several: an upscale goes along z in steps where all that is
+// asked for lies on the floors of its cells, and by weights where not (PolymorphicUpscaler.fillCellZy).
+bool Bounds::find_layered(u32 node) const {
+    const Node& n = program_.nodes[node];
+    if (n.op == Op::kSliceY || n.op == Op::kSliceXz) return n.op == Op::kSliceXz && layered_[n.a];
+    const Upscale up = upscale_of(n.list, 1);
+    if (n.op == Op::kUpscale && n.i1 != 1 && up != Upscale::kNearest && exact_on_corner(up) &&
+        upscale_of(n.list, 2) == Upscale::kLinear)
+        return true;
+    bool layered = false;
+    each_part(program_, node, [&](u32 part) { layered = layered || layered_[part]; });
+    return layered;
 }
 
 u8 Bounds::find_steady(u32 node) const {
@@ -426,20 +469,29 @@ u8 Bounds::find_steady(u32 node) const {
         case Op::kCache:
             if (beyond_[node]) return 0;
             return static_cast<u8>((steady & (kVolume | kAlone)) | (same_[n.a] ? kValue | kAlone : 0));
-        case Op::kInterpolated:
+        case Op::kUpscale:
             // (Where a volume ends on a corner the cell behind it is not looked at, whose corners would else have come in with a
-            // weight of nought: the same, but where one of them is no number or has no end.)
+            // weight of nought: the same, but where one of them is no number or has no end. And whoever asks for a layer of it by
+            // itself is to know what that may be: `layered`.)
             if (!all_[n.a].plain() || !all_[node].plain()) return 0;
             return (steady_[n.a] & (kVolume | kValue)) == (kVolume | kValue) ? steady
                                                                              : steady & kVolume;  // (a value: of the corners)
         case Op::kFindTopSurface:  // (which goes down a column by value, over a volume too)
             return static_cast<u8>((steady_[n.a] & kValue ? steady_[n.b] & kVolume : 0) |
                                    (steady & kValue ? kValue | kAlone : 0));
+        case Op::kUpscaleNearest:  // (of as many layers as there are cells in what is asked for)
+            if (layered_[n.a]) return 0;
+            [[fallthrough]];
+        case Op::kDomainWarpConst:
         case Op::kSliceX:
         case Op::kSliceY:
         case Op::kSliceZ:
         case Op::kSliceXz:  // (another block than the one that is asked about)
             return static_cast<u8>((steady & (kVolume | kValue)) | (steady & kValue ? kAlone : 0));
+        case Op::kDomainWarp:
+        case Op::kDomainWarpFlat:  // (over a volume by value or over a box, whichever is the less)
+            return static_cast<u8>((steady & kVolume && steady_[n.a] & kValue && same_[n.a] ? kVolume : 0) |
+                                   (steady & kValue ? kValue | kAlone : 0));
         default: return steady;
     }
 }
@@ -485,9 +537,11 @@ bool Bounds::find_same(u32 node) const {
         case Op::kLerpConstSecond:
         case Op::kFindTopSurface: return a() && b();
         case Op::kRangeChoice:
+        case Op::kDomainWarpFlat:
         case Op::kLerp: return a() && b() && c();
         case Op::kContextBound: return n.i0 != wg::kContextBeardifier && a();
-        case Op::kInterpolated: return false;
+        case Op::kUpscale: return false;
+        case Op::kDomainWarp: return a() && b() && c() && same_[n.list];
         case Op::kConstAdd:
         case Op::kConstMul:
         case Op::kConstMin:
@@ -506,6 +560,8 @@ bool Bounds::find_same(u32 node) const {
         case Op::kRound:
         case Op::kPowConstBase:
         case Op::kRangeChoiceConst:
+        case Op::kUpscaleNearest:
+        case Op::kDomainWarpConst:
         case Op::kSliceX:
         case Op::kSliceY:
         case Op::kSliceZ:

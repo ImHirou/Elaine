@@ -9,6 +9,7 @@
 #include <numeric>
 #include <vector>
 
+#include "world/biomes.hpp"
 #include "worldgen/bounds.hpp"
 #include "worldgen/jmath.hpp"
 
@@ -622,9 +623,7 @@ ZoomedBiomes::ZoomedBiomes(const BiomeGrid& grid, i64 zoom_seed)
     for (Corners& c : near_) c.known = false;
 }
 
-u16 ZoomedBiomes::nearest(i32 x, i32 y, i32 z) const {
-    const i32 ax = x - 2, ay = y - 2, az = z - 2;
-    const i32 px = ax >> 2, py = ay >> 2, pz = az >> 2;
+const ZoomedBiomes::Corners& ZoomedBiomes::corners(i32 px, i32 py, i32 pz) const {
     Corners& c = near_[(py & 3) | (pz & 3) << 2 | (px & 1) << 4];
     if (!c.known || c.px != px || c.py != py || c.pz != pz) {
         c.known = true;
@@ -635,14 +634,22 @@ u16 ZoomedBiomes::nearest(i32 x, i32 y, i32 z) const {
             c.x[i] = f.x, c.y[i] = f.y, c.z[i] = f.z;
         }
     }
-    // zoom_cell, four corners at a time.
+    return c;
+}
+
+u16 ZoomedBiomes::nearest(i32 x, i32 y, i32 z) const {
+    const i32 ax = x - 2, ay = y - 2, az = z - 2;
+    const i32 px = ax >> 2, py = ay >> 2, pz = az >> 2;
+    const Corners& c = corners(px, py, pz);
+    // Four corners at a time: "Mth.square(distanceX + fiddleX) + Mth.square(distanceY + fiddleY) + Mth.square(distanceZ +
+    // fiddleZ)".
     const double fx = static_cast<double>(ax & 3) / 4.0, fy = static_cast<double>(ay & 3) / 4.0,
                  fz = static_cast<double>(az & 3) / 4.0;
     const auto distances = [&](u32 from) {
         const __m256d dz = _mm256_add_pd(_mm256_setr_pd(fz, fz - 1.0, fz, fz - 1.0), _mm256_load_pd(c.z + from));
         const __m256d dy = _mm256_add_pd(_mm256_setr_pd(fy, fy, fy - 1.0, fy - 1.0), _mm256_load_pd(c.y + from));
         const __m256d dx = _mm256_add_pd(_mm256_set1_pd(from ? fx - 1.0 : fx), _mm256_load_pd(c.x + from));
-        return _mm256_add_pd(_mm256_add_pd(_mm256_mul_pd(dz, dz), _mm256_mul_pd(dy, dy)), _mm256_mul_pd(dx, dx));
+        return _mm256_add_pd(_mm256_add_pd(_mm256_mul_pd(dx, dx), _mm256_mul_pd(dy, dy)), _mm256_mul_pd(dz, dz));
     };
     alignas(32) double d[8];
     _mm256_store_pd(d, distances(0));
@@ -652,6 +659,67 @@ u16 ZoomedBiomes::nearest(i32 x, i32 y, i32 z) const {
         if (d[nearest] > d[i]) nearest = i;
     return grid_.at(px + static_cast<i32>(nearest >> 2), py + static_cast<i32>(nearest >> 1 & 1),
                     pz + static_cast<i32>(nearest & 1));
+}
+
+bool ZoomedBiomes::section(u32 si, u16& one, u16* ids) const {
+    // The five by five by five boxes of blocks that lie between the same eight cells: 2, 4, 4, 4 and 2 blocks a side.
+    constexpr i32 kFrom[5] = {0, 2, 6, 10, 14}, kTo[5] = {2, 6, 10, 14, 16};
+    static_assert(kAcross == 5);
+    const auto boxes = [&](i32 x, i32 z) { return &one_[(x * kAcross + z) * heights_ + static_cast<i64>(si) * 4]; };
+    one = boxes(0, 0)[0];
+    u32 differ = one == kSeveral;
+    for (i32 x = 0; x < 5; ++x)
+        for (i32 z = 0; z < 5; ++z)
+            for (i32 y = 0; y < 5; ++y) differ |= static_cast<u32>(boxes(x, z)[y] ^ one);
+    if (LIKELY(!differ)) return false;
+
+    const i32 qy = grid_.qy0 + static_cast<i32>(si) * 4 - 1;
+    for (i32 x = 0; x < 5; ++x)
+        for (i32 z = 0; z < 5; ++z)
+            for (i32 y = 0; y < 5; ++y) {
+                if (const u16 all = boxes(x, z)[y]; all != kSeveral) {
+                    for (i32 by = kFrom[y]; by < kTo[y]; ++by)
+                        for (i32 bz = kFrom[z]; bz < kTo[z]; ++bz)
+                            std::fill_n(&ids[by << 8 | bz << 4 | kFrom[x]], kTo[x] - kFrom[x], all);
+                    continue;
+                }
+                // Blocks of one box have their corners in common, and each square of a distance with fifteen others.
+                const i32 px = grid_.qx0 + x, py = qy + y, pz = grid_.qz0 + z;
+                const Corners& c = corners(px, py, pz);
+                alignas(32) double sx[8][4], sy[8][4], sz[8][4];
+                __m256d biome[8];
+                for (u32 i = 0; i < 8; ++i) {
+                    const auto squares = [](double* out, double by, bool far) {
+                        const __m256d at = _mm256_setr_pd(0.0, 0.25, 0.5, 0.75);
+                        const __m256d d = _mm256_add_pd(far ? _mm256_sub_pd(at, _mm256_set1_pd(1.0)) : at, _mm256_set1_pd(by));
+                        _mm256_store_pd(out, _mm256_mul_pd(d, d));
+                    };
+                    squares(sx[i], c.x[i], (i & 4) != 0), squares(sy[i], c.y[i], (i & 2) != 0),
+                        squares(sz[i], c.z[i], (i & 1) != 0);
+                    const u16 its =
+                        grid_.at(px + static_cast<i32>(i >> 2), py + static_cast<i32>(i >> 1 & 1), pz + static_cast<i32>(i & 1));
+                    biome[i] = _mm256_set1_pd(static_cast<double>(its));
+                }
+                // (A box at the edge of the section is half of one: its blocks are the third and the fourth, or the first two.)
+                const i32 x0 = x * 4 - 2, y0 = y * 4 - 2, z0 = z * 4 - 2;
+                for (i32 by = kFrom[y]; by < kTo[y]; ++by)
+                    for (i32 bz = kFrom[z]; bz < kTo[z]; ++bz) {
+                        const auto distance = [&](u32 i) {
+                            return _mm256_add_pd(_mm256_add_pd(_mm256_load_pd(sx[i]), _mm256_set1_pd(sy[i][by - y0])),
+                                                 _mm256_set1_pd(sz[i][bz - z0]));
+                        };
+                        __m256d least = distance(0), nearest = biome[0];
+                        for (u32 i = 1; i < 8; ++i) {
+                            const __m256d d = distance(i), nearer = _mm256_cmp_pd(d, least, _CMP_LT_OQ);
+                            least = _mm256_blendv_pd(least, d, nearer);
+                            nearest = _mm256_blendv_pd(nearest, biome[i], nearer);
+                        }
+                        alignas(16) i32 found[4];
+                        _mm_store_si128(reinterpret_cast<__m128i*>(found), _mm256_cvtpd_epi32(nearest));
+                        for (i32 bx = kFrom[x]; bx < kTo[x]; ++bx) ids[by << 8 | bz << 4 | bx] = static_cast<u16>(found[bx - x0]);
+                    }
+            }
+    return true;
 }
 
 u16 CarverBiomes::at(const QuartCell& cell) {
@@ -776,6 +844,7 @@ void BiomeColumns::grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, BiomeGrid& g
     grid.present.clear(std::size(wg::kBiomeTemperature));
     u64* const present = grid.present.words();
     for (i32 i = 0; i < kW * kW * height_; ++i) present[grid.cells[i] >> 6] |= u64{1} << (grid.cells[i] & 63);
+    if (!own) return;
     for (i32 x = 0; x < 4; ++x)
         for (i32 z = 0; z < 4; ++z)
             for (i32 y = 0; y < height_; ++y) own[cell_of(x, y, z)] = column(x + 1, z + 1)[y];
@@ -787,6 +856,30 @@ void fill_biome_grid(Sampler& sampler, const Generation& of, i32 chunk_x, i32 ch
     if (!columns) columns = std::make_unique<BiomeColumns>();
     columns->begin(sampler, of, chunk_x, chunk_z, 1, min_y, sections);
     columns->grid(sampler, chunk_x, chunk_z, grid, own);
+}
+
+void upscale_biomes(const BiomeGrid& grid, i64 zoom_seed, u32 sections, world::ChunkArena& arena, u16* biome,
+                    world::BiomeSection*& several, base::Bits* palettes) {
+    several = nullptr;
+    bool one = true;
+    for (i32 i = 1; one && i < BiomeGrid::kWidth * BiomeGrid::kWidth * grid.height; ++i) one = grid.cells[i] == grid.cells[0];
+    if (one) {  // (nearly every chunk, but at an edge: and all of the end's middle, and of a flat world)
+        std::fill_n(biome, sections, grid.cells[0]);
+        if (palettes) palettes->set(grid.cells[0]);
+        return;
+    }
+    const ZoomedBiomes zoomed(grid, zoom_seed);
+    alignas(32) u16 ids[4096];
+    for (u32 si = 0; si < sections; ++si) {
+        if (palettes) palettes->set(zoomed.first_of(si));
+        if (!zoomed.section(si, biome[si], ids)) continue;
+        const world::BiomeSection made = world::pack_biomes(ids, biome[si], [&](usize n) { return arena.alloc(n); });
+        if (palettes) palettes->set(biome[si]);
+        if (made.bits == 0) continue;  // (another was near, and nowhere the nearest)
+        if (!several) several = world::biome_row_in(arena, sections);
+        several[si] = made;
+        if (palettes) made.each([&](u32 id) { palettes->set(id); });
+    }
 }
 
 u16 climate_biome(i32 leaf) { return wg::kClimate[leaf].first; }
@@ -919,3 +1012,25 @@ void fill_biomes(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_
 }
 
 }  // namespace worldgen
+
+namespace world {
+
+void blocks_of_cells(const u16* cells, i32 min_y, i64 zoom_seed, worldgen::BiomeGrid* around, Chunk& c, ChunkArena& arena) {
+    using worldgen::BiomeGrid;
+    constexpr i32 kW = BiomeGrid::kWidth;
+    std::unique_ptr<BiomeGrid> own;
+    if (!around) own = std::make_unique_for_overwrite<BiomeGrid>();
+    BiomeGrid& grid = around ? *around : *own;
+    grid.qx0 = c.x * 4 - 1, grid.qy0 = min_y >> 2, grid.qz0 = c.z * 4 - 1;
+    grid.height = c.sections_count * 4;
+    for (i32 x = 0; x < kW; ++x)
+        for (i32 z = 0; z < kW; ++z) {
+            const i32 qx = std::clamp(x - 1, 0, 3), qz = std::clamp(z - 1, 0, 3);
+            if (around && (qx != x - 1 || qz != z - 1)) continue;
+            u16* const column = &grid.cells[(x * kW + z) * grid.height];
+            for (i32 y = 0; y < grid.height; ++y) column[y] = cells[y * 16 + qz * 4 + qx];
+        }
+    worldgen::upscale_biomes(grid, zoom_seed, c.sections_count, arena, &c.biome_of(0), c.biomes);
+}
+
+}  // namespace world

@@ -89,8 +89,8 @@ TEST(ScoreArguments, ErrorsAndWhereTheyStand) {
     EXPECT_EQ(read("board does =="), "Invalid operation @-1");
     EXPECT_EQ(read("board style {color:\"red\",bold:true}", &v), "ok");
     EXPECT_EQ(v.tag.empty() ? 0 : v.tag[0], 10);
-    EXPECT_EQ(read("board style {color:\"mauve\"}").rfind("Invalid style: ", 0), 0u);
-    EXPECT_EQ(read("board style 5").rfind("Invalid style: ", 0), 0u);
+    EXPECT_EQ(read("board style {color:\"mauve\"}").rfind("Invalid style '", 0), 0u);
+    EXPECT_EQ(read("board style 5").rfind("Invalid style '", 0), 0u);
 }
 
 // ScoreHolderArgument.Info: a byte, whose first bit says any number of them; both ask the server for suggestions, as the
