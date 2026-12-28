@@ -316,9 +316,9 @@ bool Game::trident_hit_entity(u32 slot, entity::Handle target, const double[3]) 
 void Game::within_block(const world::ClipHit& hit, double (&at)[3]) {
     const i32 cell[3] = {hit.x, hit.y, hit.z};
     for (u32 a = 0; a < 3; ++a) {
-        // BlockPos.clampLocationWithin: "Mth.clamp(location.x, (double) ((float) getX() + 1.0E-5f), (double) (getX() + 1) -
-        // 9.999999747378752E-6)"
-        const double least = static_cast<double>(static_cast<float>(cell[a]) + 1.0e-5f),
+        // BlockPos.clampLocationWithin: "Math.clamp(location.x, x + 9.999999747378752E-6, x + 1.0 - 9.999999747378752E-6)", of
+        // `x` "(double) getX()"
+        const double least = static_cast<double>(cell[a]) + 9.999999747378752e-6,
                      most = static_cast<double>(cell[a]) + 1.0 - 9.999999747378752e-6;
         at[a] = hit.at[a] < least ? least : std::min(hit.at[a], most);
     }

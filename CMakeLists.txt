@@ -449,6 +449,7 @@ add_library(core STATIC
   src/crypto/rsa.cpp
   src/net/rcon.cpp
   src/crypto/hmac.cpp
+  src/crypto/session_keys.cpp
   src/net/reactor.cpp
   src/server/settings.cpp
   src/server/options.cpp
@@ -590,6 +591,7 @@ add_library(core STATIC
   src/entity/variants.cpp
   src/server/login/prelogin.cpp
   src/server/login/forwarding.cpp
+  src/server/login/intent.cpp
   src/server/blocks/block_entity.cpp
   src/server/save/import.cpp
   src/server/save/import_structures.cpp
@@ -701,6 +703,7 @@ if(MC_TESTS)
       tests/unit/text_test.cpp
       tests/unit/frame_test.cpp
       tests/unit/crypto_test.cpp
+      tests/unit/login_test.cpp
       tests/unit/spsc_test.cpp
       tests/unit/workers_test.cpp
       tests/unit/platform_test.cpp

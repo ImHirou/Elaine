@@ -355,12 +355,6 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     // or not
     if (UNLIKELY(piglins::guarded(world::block_of(state)))) piglins::anger_nearby(*this, pi, false);
     game_event(events::kBlockDestroy, pos, pi, state);  // (Block's, of every class)
-    // BaseFireBlock.playerWillDestroy: a fire that is put out is heard to go out, by its player too
-    // ("levelEvent(null, 1009, pos, 0)") - and is not seen to break (its spawnDestroyByEntityParticles is empty).
-    if (const u32 kind = world::block_info_of(state).kind; kind == block_kind::kFire || kind == block_kind::kSoulFire) {
-        level_event(kLevelEventExtinguishFire, pos, 0);
-        return state;
-    }
     // (Block.spawnDestroyParticles(level, player, pos, state): this event whatever the class - a
     // StrawBedBlock's own is the one of a block that breaks by itself, Game::break_block.)
     level_event(kLevelEventDestroyBlock, pos, static_cast<i32>(state), pi);

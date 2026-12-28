@@ -193,8 +193,7 @@ void Game::random_tick_speleothem(BlockState state, const BlockInfo& info, Block
     if (!points(state, world::kDown) || world::block_of(over) == own) return;                    // isStalactiteStartPos
     if (world::block_of(over) != world::block_of(static_cast<BlockState>(info.alt[0]))) return;  // canGrow
     // ...PointedDripstoneBlock's: and over that block a source of water.
-    if (drips(info) && world::fluid_type(world::fluid_of(state_for_client({pos.x, pos.y + 2, pos.z}))) != world::fluid::kWater)
-        return;
+    if (drips(info) && !world::holds_water_source(state_for_client({pos.x, pos.y + 2, pos.z}))) return;
     BlockPos tip_pos;
     if (!speleothem_tip(state, pos, static_cast<i32>(info.alt[1]), tip_pos)) return;
     const BlockState tip_state = state_for_client(tip_pos);
@@ -284,8 +283,8 @@ u32 Game::stalactite_fluid(BlockPos pos, BlockPos* source) const {
     const BlockState above = state_for_client(at);
     if (world::block_of(above) == world::block_of(static_cast<BlockState>(gen::block::kMud)) && !water_evaporates(at))
         return world::fluid::kWater;
-    const u32 type = world::fluid_type(world::fluid_of(above));
-    return type == world::fluid::kWater || type == world::fluid::kLava ? type : world::fluid::kEmpty;  // canFillCauldron
+    const world::FluidState held = world::fluid_of(above);
+    return world::fluid_source(held) ? world::fluid_type(held) : world::fluid::kEmpty;  // FluidInfo.canFillCauldron
 }
 
 // PointedDripstoneBlock.findStalactiteTipAboveCauldron: the first tip that hangs free within ten blocks over it,

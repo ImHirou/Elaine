@@ -41,10 +41,10 @@ CustomModelDataExpandFix InvalidBlockEntityLockFix InvalidLockComponentFix Block
 UnflattenTextComponentFix LegacyHoverEventFix TextComponentStringifiedFlagsFix TextComponentHoverAndClickEventFix DropChancesFormatFix
 LegacyBlockPropertyRenameAndFix AreaEffectCloudDurationScaleFix EntitySpawnerItemVariantComponentFix SaddleEquipmentSlotFix
 EquipmentFormatFix EntityFallDistanceFloatToDoubleFix ThrownPotionSplitFix TooltipDisplayComponentFix InlineBlockPosFormatFix
-AddFieldFix CopperGolemWeatherStateFix TridentAnimationFix VillagerSetVillagerDataFinalized ZombieVillagerSetVillagerDataFinalized
+LocatorBarIconStyleFix CopperGolemWeatherStateFix TridentAnimationFix VillagerSetVillagerDataFinalized ZombieVillagerSetVillagerDataFinalized
 RemoveBlockEntityTagFix RenameNameplateToNameTagFix PotDecorationsComponentUnflatteningFix PotDecorationsBlockEntityUnflatteningFix
-SignsOpFlagFix BlockStateFieldNamesFix SwingAnimationComponentSplitFix ExplorerMapItemFix MapColorComponentRemovalFix
-RemoveBlockTransformerComponentFix UnfilledBuriedTreasureMapFix
+SignsOpFlagFix BlockStateFieldNamesFix SwingAnimationComponentSplitFix ExplorerMapItemFix RemoveDataComponentFix
+RemoveBlockTransformerComponentFix UnfilledBuriedTreasureMapFix DefaultComponentSoundRemainderFix
 """.split()
 
 _CHUNK = "chunks"
@@ -57,7 +57,8 @@ PASSED_OVER = {
     **dict.fromkeys("""ChunkLightRemoveFix ChunkBiomeFix StructureReferenceCountFix BitStorageAlignFix ChunkHeightAndBiomeFix
         ChunkProtoTickListFix ChunkRenamesFix OverreachingTickFix ChunkDeleteIgnoredLightDataFix BlendingDataRemoveFromNetherEndFix
         RemapChunkStatusFix ChunkDeleteLightFix BlendingDataFix BlendingDataNoValueHeightFix MergeTerrainChunkStatusFix
-        ForcePoiRebuild PoiTypeRenameFix PoiTypeRemoveFix StructuresBecomeConfiguredFix""".split(), _CHUNK),
+        ForcePoiRebuild PoiTypeRenameFix PoiTypeRemoveFix StructuresBecomeConfiguredFix MoveNoiseBiomesFix FluidRenameFix
+        ClearLevelChunkHeightmapsFix""".split(), _CHUNK),
     **dict.fromkeys("""LevelUUIDFix SavedDataUUIDFix LegacyDimensionIdFix LevelLegacyWorldGenSettingsFix WorldGenSettingsFix
         MissingDimensionFix AddFlagIfNotPresentFix SavedDataFeaturePoolElementFix WorldGenSettingsHeightAndBiomeFix
         WorldGenSettingsDisallowOldCustomWorldsFix StructureSettingsFlattenFix FeatureFlagRemoveFix LegacyDragonFightFix
@@ -78,8 +79,11 @@ PASSED_OVER = {
 # What the classes of PORTED, those they are made of and the schemas behind FROM are, as bytecode.
 HELPERS = """AbstractUUIDFix NamedEntityFix NamedEntityWriteReadFix ItemStackTagFix ItemStackTagRemainderFix DataComponentRemainderFix
 LegacyAbstractBlockPropertyFix SimplestEntityRenameFix EntityRenameFix AttributesRenameFix ItemStackComponentizationFix$ItemStackData
-EntitySpawnerItemVariantComponentFix$Fixer TrialSpawnerConfigInRegistryFix$VanillaTrialChambers NamespacedTypeRenameFix""".split()
-DIGEST = "1d468208789f"
+EntitySpawnerItemVariantComponentFix$Fixer TrialSpawnerConfigInRegistryFix$VanillaTrialChambers NamespacedTypeRenameFix
+NamespacedStringRenameFix""".split()
+# ...and what they lean on, beside the fixes (net.minecraft.util.datafix): how a component's id is followed wherever it stands.
+LEANED_ON = "ExtraDataFixUtils ExtraDataFixUtils$ComponentIdManipulator LegacyComponentDataFixUtils".split()
+DIGEST = "e0e6b116fb76"
 
 
 def registered(version: str) -> list[tuple[int, int, str]]:
@@ -134,7 +138,7 @@ def _not_in_the_chain(version: str) -> list[str]:
 
 def _digest(version: str) -> str:
     schemas = sorted({n for n in mcgen_classes(version) if n.startswith(_SCHEMA + "V") and not n.endswith("package-info")})
-    classes = [_FIX + n for n in sorted({*PORTED, *HELPERS})] + schemas
+    classes = [_FIX + n for n in sorted({*PORTED, *HELPERS})] + ["net.minecraft.util.datafix." + n for n in LEANED_ON] + schemas
     text = mcgen.javap_text(version, ["-p", "-c", "-constants"], classes)
     text = re.sub(r"#\d+(,\s*\d+)?", "#", text)
     return hashlib.sha256("\n".join(l for l in text.splitlines() if not l.startswith("Compiled from")).encode()).hexdigest()[:12]
@@ -157,6 +161,44 @@ def _pairs(name: str, what: str, rows: list[tuple[str, str]]) -> str:
     return f"// {what}\ninline constexpr Pair {name}[{len(rows)}] = {{\n{body}\n}};\n"
 
 
+def _java_value(text: str, constants: dict[str, str]) -> tuple[str, str]:
+    """What pseudo-code makes of a value out of `Map.of`, `List.of`, boxed numbers and strings: as SNBT, and what is behind it."""
+    def several(rest: str) -> tuple[list[str], str]:
+        out: list[str] = []
+        while not rest.startswith(")"):
+            value, rest = _java_value(rest, constants)
+            out.append(value)
+            rest = rest.removeprefix(", ")
+        return out, rest[1:]
+    if m := re.match(r'"(?:[^"\\]|\\.)*"', text):
+        return m.group(0), text[m.end():]
+    if text.startswith("Map.of("):
+        all_, rest = several(text[7:])
+        return "{" + ", ".join(f"{k[1:-1]}: {v}" for k, v in zip(all_[::2], all_[1::2], strict=True)) + "}", rest
+    if text.startswith("List.of("):
+        all_, rest = several(text[8:])
+        return "[" + ", ".join(all_) + "]", rest
+    if m := re.match(r"(Integer|Float|Byte)\.valueOf\((-?[0-9.]+)f?\)", text):
+        return {"Integer": m.group(2), "Float": f"{float(m.group(2))}f", "Byte": f"{m.group(2)}b"}[m.group(1)], text[m.end():]
+    if (m := re.match(r"[A-Z_]+", text)) and m.group(0) in constants:
+        return constants[m.group(0)], text[m.end():]
+    die(f"the tables of the data fixes hold what gen_upgrade does not read: {text[:80]}")
+
+
+def _trials(version: str) -> list[tuple[str, str, str]]:
+    """TrialSpawnerConfigInRegistryFix.VanillaTrialChambers: (name, normal, ominous) of each config, the two as SNBT in quotes."""
+    cls = _FIX + "TrialSpawnerConfigInRegistryFix$VanillaTrialChambers"
+    constants: dict[str, str] = {}
+    for name, value in re.findall(r"(?m)^\s+([A-Z_]+) = ((?:Map|List)\.of\(.*\));$", _static(version, cls, r"static \{\}")):
+        constants[name] = _java_value(value, constants)[0]
+    out = []
+    quoted = lambda snbt: '"' + snbt.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    for name, both in re.findall(r'(?m)^\s+register\(\w+, "minecraft:([a-z_/]+)", (Map\.of\(.*)\);$', _static(version, cls, "buildConfigsToKey")):
+        normal, rest = _java_value(both, constants)
+        out.append((name, quoted(normal), quoted(_java_value(rest.removeprefix(", "), constants)[0])))
+    return out
+
+
 def emit(hdr: str, version: str) -> str:
     unknown = sorted({f"{c} ({v}{f'.{s}' if s else ''})" for v, s, c in registered(version) if c not in PORTED and c not in PASSED_OVER})
     if unknown:
@@ -173,8 +215,7 @@ def emit(hdr: str, version: str) -> str:
     ids = [(a.lower(), b) for a, b in
            re.findall(r'UUID\.fromString\("([0-9A-Fa-f-]{36})"\), "(minecraft:[a-z_/.]+)"\)', _static(version, _FIX + "AttributeModifierIdFix", r"static \{\}"))]
     named = re.findall(r'"([A-Z][A-Za-z -]+)", "(minecraft:[a-z_/.]+)"', _static(version, _FIX + "AttributeModifierIdFix", r"static \{\}"))
-    trials = re.findall(r'withDefaultNamespace\("([a-z_/]+)"\), ("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)',
-                        _static(version, _FIX + "TrialSpawnerConfigInRegistryFix$VanillaTrialChambers", r"static \{\}"))
+    trials = _trials(version)
     if len(blocks) < 100 or len(entities) < 100 or len(ids) < 20 or len(named) != 5 or len(trials) < 9:
         die(f"the tables of the data fixes are not written as gen_upgrade reads them: {len(blocks)} block entities, {len(entities)} entities, "
             f"{len(ids)} and {len(named)} modifiers, {len(trials)} trial spawners")

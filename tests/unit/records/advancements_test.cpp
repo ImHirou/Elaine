@@ -1043,8 +1043,8 @@ TEST(Advancements, ASelectorAsksForThem) {
     EXPECT_EQ(selector("@a[advancements={a=true, }]"), "Expected '=' @25");
 }
 
-// `advancement` and `criterion` in the tree a client is sent: a key of a registry it has nothing of, and a text the server is
-// asked for.
+// `advancement` and `criterion` in the tree a client is sent: an element of a registry it has nothing of, and a text the server
+// is asked for.
 TEST(Advancements, TheTreeNamesTheirRegistry) {
     cmd::Registry r;
     r.add("a only <advancement:advancement> [<criterion:criterion>]", cmd::kAll, &nothing);

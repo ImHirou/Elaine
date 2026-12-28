@@ -57,8 +57,8 @@ TEST(PackCommands, AFunctionIsNamedByItsIdentifierATagBehindAHash) {
     EXPECT_EQ(p.error.message.plain(), "Invalid ID");
 }
 
-// The node, field by field (ClientboundCommandsPacket, FunctionArgument's info has no properties): its flags - an argument, 2; it
-// asks for its suggestions, 16 -, its one child, its name, `minecraft:function`, whose suggestions the server has.
+// The node, field by field (ClientboundCommandsPacket; FunctionArgument.TYPE says nothing of itself): its flags - an argument, 2;
+// it asks for its suggestions, 16 -, its one child, its name, `minecraft:function`, whose suggestions the server has.
 TEST(PackCommands, TheArgumentAsAClientIsSentIt) {
     cmd::Registry r;
     r.add("f <function:function>", cmd::kAll, &nothing);
@@ -77,8 +77,8 @@ TEST(PackCommands, TheArgumentAsAClientIsSentIt) {
     EXPECT_EQ(in.u8v(), 2u | 4u | 16u);
     EXPECT_EQ(in.varint(), 0u);
     EXPECT_EQ(in.str(32767), "function");
-    EXPECT_EQ(in.varint(), proto::gen::command::argument::kFunction);
-    EXPECT_EQ(in.varint(), proto::gen::command::suggestion::kAskServer);
+    EXPECT_EQ(in.varint(), 17u);
+    EXPECT_EQ(in.varint(), 0u);  // minecraft:ask_server
     EXPECT_EQ(in.varint(), 0u);
     EXPECT_TRUE(in.ok);
     EXPECT_EQ(in.p, in.end);

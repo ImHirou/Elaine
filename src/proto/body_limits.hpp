@@ -68,6 +68,7 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     read(id::kContainerSlotStateChanged, 2 * kVar + kBool);
     read(id::kCookieResponse, kUtf + kBool + kVar + 5120);
     read(id::kCustomClickAction, kUtf + kVar + 65536);
+    read(id::kCustomPayload, kAnyRead);  // (a list of 8192 mods with 32 properties each: ClientSays)
     read(id::kDebugSubscriptionRequest, kVar + 32 * kVar);
     read(id::kEditBook, kVar + (kVar + 100 * utf(1024)) + kBool + utf(32));
     read(id::kInteract, 2 * kVar + (6 + kVar) + kBool);  // (Vec3.LP_STREAM_CODEC: six bytes, and a scale)
@@ -114,7 +115,6 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     const auto unread = [&](u32 which, u32 bytes) { enter(which, bytes, false); };
     unread(id::kBlockEntityTagQuery, kVar + kPos);
     unread(id::kChangeDifficulty, kVar);
-    unread(id::kCustomPayload, kUtf + 32767);
     unread(id::kEntityTagQuery, 2 * kVar);
     unread(id::kLockDifficulty, kBool);
     unread(id::kPong, 4);

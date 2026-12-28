@@ -97,7 +97,7 @@ FREEZES_AS_TAG = {"SulfurCube", "LivingEntity", "Entity"}
 ENTITY_FLAGS = [
     ("kFallImmune", "#fall_damage_immune"),
     ("kBreathesWater", "LivingEntity.canBreatheUnderwater(): #can_breathe_under_water"),
-    ("kFreezeImmune", "Entity.canFreeze() is false: #freeze_immune_entity_types, a skeleton"),
+    ("kFreezeImmune", "Entity.canFreeze() is false: #immune_to_freezing, a skeleton"),
     ("kFreezeHurtsExtra", "#freeze_hurts_extra_types: five times the damage"),
     ("kWaterSensitive", "LivingEntity.isSensitiveToWater(): water hurts it"),
     ("kUndead", "#undead"),
@@ -351,7 +351,7 @@ namespace proto::gen::damage {
     never = [flag["kFreezeImmune"] if chain_of[i] & NEVER_FREEZES else None for i in range(len(entity_ids))]
     of_tags = [all_tags.column("damage::kEntity", flag[name], [(None, None, lives), *more, ("entity_type", tag, flag[name]), (None, None, 0)])
                for name, tag, *more in (("kFallImmune", "fall_damage_immune"), ("kBreathesWater", "can_breathe_under_water"), ("kUndead", "undead"),
-                                        ("kFreezeImmune", "freeze_immune_entity_types", (None, None, never)), ("kFreezeHurtsExtra", "freeze_hurts_extra_types"))]
+                                        ("kFreezeImmune", "immune_to_freezing", (None, None, never)), ("kFreezeHurtsExtra", "freeze_hurts_extra_types"))]
     rows = {}
     for name, t in types.items():
         eid = entity_ids[name.split(":", 1)[1]]

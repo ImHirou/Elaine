@@ -41,13 +41,17 @@ from mcgen import die, jar_for
 PATH_TYPE = "net.minecraft.world.level.pathfinder.PathType"
 # PathType in the order of its ids, with what each costs a mob that says nothing else (PathType.getMalus).
 PATH_TYPES = [
-    ("BLOCKED", -1.0), ("OPEN", 0.0), ("WALKABLE", 0.0), ("WALKABLE_DOOR", 0.0), ("TRAPDOOR", 0.0), ("POWDER_SNOW", -1.0),
+    ("BLOCKED", -1.0), ("OPEN", 0.0), ("WALKABLE", 0.0), ("WALKABLE_DOOR", 0.0), ("DROP_DOWN", 0.0), ("POWDER_SNOW", -1.0),
     ("ON_TOP_OF_POWDER_SNOW", 0.0), ("FENCE", -1.0), ("LAVA", -1.0), ("WATER", 8.0), ("WATER_BORDER", 8.0), ("RAIL", 0.0),
     ("UNPASSABLE_RAIL", -1.0), ("FIRE_IN_NEIGHBOR", 8.0), ("FIRE", 16.0), ("DAMAGING_IN_NEIGHBOR", 8.0), ("DAMAGING", -1.0),
     ("DOOR_OPEN", 0.0), ("DOOR_WOOD_CLOSED", -1.0), ("DOOR_IRON_CLOSED", -1.0), ("BREACH", 4.0), ("LEAVES", -1.0),
-    ("STICKY_HONEY", 8.0), ("COCOA", 0.0), ("DAMAGE_CAUTIOUS", 0.0), ("ON_TOP_OF_TRAPDOOR", 0.0),
+    ("STICKY", 8.0), ("AVOID_IN_AIR", 0.0), ("DAMAGE_CAUTIOUS", 0.0), ("ON_TOP_OF_DROP_DOWN", 0.0),
     ("BIG_MOBS_CLOSE_TO_DANGER", 4.0),
 ]
+# PathType.isForState: the types that a block tag names, in PathType's order - which is the order they are asked in, before anything
+# else is (WalkNodeEvaluator.getPathTypeFromState: "for (PathType pathType : PathType.values())").
+PATH_TAGS = [("OPEN", "open"), ("DROP_DOWN", "drop_down"), ("POWDER_SNOW", "powder_snow"), ("RAIL", "rails"), ("DAMAGING", "damaging"),
+             ("LEAVES", "leaves"), ("STICKY", "sticky"), ("AVOID_IN_AIR", "avoid_in_air"), ("DAMAGE_CAUTIOUS", "damage_cautious")]
 # What WalkNodeEvaluator.checkNeighbourBlocks looks for around a cell that would be WALKABLE: a section that
 # holds no state of these types has nothing for it to find (Chunk::danger_sections).
 DANGER = ("DAMAGING", "FIRE", "LAVA", "WATER", "DAMAGE_CAUTIOUS")
@@ -60,33 +64,33 @@ PORTED = {
     "net.minecraft.world.level.pathfinder.Node": "cdb4afe73872",
     "net.minecraft.world.level.pathfinder.Target": "ce47c529c8cf",
     "net.minecraft.world.level.pathfinder.Path": "bde0e41858a8",
-    "net.minecraft.world.level.pathfinder.PathFinder": "cc58dee729f8",
+    "net.minecraft.world.level.pathfinder.PathFinder": "3a7abc5c2a27",
     "net.minecraft.world.level.pathfinder.NodeEvaluator": "f9321f992bb9",
-    "net.minecraft.world.level.pathfinder.WalkNodeEvaluator": "97ceadd20c6b",
+    "net.minecraft.world.level.pathfinder.WalkNodeEvaluator": "c6a7ec766ecf",
     "net.minecraft.world.level.pathfinder.PathfindingContext": "1aefa1716f0f",
     # ...and of what follows a path and steers (src/ai/navigation.cpp, control.cpp)
-    "net.minecraft.world.entity.ai.navigation.PathNavigation": "cfb31d858bee",
+    "net.minecraft.world.entity.ai.navigation.PathNavigation": "d0d983b2d990",
     "net.minecraft.world.entity.ai.navigation.GroundPathNavigation": "893d5b7b061e",
-    "net.minecraft.world.entity.ai.control.MoveControl": "c505c5b291ff",
-    "net.minecraft.world.entity.ai.control.LookControl": "4d337860f5fe",
+    "net.minecraft.world.entity.ai.control.MoveControl": "3b42401e0922",
+    "net.minecraft.world.entity.ai.control.LookControl": "e9f621776939",
     "net.minecraft.world.entity.ai.control.JumpControl": "27fdf17567c8",
-    "net.minecraft.world.entity.ai.control.BodyRotationControl": "a25e69c0311e",
+    "net.minecraft.world.entity.ai.control.BodyRotationControl": "c0e2dd974cb5",
     # ...of what walks and swims, and a frog's classes of it (walk_nodes.cpp, navigation.cpp, control.cpp)
-    "net.minecraft.world.level.pathfinder.AmphibiousNodeEvaluator": "c62b58f5f10a",
+    "net.minecraft.world.level.pathfinder.AmphibiousNodeEvaluator": "47fb72669d03",
     "net.minecraft.world.entity.ai.navigation.AmphibiousPathNavigation": "adfbfe308338",
-    "net.minecraft.world.entity.ai.control.SmoothSwimmingMoveControl": "bfaee3ed986c",
+    "net.minecraft.world.entity.ai.control.SmoothSwimmingMoveControl": "a944e6b52faa",
     "net.minecraft.world.entity.animal.frog.Frog$FrogNodeEvaluator": "a622744a80ce",
     "net.minecraft.world.entity.animal.frog.Frog$FrogPathNavigation": "9f0343768508",
-    "net.minecraft.world.entity.animal.frog.Frog$FrogLookControl": "fbf45ff0d5b8",
+    "net.minecraft.world.entity.animal.frog.Frog$FrogLookControl": "104a193861ea",
     # ...of what only swims (swim_nodes.cpp, navigation.cpp, control.cpp), a turtle's class of what does both, a fish's control
-    "net.minecraft.world.level.pathfinder.SwimNodeEvaluator": "12e9ab7536cd",
+    "net.minecraft.world.level.pathfinder.SwimNodeEvaluator": "e9cf7ca24149",
     "net.minecraft.world.entity.ai.navigation.WaterBoundPathNavigation": "84fa9f28178d",
-    "net.minecraft.world.entity.ai.control.SmoothSwimmingLookControl": "17a14c31c31d",
+    "net.minecraft.world.entity.ai.control.SmoothSwimmingLookControl": "fa5db994a4d1",
     "net.minecraft.world.entity.animal.turtle.Turtle$TurtlePathNavigation": "63f750b1a7ee",
-    "net.minecraft.world.entity.animal.fish.AbstractFish$FishMoveControl": "7d13c128cd50",
+    "net.minecraft.world.entity.animal.fish.AbstractFish$FishMoveControl": "ca9025e2f56b",
     # ...of what flies (fly_nodes.cpp, navigation.cpp, control.cpp), and a bee's and a ghastling's navigation, which are that one
     # and a line or two
-    "net.minecraft.world.level.pathfinder.FlyNodeEvaluator": "3fcda1893d20",
+    "net.minecraft.world.level.pathfinder.FlyNodeEvaluator": "6fb950c18dd5",
     "net.minecraft.world.entity.ai.navigation.FlyingPathNavigation": "9dbb7ed9cd8e",
     "net.minecraft.world.entity.ai.control.FlyingMoveControl": "338162d9c005",
     "net.minecraft.world.entity.animal.bee.Bee$1": "1904db346ef5",
@@ -97,7 +101,7 @@ PORTED = {
     # and its search, which goes no further from its heart than thirty-two blocks (walk_nodes.cpp)
     "net.minecraft.world.entity.monster.creaking.Creaking$CreakingBodyRotationControl": "19cde1c24408",
     "net.minecraft.world.entity.monster.creaking.Creaking$CreakingJumpControl": "9217088d3adf",
-    "net.minecraft.world.entity.monster.creaking.Creaking$CreakingLookControl": "7d68b37f880c",
+    "net.minecraft.world.entity.monster.creaking.Creaking$CreakingLookControl": "282f91dd4c4d",
     "net.minecraft.world.entity.monster.creaking.Creaking$CreakingMoveControl": "6c1bc9b58f02",
     "net.minecraft.world.entity.monster.creaking.Creaking$CreakingPathNavigation": "2705db1a8b0d",
     "net.minecraft.world.entity.monster.creaking.Creaking$HomeNodeEvaluator": "0c0819f32963",
@@ -126,17 +130,18 @@ MALUS = {
     "AbstractVillager": {"FIRE_IN_NEIGHBOR": 16.0, "FIRE": -1.0},
     "CopperGolem": {"FIRE_IN_NEIGHBOR": 16.0, "DAMAGING_IN_NEIGHBOR": 16.0, "FIRE": -1.0},
     "Turtle": {"WATER": 0.0, "DOOR_IRON_CLOSED": -1.0, "DOOR_WOOD_CLOSED": -1.0, "DOOR_OPEN": -1.0},
-    "Bee": {"FIRE": -1.0, "WATER": -1.0, "WATER_BORDER": 16.0, "COCOA": -1.0, "FENCE": -1.0},
-    "Parrot": {"FIRE_IN_NEIGHBOR": -1.0, "FIRE": -1.0, "COCOA": -1.0},
+    "Bee": {"FIRE": -1.0, "WATER": -1.0, "WATER_BORDER": 16.0, "AVOID_IN_AIR": -1.0, "FENCE": -1.0},
+    "Parrot": {"FIRE_IN_NEIGHBOR": -1.0, "FIRE": -1.0, "AVOID_IN_AIR": -1.0},
     "Blaze": {"WATER": -1.0, "LAVA": 8.0, "FIRE_IN_NEIGHBOR": 0.0, "FIRE": 0.0},
     "Guardian": {"WATER": 0.0},
     "Goat": {"POWDER_SNOW": -1.0, "ON_TOP_OF_POWDER_SNOW": -1.0},
-    "Frog": {"WATER": 4.0, "TRAPDOOR": -1.0},
+    "Frog": {"WATER": 4.0, "DROP_DOWN": -1.0},
     "Axolotl": {"WATER": 0.0},
     "Sniffer": {"WATER": -1.0, "ON_TOP_OF_POWDER_SNOW": -1.0, "DAMAGE_CAUTIOUS": -1.0},
     "Warden": {"UNPASSABLE_RAIL": 0.0, "DAMAGING": 8.0, "POWDER_SNOW": 8.0, "LAVA": 8.0, "FIRE": 0.0, "FIRE_IN_NEIGHBOR": 0.0},
-    "Breeze": {"ON_TOP_OF_TRAPDOOR": -1.0, "FIRE": -1.0},
+    "Breeze": {"ON_TOP_OF_DROP_DOWN": -1.0, "FIRE": -1.0},
     "AbstractNautilus": {"WATER": 0.0},
+    "Frostbite": {"POWDER_SNOW": 0.0, "ON_TOP_OF_POWDER_SNOW": 0.0},
 }
 # ...and who calls it anywhere else: a malus that changes while a mob lives is its port's to make, with the
 # mob (or the goal) - until then the type's row is what its constructors set. {class: the methods}.
@@ -163,22 +168,22 @@ ENTITY_ = "net.minecraft.world.entity."
 GOAL_METHODS = ("canUse", "canContinueToUse", "isInterruptable", "start", "stop", "requiresUpdateEveryTick", "tick")
 GOALS = {
     "FloatGoal": {"flags": "JUMP", "every_tick": True, "declares": {"canUse", "requiresUpdateEveryTick", "tick"},
-                  "digest": {"FloatGoal": "ff9ac4141e22"}},
+                  "digest": {"FloatGoal": "d922f9f9c8f2"}},
     "PanicGoal": {"flags": "MOVE", "declares": {"canUse", "start", "stop", "canContinueToUse"}, "digest": {"PanicGoal": "8038361f7b17"}},
     "TemptGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-                  "digest": {"TemptGoal": "bab68a313cec"}},
+                  "digest": {"TemptGoal": "8b2439438006"}},
     "WaterAvoidingRandomStrollGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                       "digest": {"WaterAvoidingRandomStrollGoal": "06ecfd94d729", "RandomStrollGoal": "b004d4c2b2a8"}},
     "LookAtPlayerGoal": {"flags": "LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-                         "digest": {"LookAtPlayerGoal": "39baeb9c2d5c"}},
+                         "digest": {"LookAtPlayerGoal": "fd29dbfca3d7"}},
     "RandomLookAroundGoal": {"flags": "MOVE LOOK", "every_tick": True,
                              "declares": {"canUse", "canContinueToUse", "start", "requiresUpdateEveryTick", "tick"},
-                             "digest": {"RandomLookAroundGoal": "615607c12fe5"}},
-    "BreedGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "stop", "tick"}, "digest": {"BreedGoal": "ca527ce24d5d"}},
+                             "digest": {"RandomLookAroundGoal": "ff990b1632c8"}},
+    "BreedGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "stop", "tick"}, "digest": {"BreedGoal": "773da0608e9a"}},
     "FollowParentGoal": {"flags": "", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
                          "digest": {"FollowParentGoal": "40b168c4a302"}},
     "EatBlockGoal": {"flags": "MOVE LOOK JUMP", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-                     "digest": {"EatBlockGoal": "a36c52bedd29"}},
+                     "digest": {"EatBlockGoal": "b3a34a700e47"}},
     # ---- whom it is after (goals_target.cpp). TargetGoal is the class of all of them: canContinueToUse, stop.
     "NearestAttackableTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                     "digest": {"target.NearestAttackableTargetGoal": "038d5a069099", "target.TargetGoal": "49958e882dbb"}},
@@ -190,17 +195,17 @@ GOALS = {
     # ---- and how it fights (goals_attack.cpp)
     "MeleeAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                         "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                        "digest": {"MeleeAttackGoal": "2172e3a53d63"}},
+                        "digest": {"MeleeAttackGoal": "b3851bf9a679"}},
     "ZombieAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                          "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                         "digest": {"ZombieAttackGoal": "76ff6dfd8c53", "MeleeAttackGoal": "2172e3a53d63"}},
+                         "digest": {"ZombieAttackGoal": "067b40fc48a6", "MeleeAttackGoal": "b3851bf9a679"}},
     "Spider$SpiderAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                                 "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                                "digest": {ENTITY_ + "monster.spider.Spider$SpiderAttackGoal": "924f2dfa239f", "MeleeAttackGoal": "2172e3a53d63"}},
+                                "digest": {ENTITY_ + "monster.spider.Spider$SpiderAttackGoal": "924f2dfa239f", "MeleeAttackGoal": "b3851bf9a679"}},
     # (An anonymous class: an operator is told of it by no name at all - Class.getSimpleName.)
     "AbstractSkeleton$1": {"id": "SkeletonMelee", "flags": "MOVE LOOK", "every_tick": True,
                            "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                           "digest": {ENTITY_ + "monster.skeleton.AbstractSkeleton$1": "79c7f25f1821", "MeleeAttackGoal": "2172e3a53d63"}},
+                           "digest": {ENTITY_ + "monster.skeleton.AbstractSkeleton$1": "79c7f25f1821", "MeleeAttackGoal": "b3851bf9a679"}},
     "SwellGoal": {"flags": "MOVE", "every_tick": True, "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
                   "digest": {"SwellGoal": "56e55393c8da"}},
     "AvoidEntityGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
@@ -209,12 +214,12 @@ GOALS = {
                          "digest": {"LeapAtTargetGoal": "0735fd37374b"}},
     "RangedBowAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                             "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                            "digest": {"RangedBowAttackGoal": "59b00a62faa3"}},
+                            "digest": {"RangedBowAttackGoal": "cd6782341d55"}},
     "RestrictSunGoal": {"flags": "", "declares": {"canUse", "start", "stop"}, "digest": {"RestrictSunGoal": "c7020df3e910"}},
     "FleeSunGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start"}, "digest": {"FleeSunGoal": "ea5fd539df7b"}},
     # ---- an enderman's (server/mobs/mob_enderman.cpp)
     "Enderman$EndermanFreezeWhenLookedAt": {"flags": "MOVE JUMP", "declares": {"canUse", "start", "tick"},
-                                            "digest": {ENTITY_ + "monster.Enderman$EndermanFreezeWhenLookedAt": "bf463f51e92c"}},
+                                            "digest": {ENTITY_ + "monster.Enderman$EndermanFreezeWhenLookedAt": "2c352e66bd97"}},
     "Enderman$EndermanLeaveBlockGoal": {"flags": "", "declares": {"canUse", "tick"},
                                         "digest": {ENTITY_ + "monster.Enderman$EndermanLeaveBlockGoal": "5abf231d3bf8"}},
     "Enderman$EndermanTakeBlockGoal": {"flags": "", "declares": {"canUse", "tick"},
@@ -230,7 +235,7 @@ GOALS = {
     # player in a game that is not peaceful (its getTargetSearchArea is asked of no search for a player).
     "Shulker$ShulkerAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                                   "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                                  "digest": {ENTITY_ + "monster.Shulker$ShulkerAttackGoal": "bf16b8071730"}},
+                                  "digest": {ENTITY_ + "monster.Shulker$ShulkerAttackGoal": "145989f692f8"}},
     "Shulker$ShulkerPeekGoal": {"flags": "", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
                                 "digest": {ENTITY_ + "monster.Shulker$ShulkerPeekGoal": "45e90db7717b"}},
     "Shulker$ShulkerNearestAttackGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
@@ -244,12 +249,12 @@ GOALS = {
                                                     "target.TargetGoal": "49958e882dbb"}},
     # ---- and one of a village (goals_village.cpp)
     "MoveThroughVillageGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
-                               "digest": {"MoveThroughVillageGoal": "74c25943001a"},
+                               "digest": {"MoveThroughVillageGoal": "d222640022fd"},
                                "fields": {"speed": "speed", "distance": "n", "at_night": "f0"}},
     # (...and this one, whose id stands here, does: goals_blocks.cpp.)
     "Zombie$ZombieAttackTurtleEggGoal": {"flags": "MOVE JUMP", "every_tick": True,
                                          "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                                         "digest": {ENTITY_ + "monster.zombie.Zombie$ZombieAttackTurtleEggGoal": "fcdfbddc7147",
+                                         "digest": {ENTITY_ + "monster.zombie.Zombie$ZombieAttackTurtleEggGoal": "0be0a333df99",
                                                     "RemoveBlockGoal": "35e0422d4252", "MoveToBlockGoal": "82c14b21f458"}},
     # ---- what an endermite and a silverfish do beside the others' (goals_idle.cpp; server/mobs/mob_mites.cpp)
     "ClimbOnTopOfPowderSnowGoal": {"flags": "JUMP", "every_tick": True, "declares": {"canUse", "requiresUpdateEveryTick", "tick"},
@@ -263,13 +268,13 @@ GOALS = {
     # ---- a blaze's (server/mobs/mob_blaze.cpp), and the way back to its home, where it has one (goals_idle.cpp)
     "Blaze$BlazeAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                               "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                              "digest": {ENTITY_ + "monster.Blaze$BlazeAttackGoal": "04403e0722b7"}},
+                              "digest": {ENTITY_ + "monster.Blaze$BlazeAttackGoal": "24cea0173f5b"}},
     "MoveTowardsRestrictionGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start"},
                                    "digest": {"MoveTowardsRestrictionGoal": "9c5122e67cea"}},
     # ---- a snow golem's (goals_attack.cpp; what it throws, server/mobs/mob_snow_golem.cpp)
     "RangedAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                          "declares": {"canUse", "canContinueToUse", "stop", "requiresUpdateEveryTick", "tick"},
-                         "digest": {"RangedAttackGoal": "4a2272b100af"}},
+                         "digest": {"RangedAttackGoal": "a24dab9292dd"}},
     # ---- a stroll anywhere, water or not (goals_idle.cpp): WaterAvoidingRandomStrollGoal's functions, with
     # DefaultRandomPos.getPos(mob, 10, 7) for its getPosition
     "RandomStrollGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
@@ -280,7 +285,7 @@ GOALS = {
     "PolarBear$PolarBearMeleeAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                                            "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
                                            "digest": {ENTITY_ + "animal.polarbear.PolarBear$PolarBearMeleeAttackGoal": "e5b98b95def9",
-                                                      "MeleeAttackGoal": "2172e3a53d63"}},
+                                                      "MeleeAttackGoal": "b3851bf9a679"}},
     "PolarBear$PolarBearHurtByTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                             "digest": {ENTITY_ + "animal.polarbear.PolarBear$PolarBearHurtByTargetGoal": "645b4dbfe782",
                                                        "target.HurtByTargetGoal": "c367db0579e8",
@@ -302,7 +307,7 @@ GOALS = {
                                        "digest": {"GolemRandomStrollInVillageGoal": "88fd3fddf177",
                                                   "RandomStrollGoal": "b004d4c2b2a8"}},
     "OfferFlowerGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-                        "digest": {"OfferFlowerGoal": "2260af1fe14e"}},
+                        "digest": {"OfferFlowerGoal": "9193ad96b848"}},
     # DefendVillageTargetGoal (mob_iron_golem.cpp): a player of whom a villager about it thinks a hundred worse than nothing -
     # by what that one has made of the blows it took, and has heard of others (Villagers::reputation).
     "DefendVillageTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
@@ -310,7 +315,7 @@ GOALS = {
     # ---- a zombie at a door (goals_doors.cpp; DoorInteractGoal is the class of it). A row that comes and goes: `late`.
     "BreakDoorGoal": {"flags": "", "every_tick": True,
                       "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                      "digest": {"BreakDoorGoal": "ad2f701c90a3", "DoorInteractGoal": "0ad2b0cf3957"}},
+                      "digest": {"BreakDoorGoal": "204f0e8bad74", "DoorInteractGoal": "0ad2b0cf3957"}},
     # ---- a vindicator's (server/mobs/mob_vindicator.cpp): a NearestAttackableTargetGoal of whatever lives, of one that is
     # called Johnny.
     "Vindicator$VindicatorJohnnyAttackGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
@@ -320,27 +325,27 @@ GOALS = {
     # ---- what patrols and what raids (server/mobs/goals_raid.cpp; docs/conventions/raids.md): the way to where a patrol goes; the
     # banner of a wave whose leader is dead; the way to the village of its raid, and from bed to bed in it; a raid that was won.
     "PatrollingMonster$LongDistancePatrolGoal": {"flags": "MOVE", "declares": {"canUse", "start", "stop", "tick"},
-                                                 "digest": {ENTITY_ + "monster.PatrollingMonster$LongDistancePatrolGoal": "4169327acc69"}},
+                                                 "digest": {ENTITY_ + "monster.PatrollingMonster$LongDistancePatrolGoal": "6087e119184b"}},
     "Raider$ObtainRaidLeaderBannerGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
                                           "digest": {ENTITY_ + "raid.Raider$ObtainRaidLeaderBannerGoal": "4e997a5ac2f9"}},
     "PathfindToRaidGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "tick"},
-                           "digest": {"PathfindToRaidGoal": "720b18cc0693"}},
+                           "digest": {"PathfindToRaidGoal": "bc8f88af799d"}},
     "Raider$RaiderMoveThroughVillageGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-                                            "digest": {ENTITY_ + "raid.Raider$RaiderMoveThroughVillageGoal": "67a96649938f"}},
+                                            "digest": {ENTITY_ + "raid.Raider$RaiderMoveThroughVillageGoal": "1a7eac72cc3d"}},
     "Raider$RaiderCelebration": {"flags": "MOVE", "declares": {"canUse", "start", "stop", "tick"},
                                  "digest": {ENTITY_ + "raid.Raider$RaiderCelebration": "9ca002bf0004"}},
     # ...a vindicator at a door, broken or opened (goals_doors.cpp), and one that is not of a raid: it stands and shouts first.
     "Vindicator$VindicatorBreakDoorGoal": {"flags": "MOVE", "every_tick": True,
                                            "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
                                            "digest": {ENTITY_ + "monster.illager.Vindicator$VindicatorBreakDoorGoal": "0d366cb536fe",
-                                                      "BreakDoorGoal": "ad2f701c90a3", "DoorInteractGoal": "0ad2b0cf3957"}},
+                                                      "BreakDoorGoal": "204f0e8bad74", "DoorInteractGoal": "0ad2b0cf3957"}},
     "AbstractIllager$RaiderOpenDoorGoal": {"flags": "", "every_tick": True,
                                            "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
                                            "digest": {ENTITY_ + "monster.illager.AbstractIllager$RaiderOpenDoorGoal": "a5d7816ad11b",
                                                       "OpenDoorGoal": "d1d371b57088", "DoorInteractGoal": "0ad2b0cf3957"}},
     "Raider$HoldGroundAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
                                     "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
-                                    "digest": {ENTITY_ + "raid.Raider$HoldGroundAttackGoal": "0cf38df262bd"}},
+                                    "digest": {ENTITY_ + "raid.Raider$HoldGroundAttackGoal": "863b08596dd7"}},
     # ---- a strider's (server/mobs/mob_strider.cpp; MoveToBlockGoal's own part: goals_blocks.cpp)
     "Strider$StriderGoToLavaGoal": {"flags": "MOVE JUMP", "every_tick": True,
                                     "declares": {"canUse", "canContinueToUse", "start", "requiresUpdateEveryTick", "tick"},
@@ -357,7 +362,7 @@ GOALS = {
                         "digest": {"RandomStandGoal": "ef020968ef34"}},
     # ...a skeleton horse's, of one that is a trap (`late`: setTrap adds it and takes it away): somebody comes near, and it is four
     # horsemen
-    "SkeletonTrapGoal": {"flags": "", "declares": {"canUse", "tick"}, "digest": {ENTITY_ + "animal.equine.SkeletonTrapGoal": "a8b2213f5ca6"}},
+    "SkeletonTrapGoal": {"flags": "", "declares": {"canUse", "tick"}, "digest": {ENTITY_ + "animal.equine.SkeletonTrapGoal": "6b1e760f29a9"}},
     # ...and a llama's (server/mobs/mob_llama.cpp): behind the one before it, where the first of them is led; a HurtByTargetGoal
     # that is over once it has spat; a NearestAttackableTargetGoal of a wolf, over a quarter of the way it sees.
     "LlamaFollowCaravanGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "stop", "tick"},
@@ -373,7 +378,7 @@ GOALS = {
     # lies by it; the way up of what has little air left, which nothing interrupts (`kept`: isInterruptable says no)
     "RandomSwimmingGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                            "digest": {"RandomSwimmingGoal": "4b02ba0c17e8", "RandomStrollGoal": "b004d4c2b2a8"}},
-    "TryFindLiquidGoal": {"flags": "", "declares": {"canUse", "start"}, "digest": {"TryFindLiquidGoal": "cd3af495f9b2"}},
+    "TryFindLiquidGoal": {"flags": "", "declares": {"canUse", "start"}, "digest": {"TryFindLiquidGoal": "7dfd6cf5bbdb"}},
     "BreathAirGoal": {"flags": "MOVE LOOK", "kept": True, "declares": {"canUse", "canContinueToUse", "isInterruptable", "start", "tick"},
                       "digest": {"BreathAirGoal": "1797761fda70"}},
     # ---- what is tame (server/mobs/goals_tame.cpp; docs/conventions/taming.md): it sits where it was told to; it follows whose it
@@ -382,7 +387,7 @@ GOALS = {
     "SitWhenOrderedToGoal": {"flags": "MOVE JUMP", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                              "digest": {"SitWhenOrderedToGoal": "a8e70e697050"}},
     "FollowOwnerGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-                        "digest": {"FollowOwnerGoal": "e48859609cf9"}},
+                        "digest": {"FollowOwnerGoal": "35ea3e778245"}},
     "OwnerHurtByTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                               "digest": {"target.OwnerHurtByTargetGoal": "0d29dbd07ac9", "target.TargetGoal": "49958e882dbb"}},
     "OwnerHurtTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
@@ -434,16 +439,16 @@ def goal_told(cls: str) -> str:
 PORTED_MIND = {
     # ...and what an animal is made of where it spawns and is bred (server/mobs/mob_animals.cpp)
     "net.minecraft.world.entity.animal.sheep.SheepColorSpawnRules": "ea5f2163e11c",
-    "net.minecraft.world.entity.variant.VariantUtils": "34787242b5c0",
+    "net.minecraft.world.entity.variant.VariantUtils": "1ef330106347",
     "net.minecraft.world.entity.variant.PriorityProvider": "b28dc73ad141",
     # ...a lead, and the knot it makes on a fence (phys/leash.hpp, server/entities/leashes.cpp)
-    "net.minecraft.world.entity.Leashable": "c0b6a6dcd41a",
+    "net.minecraft.world.entity.Leashable": "76e4ba7c03ec",
     "net.minecraft.world.entity.Leashable$LeashData": "4c4ebd00829a",
     "net.minecraft.world.entity.Leashable$Wrench": "7ce2018506c6",
-    "net.minecraft.world.entity.decoration.LeashFenceKnotEntity": "635067f57b8b",
-    "net.minecraft.world.entity.decoration.BlockAttachedEntity": "31942df149cd",
+    "net.minecraft.world.entity.decoration.LeashFenceKnotEntity": "e1f70e2310b1",
+    "net.minecraft.world.entity.decoration.BlockAttachedEntity": "f2937b974e45",
     "net.minecraft.world.item.LeadItem": "e8e2222002a0",
-    "net.minecraft.world.entity.ConversionType": "77717155b737",
+    "net.minecraft.world.entity.ConversionType": "e88a00a361b2",
     "net.minecraft.world.entity.ConversionType$1": "101788253ad3",
     GOAL + "GoalSelector": "9a1e7e9e20c4",
     GOAL + "WrappedGoal": "0d5a1ef0479b",
@@ -693,7 +698,7 @@ PORTED_MOBS = {
             "getAmbientSound": "engine", "getHurtSound": "engine", "getDeathSound": "engine",
             "playEatingSound": "ported", "playStepSound": "engine",
             "mobInteract": "ported", "canUseSlot": "ported",    # (and tickRidden, boost: server/mobs/mounts.cpp)
-            "canDispenserEquipIntoSlot": "ported", "getEquipSound": "ported",
+            "canDispenserEquipIntoSlot": "ported", "getSaddleEquipSound": "ported",
             # (getRiddenInput, getRiddenSpeed: what moves it is its rider's client - canSimulateMovement is false on a server.)
             "thunderHit": "ported", "tickRidden": "ported", "getRiddenInput": "client",
             "getRiddenSpeed": "client", "boost": "ported", "getDefaultDimensions": "engine",
@@ -892,6 +897,7 @@ PORTED_MOBS = {
             "getSwimSound": "engine", "getSwimSplashSound": "elsewhere", "getHurtSound": "elsewhere",
             "getDeathSound": "elsewhere", "getFallSounds": "elsewhere", "getWalkTargetValue": "ported",
             "isDarkEnoughToSpawn": "elsewhere", "checkMonsterSpawnRules": "elsewhere", "checkAnyLightMonsterSpawnRules": "elsewhere",
+            "checkColdVariantSpawnRules": "elsewhere",
             "checkSurfaceMonstersSpawnRules": "elsewhere", "createMonsterAttributes": "engine", "shouldDropExperience": "elsewhere",
             "shouldDropLoot": "elsewhere", "isPreventingPlayerRest": "elsewhere", "getProjectile": "ported",
         },
@@ -928,6 +934,8 @@ PORTED_MOBS = {
             "hurtServer": "ported",
             "doHurtTarget": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "getStepSound": "engine", "getConversionSound": "ported", "convertsToWhenDrowning": "ported",
+            "isFreezingConverting": "ported", "convertsWhenFreezing": "ported", "convertsToWhenFreezing": "ported",
+            "getFreezingConversionSound": "ported",
             "playStepSound": "engine", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
             "populateDefaultEquipmentSlots": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "killedEntity": "ported", "getDefaultDimensions": "engine",
@@ -945,7 +953,8 @@ PORTED_MOBS = {
         "declares": {
             "isSunSensitive": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "getStepSound": "engine", "doHurtTarget": "ported", "convertsInWater": "ported",
-            "getConversionSound": "ported", "convertsToWhenDrowning": "ported", "getDefaultDimensions": "engine",
+            "getConversionSound": "ported", "convertsToWhenDrowning": "ported", "getFreezingConversionSound": "ported",
+            "convertsToWhenFreezing": "ported", "getDefaultDimensions": "engine",
             "finalizeSpawn": "ported",
         },
     },
@@ -1030,7 +1039,7 @@ PORTED_MOBS = {
         "declares": {
             "registerGoals": "ported", "createNavigation": "engine", "defineSynchedData": "ported", "tick": "ported",
             "createAttributes": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "playStepSound": "engine", "onClimbable": "ported", "makeStuckInBlock": "ported", "canBeAffected": "elsewhere",
+            "playStepSound": "engine", "onClimbable": "ported", "makeStuckInBlock": "ported",
             "isClimbing": "ported", "setClimbing": "ported",
             "finalizeSpawn": "ported",
             "getVehicleAttachmentPoint": "ported",
@@ -1081,12 +1090,12 @@ PORTED_MOBS = {
         "class": ENTITY + "monster.skeleton.Stray",
         "ambient": "entity.stray.ambient", "arrow": ("slowness", 600),
         "declares": {
-            "checkStraySpawnRules": "elsewhere", "getAmbientSound": "engine", "getHurtSound": "elsewhere",
+            "getAmbientSound": "engine", "getHurtSound": "elsewhere",
             "getDeathSound": "elsewhere", "getStepSound": "engine", "getArrow": "ported",
         },
     },
     # A skeleton of the nether: after piglins too, made with a stone sword and a harder hit that withers; what it shoots
-    # burns; wither does nothing to it (gen_effects.CLASS_IMMUNITY), nor does fire (its type is fire_immune).
+    # burns; wither does nothing to it (#immune_to_wither), nor does fire (its type is fire_immune).
     "WitherSkeleton": {
         "class": ENTITY + "monster.skeleton.WitherSkeleton",
         "ambient": "entity.wither_skeleton.ambient", "arrow": ("fire", 100.0),
@@ -1096,7 +1105,7 @@ PORTED_MOBS = {
             "registerGoals": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "getStepSound": "engine", "getPreferredWeaponType": "ported", "canHoldItem": "ported",
             "populateDefaultEquipmentSlots": "ported", "populateDefaultEquipmentEnchantments": "ported",
-            "finalizeSpawn": "ported", "doHurtTarget": "ported", "getArrow": "ported", "canBeAffected": "engine",
+            "finalizeSpawn": "ported", "doHurtTarget": "ported", "getArrow": "ported",
         },
     },
     # A skeleton of the desert: its arrows weaken, it shoots more slowly, and weakness does nothing to it.
@@ -1106,7 +1115,7 @@ PORTED_MOBS = {
         "declares": {
             "getArrow": "ported", "createAttributes": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere",
             "getDeathSound": "elsewhere", "getStepSound": "engine", "getHardAttackInterval": "ported",
-            "getAttackInterval": "ported", "canBeAffected": "engine",
+            "getAttackInterval": "ported",
         },
     },
     # A skeleton of the swamp: its arrows poison, it shoots more slowly, and shears take two mushrooms off it.
@@ -1255,7 +1264,7 @@ PORTED_MOBS = {
         ],
         "declares": {
             "addBehaviourGoals": "ported", "createAttributes": "engine", "getDefaultDimensions": "engine",
-            "convertsInWater": "ported", "customServerAiStep": "ported", "maybePlayFirstAngerSound": "ported",
+            "convertsInWater": "ported", "convertsWhenFreezing": "ported", "customServerAiStep": "ported", "maybePlayFirstAngerSound": "ported",
             "maybeAlertOthers": "ported", "alertOthers": "ported", "playAngerSound": "ported", "setTarget": "ported",
             "startPersistentAngerTimer": "ported", "checkZombifiedPiglinSpawnRules": "elsewhere",
             "checkSpawnObstruction": "elsewhere", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
@@ -1401,8 +1410,8 @@ PORTED_MOBS = {
             "canDispenserEquipIntoSlot": "ported", "getTemper": "ported", "setTemper": "ported", "modifyTemper": "ported",
             "isPushable": "elsewhere",      # (gen_physics.PUSHED_ANYHOW, Game::pushable)
             "eating": "ported", "causeFallDamage": "ported", "getInventorySize": "ported", "createInventory": "ported",
-            "getEquipSound": "ported", "hurtServer": "ported", "canPerformRearing": "ported", "getEatingSound": "ported",
-            "getAngrySound": "ported", "playStepSound": "engine", "isWoodSoundType": "engine", "playGallopSound": "ported",
+            "getSaddleEquipSound": "ported", "hurtServer": "ported", "canPerformRearing": "ported", "getEatingSound": "ported",
+            "getAngrySound": "ported", "playStepSound": "engine", "playGallopSound": "ported",
             "createBaseHorseAttributes": "engine", "getMaxSpawnClusterSize": "elsewhere", "getMaxTemper": "ported",
             "getSoundVolume": "engine", "getAmbientSoundInterval": "engine", "openCustomInventoryScreen": "ported",
             "fedFood": "ported", "handleEating": "ported", "doPlayerRide": "ported", "isImmobile": "ported", "isFood": "engine",
@@ -1459,7 +1468,7 @@ PORTED_MOBS = {
             "getStandUpSound": "ported", "getSitDownSound": "ported", "standUpInstantly": "ported",
             "resetLastPoseChangeTick": "ported", "resetLastPoseChangeTickToFullStand": "ported", "getPoseTime": "ported",
             # (onSyncedDataUpdated: "dashCooldown = dashCooldown == 0 ? 55 : dashCooldown" as DASH changes, on either side.)
-            "getEquipSound": "ported", "getSaddleSound": "ported", "onSyncedDataUpdated": "ported",
+            "getSaddleEquipSound": "ported", "onSyncedDataUpdated": "ported",
             "isTamed": "ported", "openCustomInventoryScreen": "ported", "createBodyControl": "ported",
         },
     },
@@ -1573,7 +1582,7 @@ PORTED_MOBS = {
         "lambdas": {"lambda$registerGoals$0": "return i.is(ItemTags.STRIDER_TEMPT_ITEMS);"},
         "declares": {
             "checkStriderSpawnRules": "elsewhere", "onSyncedDataUpdated": "client", "defineSynchedData": "ported",
-            "canUseSlot": "ported", "canDispenserEquipIntoSlot": "ported", "getEquipSound": "ported", "registerGoals": "ported",
+            "canUseSlot": "ported", "canDispenserEquipIntoSlot": "ported", "getSaddleEquipSound": "ported", "registerGoals": "ported",
             "setSuffocating": "ported", "isSuffocating": "ported",
             # (gen_physics.LAVA_WALKERS: phys::Kind::lava_walker)
             "canStandOnFluid": "elsewhere", "checkFallDamage": "elsewhere", "getLiquidCollisionShape": "elsewhere",
@@ -1581,6 +1590,7 @@ PORTED_MOBS = {
             "getControllingPassenger": "elsewhere", "getDismountLocationForPassenger": "elsewhere", "canAddPassenger": "elsewhere",
             "tickRidden": "ported", "getRiddenInput": "client", "getRiddenSpeed": "client", "nextStep": "engine",
             "playStepSound": "engine", "boost": "ported", "tick": "ported", "isBeingTempted": "ported",
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",      # (the boost of whoever steers it)
             "shouldPassengersInheritMalus": "elsewhere",     # (whoever steers it goes by its navigation: docs/conventions/riding.md)
             "floatStrider": "ported", "createAttributes": "engine", "getAmbientSound": "ported", "getHurtSound": "elsewhere",
             "getDeathSound": "elsewhere", "isSensitiveToWater": "engine", "isOnFire": "elsewhere", "createNavigation": "engine",
@@ -1617,7 +1627,7 @@ PORTED_MOBS = {
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "getSlot": "ported",
             "mobInteract": "ported", "equipChest": "ported", "getQuadLeashOffsets": "client",
-            "playChestEquipsSound": "ported", "getInventoryColumns": "ported",
+            "getChestEquipSound": "ported", "playChestEquipsSound": "ported", "getInventoryColumns": "ported",
         },
     },
     "Donkey": {
@@ -1634,7 +1644,7 @@ PORTED_MOBS = {
         "ambient": "entity.mule.ambient", "offspring": "mule",
         "declares": {
             "getAmbientSound": "engine", "getAngrySound": "ported", "getDeathSound": "elsewhere", "getEatingSound": "ported",
-            "getHurtSound": "elsewhere", "playJumpSound": "ported", "playChestEquipsSound": "ported", "getBreedOffspring": "engine",
+            "getHurtSound": "elsewhere", "playJumpSound": "ported", "getChestEquipSound": "ported", "getBreedOffspring": "engine",
         },
     },
     "SkeletonHorse": {
@@ -1707,7 +1717,7 @@ PORTED_MOBS = {
             "get": TO_STACK, "applyImplicitComponents": "ported", "applyImplicitComponent": "ported", "isFood": "engine",
             "handleEating": "ported", "isImmobile": "ported", "finalizeSpawn": "ported", "canPerformRearing": "ported",
             "getAngrySound": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getEatingSound": "ported", "playStepSound": "engine", "playChestEquipsSound": "ported",
+            "getEatingSound": "ported", "playStepSound": "engine", "getChestEquipSound": "ported",
             "getInventoryColumns": "ported", "canUseSlot": "ported", "getMaxTemper": "ported", "canMate": "ported",
             "getBreedOffspring": "ported", "makeNewLlama": "ported", "spit": "ported", "setDidSpit": "ported",
             "causeFallDamage": "ported", "leaveCaravan": "ported", "joinCaravan": "ported", "hasCaravanTail": "ported",
@@ -2347,7 +2357,7 @@ def _dye_mix(data, colors: list[str]) -> list[list[int]]:
 
 
 def _path_states(tags: gen_tags.Tags, of_state: list[dict], by_state: dict[str, list[int]], cols: dict) -> bytes:
-    """path::kState: WalkNodeEvaluator.getPathTypeFromState line for line, for half of what it asks are tags, and a data pack may change
+    """path::kState: WalkNodeEvaluator.getPathTypeFromState line for line, for most of what it asks are tags, and a data pack may change
     those (gen_tags.py); and BlockState.isPathfindable. Both are held against what the jar's own methods answered of every state (gamedata)."""
     n = len(of_state)
     ids = {name: i for i, (name, _) in enumerate(PATH_TYPES)}
@@ -2357,27 +2367,13 @@ def _path_states(tags: gen_tags.Tags, of_state: list[dict], by_state: dict[str, 
         """A step that asks no tag: `value` of the states of which it holds."""
         return (None, None, [value if asked(s) else None for s in range(n)])
 
-    def named(*names: str):
-        return lambda s: of_state[s]["name"].split(":", 1)[1] in names
-
-    def is_a(cls: str):
-        return lambda s: cls in of_state[s]["class"]
-
     tags.table("path::kState", n, of="state")
     kind = tags.column("path::kState", 0x1F, [
-        where(lambda s: of_state[s]["settings"]["isAir"], ids["OPEN"]),
-        ("block", "trapdoors", ids["TRAPDOOR"]), where(named("lily_pad", "big_dripleaf"), ids["TRAPDOOR"]),
-        where(named("powder_snow"), ids["POWDER_SNOW"]),
-        where(named("cactus", "sweet_berry_bush"), ids["DAMAGING"]),
-        where(named("honey_block"), ids["STICKY_HONEY"]),
-        where(named("cocoa"), ids["COCOA"]),
-        where(named("wither_rose"), ids["DAMAGE_CAUTIOUS"]), ("block", "speleothems", ids["DAMAGE_CAUTIOUS"]),
+        *(("block", f"pathfinding/{tag}", ids[name]) for name, tag in PATH_TAGS),
         ("fluid", "lava", ids["LAVA"]),
         *burning(of_state, ids["FIRE"]),
         # (Open, or of wood - which a hand opens - or of iron: what the jar said of a door, whatever tag it is put in.)
         (None, None, [types[s] if "DoorBlock" in of_state[s]["class"] else None for s in range(n)]),
-        where(is_a("BaseRailBlock"), ids["RAIL"]),
-        where(is_a("LeavesBlock"), ids["LEAVES"]),
         ("block", "fences", ids["FENCE"]), ("block", "walls", ids["FENCE"]),
         where(lambda s: "FenceGateBlock" in of_state[s]["class"] and not gen_tags.has_value(of_state[s], s, "open", "true"), ids["FENCE"]),
         where(lambda s: "LiquidBlock" not in of_state[s]["class"] and not open_to[s] & 1, ids["BLOCKED"]),
@@ -2432,6 +2428,10 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, fluid_tags: dict
         die("PathType is not what gen_mobs.PATH_TYPES has: a constant that is new, or a malus that changed - read "
             "WalkNodeEvaluator again for what it does with it, then update PATH_TYPES\n"
             f"       the jar: {[(c['name'], c['malus']) for c in enum]}")
+    said = re.findall(r'^    (\w+) = new PathType\("\w+", \d+, \d+, [-\d.]+f?, BlockTags\.(\w+)\);$',
+                      pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [PATH_TYPE]), None, fields=True), re.M)
+    if said != [(name, f"PATHFINDING_{tag.upper()}") for name, tag in PATH_TAGS]:
+        die(f"PathType's block tags are {said}, gen_mobs.PATH_TAGS has others")
     if states["legend"]["path_type"] != [name for name, _ in PATH_TYPES] or states["legend"]["pathfindable"] != ["LAND", "WATER", "AIR"]:
         die("gamedata states.path_type / pathfindable are not in PathType's and PathComputationType's order - run: mcgen.py gamedata")
     if len(PATH_TYPES) > 32:

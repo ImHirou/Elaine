@@ -333,7 +333,7 @@ TEST(TimeCommandArguments, ATimeIsANumberAndAUnit) {
 }
 
 TEST(TimeCommandArguments, TheTree) {
-    // The nodes of "time set": a time with its bounds as a number has them (a least one, of "time add" none), and an identifier
+    // The nodes of "time set": a time with its bounds - a flag for each there is, and an int -, and an identifier
     // the client asks the server about.
     cmd::Registry r;
     r.add("time set <time:time>", cmd::kAll, &nothing);
@@ -350,8 +350,8 @@ TEST(TimeCommandArguments, TheTree) {
     namespace suggestion = proto::gen::command::suggestion;
     // flags: an argument (2) that runs (4); no children; the name; the parser and its properties.
     const Bytes runs{2 | 4, 0}, asks{2 | 4 | 16, 0};
-    EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + Bytes(1, 1) + Bytes(4, 0)));
-    EXPECT_TRUE(holds(str("time") + vi(argument::kTime) + Bytes(1, 0)));
+    EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + (Bytes{1, 0, 0, 0, 0})));
+    EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + (Bytes{0, 2 | 4 | 16, 0})));  // (no bounds, and the next node)
     // ...with suggestions of its own (16), which are the server's to give.
     EXPECT_TRUE(holds(asks + str("timemarker") + vi(argument::kResourceLocation) + vi(suggestion::kAskServer)));
     EXPECT_TRUE(holds(asks + str("timeline") + vi(argument::kResource) + str("minecraft:timeline") + vi(suggestion::kAskServer)));
@@ -447,9 +447,10 @@ TEST(TickCommandArguments, ItsSuggestionsAreItsOwn) {
     namespace argument = proto::gen::command::argument;
     namespace suggestion = proto::gen::command::suggestion;
     const Bytes asks{2 | 4 | 16, 0};  // an argument that runs, with suggestions of its own; no children
+    // (SuggestLiteralString: the words go along, and the client offers them by itself.)
     EXPECT_TRUE(holds(asks + str("rate") + vi(argument::kFloat) + Bytes{3} + f32(1.0f) + f32(10000.0f) +
-                      vi(suggestion::kLiteral) + vi(1) + str("20")));
-    EXPECT_TRUE(holds(asks + str("time") + vi(argument::kTime) + (Bytes{1, 0, 0, 0, 1}) + vi(suggestion::kLiteral) + vi(2) +
+                      vi(suggestion::kLiteral) + Bytes{1} + str("20")));
+    EXPECT_TRUE(holds(asks + str("time") + vi(argument::kTime) + (Bytes{1, 0, 0, 0, 1}) + vi(suggestion::kLiteral) + Bytes{2} +
                       str("1t") + str("1s")));
 
     const auto suggest = [&](std::string_view line) {
