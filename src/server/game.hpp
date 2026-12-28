@@ -115,6 +115,9 @@ struct PortalShape;  // (world/portal_shape.hpp)
 }
 
 namespace server {
+namespace record {
+struct Of;  // server/save/persist.hpp
+}
 struct LootWork;                                          // server/items/loot_context.hpp
 namespace of_place = proto::gen::environment::attribute;  // Game::says
 namespace packs {
@@ -1092,13 +1095,13 @@ class Game {
     void write_group(u32 slot, base::ByteBuf& out);
     std::vector<u32> seats_in(const std::vector<u32>& all) const;  // ...of each, whom of them it sits on: by its place among them
     void write_group(const std::vector<u32>& all, const std::vector<u32>& on, base::ByteBuf& out);
-    bool read_group(proto::Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead = 0);
+    bool read_group(proto::Reader& r, const record::Of& of, const Placed* at, u32& slot, i64 ahead = 0);
     void take_group(u32 slot);
     u32 only_player_on(u32 slot);
     std::vector<u32> aboard_;  // (only_player_on, file_has_vehicle, shot_outside_owner: for a moment)
     // One of them alone: these two are write_group's and read_group's.
     void write_entity(u32 slot, base::ByteBuf& out);
-    bool read_entity(proto::Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead = 0);
+    bool read_entity(proto::Reader& r, const record::Of& of, const Placed* at, u32& slot, i64 ahead = 0);
     bool twin_read_ = false;  // ...the last that was read is in this world already: passed over
     void read_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_made_block_entities(world::Chunk& c, std::span<const u8> bytes);
@@ -3794,7 +3797,7 @@ class Game {
     void keep_untickable(u32 slot);
     bool hurt(u32 row, const DamageSource& source, float damage);
     bool hurt_living(u32 row, const DamageSource& source, float damage);
-    void tell_of_hit(u32 slot, const DamageSource& source, float original, float damage, float kept_off);
+    void tell_of_hit(u32 slot, const DamageSource& source, float original, float damage, const std::optional<float>& kept);
     u32 player_behind_hit(const DamageSource& source) const;
     bool hurt_item(u32 row, const DamageSource& source, float damage);
     bool hurt_armor_stand(u32 row, const DamageSource& source, float damage);
@@ -3809,7 +3812,8 @@ class Game {
     bool spared_by_rules(const DamageSource& source) const;  // Player.isInvulnerableTo: drowning_damage and its like
     void actually_hurt(u32 row, const DamageSource& source, float damage);
     bool immune_to(u32 row, const DamageSource& source);
-    float apply_item_blocking(u32 row, const DamageSource& source, float damage);
+    std::optional<float> apply_item_blocking(u32 row, const DamageSource& source, float damage);
+    bool throws_back_at_nought(const DamageSource& source) const;
     void hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last);
     float after_armor(u32 row, const DamageSource& source, float damage);
     float disables_blocking(u32 row) const;
@@ -3833,7 +3837,9 @@ class Game {
     void stop_using(u32 pi, bool spent = false);                     // spent: it was the last of its stack that it used
     void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
     void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
-    void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);
+    void user_sound(u32 row, const item::Sound& sound, float volume, float pitch);  // Entity.playSound, of who uses something
+    void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);         // Consumable.emitParticlesAndSounds
+    void ate_sound(u32 row, const item::Edible& e);                                 // FoodProperties.onConsume's
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
     void complete_using(u32 pi);
@@ -6170,6 +6176,9 @@ class Game {
     bool grow_crop(proto::BlockPos pos);
     void charge_anchor(proto::BlockPos pos, world::BlockState state, u32 by);  // (server/blocks/clicked.cpp)
     Used transform_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    // (`transformer`: its number in minecraft:block_transformer.)
+    bool transform_by_nobody(u32 transformer, proto::BlockPos pos, u32 face, ItemStack& stack);
+    bool transform_at(u32 transformer, proto::BlockPos pos, u32 face, const ItemStack& held, u32 pi, u32 hand, ItemStack* theirs);
     // What a transform makes of a block, whoever says it: the jar's rows, or a data pack (Library::transformers).
     struct Transformed {
         world::BlockState into = world::kAir;
@@ -6196,6 +6205,7 @@ class Game {
         u32 type = 0;
         std::span<const u8> rest;  // the rest of its ENTITY_DATA: a tag
         bool ok = false;
+        bool says() const { return rest.size() > 2; }  // ...with something in it: not "10 0", an empty compound
     };
     static EggType egg_type(const ItemStack& held);
     bool can_spawn(u32 type) const;

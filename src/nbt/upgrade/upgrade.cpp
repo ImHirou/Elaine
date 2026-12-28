@@ -232,6 +232,27 @@ bool block_entity(Tree& entity, i32 from, Said& said) {
     return alone(said, [&](Work& work) { return block_entity_within(entity, from, said, work); });
 }
 
+bool in_bytes(What what, std::string_view id, std::span<const u8> tag, i32 from, base::ByteBuf& out) {
+    if (tag.empty() || from >= kNow) return false;
+    Doc doc;
+    if (doc.parse(tag, Form::kNameless, kTrusted) != Error::kNone) return false;
+    usize weighs = 0;
+    Tree t(doc.root(), weighs);
+    const bool lent = !id.empty() && t.type() == kCompound && !get(t, "id");
+    if (lent) set(t, "id", text(id));
+    Said said;
+    const bool done = what == What::kEntity ? entity(t, from, said)
+                      : what == What::kBlockEntity
+                          ? block_entity(t, from, said)
+                          : alone(said, [&](Work& work) { return bring_up(Ref::kText, t, from, said, work); });
+    if (!done || !t) return false;
+    if (lent) drop(t, "id");
+    if (equal(doc.root(), t)) return false;
+    Writer(out).root(t.type());
+    t.write(out);
+    return true;
+}
+
 // ---------------------------------------------------------------------------- a template
 
 i32 version_of(Tag structure) {

@@ -96,8 +96,8 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     take_spectators(ents_.handle(ents_.by_slot(slot)), dimension, a);  // Entity.teleportSpectators
     if (UNLIKELY(player != kNone)) {
         Departure& d = *departure_of(ents_.by_slot(player));
-        d.vehicle.resize(17);
-        put_uuid(put_u8(d.vehicle.data(), record::kEntitiesVersion), d.arrival.mount);
+        d.vehicle.resize(record::kOfBytes + 16);
+        put_uuid(record::put_of(d.vehicle.data(), record::kEntitiesVersion), d.arrival.mount);
         d.vehicle.insert(d.vehicle.end(), cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
     } else {
         Crossers::One& one = crossers_to(dimension, record::kEntitiesVersion)->list.emplace_back();
@@ -530,7 +530,7 @@ void Game::place_crossers(bool at_once) {
         u32 slot = kNone;
         // (What a bounce brings back is of this game's own clock: it never left.)
         const i64 ahead = c.one.arrival.kind == Arrival::kBounce ? 0 : static_cast<i64>(time_ - c.one.time);
-        if (!read_group(r, c.version, at.as_saved ? nullptr : &at, slot, ahead))
+        if (!read_group(r, record::Of{c.version}, at.as_saved ? nullptr : &at, slot, ahead))
             LOG_ERROR("an entity came from another dimension and the world is full: lost");
         if (slot == kNone) continue;
         const u32 row = ents_.by_slot(slot);

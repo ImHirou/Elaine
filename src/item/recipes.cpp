@@ -44,9 +44,7 @@ PatchId result_patch(const Recipes& t, u32 patch) {
 
 // ItemStack.validateStrict: what ItemStackTemplate.create and apply hand over is a stack, or nothing.
 ItemStack valid(ItemStack s) {
-    u32 held, most;
-    if (UNLIKELY(s.count() > s.max_stack())) return {};
-    if (UNLIKELY(s.has_patch()) && (s.damageable_and_stackable() || !contained_sizes_fit(s, held, most))) return {};
+    if (UNLIKELY(s.has_patch()) ? !valid_stack(s) : UNLIKELY(s.count() > s.max_stack())) return {};
     return s;
 }
 

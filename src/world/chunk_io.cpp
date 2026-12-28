@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/chunk_io.hpp"
 
+#include <array>
 #include <vector>
 
 #include "nbt/nbt.hpp"
+#include "nbt/upgrade/upgrade.hpp"
 #include "proto/registries.hpp"
 #include "world/biomes.hpp"
 #include "world/chunk_ways.hpp"
 #include "world/gen_chunk.hpp"
 #include "world/light_alone.hpp"
+#include "world/older.hpp"
 #include "world/ticks.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -19,9 +22,10 @@ namespace {
 
 namespace reg = proto::reg;
 
-constexpr u8 kVersion = 5, kVersionWithoutMadeEntities = 4, kVersionWithoutPostProcess = 3, kVersionWithoutFluidTicks = 2,
-             kVersionWithoutTicks = 1;
+constexpr u8 kVersion = 6, kVersionWithoutDataVersion = 5, kVersionWithoutMadeEntities = 4, kVersionWithoutPostProcess = 3,
+             kVersionWithoutFluidTicks = 2, kVersionWithoutTicks = 1;
 constexpr u8 kLit = 1, kModified = 2, kTerrain = 4, kSpawn = 8, kBoxes = 16, kInhabited = 32, kPieces = 64, kPlaced = 128;
+constexpr u16 kDataVersion = proto::gen::kWorldVersion;
 constexpr i64 kMostInhabited = i64{1} << 60;  // (a file may say any number, and it is counted on from there)
 enum : u8 { kAbsent = 0, kUniform = 1, kFolded = 2, kArray = 3 };
 // The first byte of Chunk::keep: as an import wrote it, and as part_kept_entities left it.
@@ -116,8 +120,8 @@ const reg::Registry& structures() { return reg::registries[reg::worldgen_structu
 // The number here of what a file calls `number`. One that is gone is plains, each of a palette by itself
 // (PalettedContainerFactory.defaultBiome, ExtraCodecs.orElsePartial), and `gone` says so: the chunk is to be written. (So is one
 // that nothing here ever had: a biome is worth less than the chunk.)
-void biome_here(u16& number, bool& gone) {
-    const u32 here = reg::from_file(biomes(), number);
+void biome_here(u16& number, const older::Numbers* old, bool& gone) {
+    const u32 here = older::now(old, biomes(), number);
     gone |= here == reg::kGone;
     number = static_cast<u16>(here == reg::kGone ? u32{reg::worldgen_biome::kPlains} : here);
 }
@@ -130,14 +134,14 @@ void biomes_to_file(u16& one, BiomeSection& b) {
 // Chunk::structure_boxes: whole boxes, each with its first block before its last. Those of a structure that is gone are left out,
 // and `gone` says so (SerializableChunkData.unpackStructureStart: "Unknown structure start: {}", and the chunk is there without
 // it).
-bool structure_boxes_here(std::span<u8>& bytes, bool& gone) {
+bool structure_boxes_here(std::span<u8>& bytes, const older::Numbers* old, bool& gone) {
     if (bytes.size() % sizeof(StructureBox)) return false;
     usize kept = 0;
     for (usize i = 0; i < bytes.size(); i += sizeof(StructureBox)) {
         StructureBox b;
         std::memcpy(&b, bytes.data() + i, sizeof b);
         if ((b.x & 15) > b.x >> 4 || (b.z & 15) > b.z >> 4 || b.y0 > b.y1) return false;
-        const u32 here = reg::from_file(structures(), b.structure());
+        const u32 here = older::now(old, structures(), b.structure());
         if (UNLIKELY(here == reg::kGone)) continue;
         b.set_structure(here);
         std::memcpy(bytes.data() + kept, &b, sizeof b);
@@ -148,11 +152,53 @@ bool structure_boxes_here(std::span<u8>& bytes, bool& gone) {
     return true;
 }
 
+// The states of a section of an older version: what the program has of them now. False: one of them never was any. (A block that
+// a later version has no more is something else there, or air - whoever takes one out says so, older::undo -, and no reason to
+// lose the chunk.)
+bool states_here(std::span<u16> states, const older::Numbers& old) {
+    for (u16& s : states) {
+        const u32 here = old.state(s);
+        if (UNLIKELY(here == older::kGone)) return false;
+        s = static_cast<u16>(here);
+    }
+    return true;
+}
+
 void put_record(base::ByteBuf& out, std::span<const u8> bytes) {
     u8* p = out.reserve(4 + bytes.size());
     store_le<u32>(p, static_cast<u32>(bytes.size()));
     copy_bytes(p + 4, bytes.data(), bytes.size());
     out.commit(p + 4 + bytes.size());
+}
+
+// The entities that a chunk of an older version keeps as tags - those that are still to be made, those that an import brought -
+// as this version writes them (nbt/upgrade): what makes them, now or in a year, takes them for its own.
+bool entities_now(std::span<const u8> records, i32 from, base::ByteBuf& out) {
+    In in{records.data(), records.data() + records.size()};
+    bool other = false;
+    base::ByteBuf now;
+    while (in.ok && in.p != in.end) {
+        const std::span<const u8> tag = in.bytes();
+        now.clear();
+        const bool changed = nbt::upgrade::in_bytes(nbt::upgrade::What::kEntity, {}, tag, from, now);
+        put_record(out, changed ? std::span<const u8>{now.data, now.len} : tag);
+        other |= changed;
+    }
+    return other && in.ok;
+}
+void bring_up_entities(Chunk& c, ChunkArena& arena, i32 from) {
+    const auto held = [&](KeptData& to, const base::ByteBuf& bytes) {
+        const std::span<const u8> copied = copy_into(arena, {bytes.data, bytes.len});
+        to = {static_cast<u32>(copied.size()), const_cast<u8*>(copied.data())};
+    };
+    if (base::ByteBuf now; entities_now({c.made_entities.bytes, c.made_entities.len}, from, now)) held(c.made_entities, now);
+    // (Chunk::keep: a byte, the import's other entries, how many entities there are, and they.)
+    In in{c.keep.bytes, c.keep.bytes + c.keep.len};
+    in.num<u8>(), in.bytes(), in.num<u32>();
+    if (!in.ok) return;
+    base::ByteBuf now;
+    now.append(c.keep.bytes, static_cast<usize>(in.p - c.keep.bytes));
+    if (entities_now({in.p, in.end}, from, now)) held(c.keep, now);
 }
 
 // The entities an import brought that are made here - but these, which stay kept as they are, with all they say:
@@ -257,11 +303,13 @@ template <class S>
 void encode_chunk_of(const typename S::Chunk& c, const ChunkParts& parts, base::ByteBuf& out, i32 lowest) {
     const bool placed =
         lowest != lowest_unsaid(c.sections_count, lowest + 1);  // (of another count than the game's: said, always)
-    u8* p = out.reserve(16);
+    u8* p = out.reserve(18);
     *p++ = kVersion;
     *p++ = static_cast<u8>((c.status == ChunkStatus::Lit ? kLit : 0) | (c.modified ? kModified : 0) | kTerrain |
                            (c.spawn_pending ? kSpawn : 0) | (c.boxes_known ? kBoxes | kPieces : 0) |
                            (c.inhabited > 0 ? kInhabited : 0) | (placed ? kPlaced : 0));
+    store_le<u16>(p, kDataVersion);
+    p += 2;
     store_le<i32>(p, c.x);
     store_le<i32>(p + 4, c.z);
     p[8] = c.sections_count;
@@ -350,9 +398,11 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out, i
 }
 
 void encode_kept(const Chunk& c, base::ByteBuf& out) {
-    u8* p = out.reserve(12 + 28 + c.keep.len);  // the header, seven lengths, what is kept
+    u8* p = out.reserve(14 + 28 + c.keep.len);  // the header, seven lengths, what is kept
     *p++ = kVersion;
     *p++ = 0;
+    store_le<u16>(p, kDataVersion);
+    p += 2;
     store_le<i32>(p, c.x);
     store_le<i32>(p + 4, c.z);
     p[8] = c.sections_count;
@@ -423,7 +473,7 @@ void move_ticks(std::span<const u8>& ticks, const Its& its, const Layout& l, Chu
 
 // `kMoved`: the file's sections are not the dimension's.
 template <class S, bool kMoved>
-bool read_terrain(In& in, const Its& its, const Layout& l, LoadedChunk& out, const char*& what) {
+bool read_terrain(In& in, const Its& its, const older::Numbers* old, const Layout& l, LoadedChunk& out, const char*& what) {
     typename S::Chunk& c = S::of(out.chunk);
     const auto fail = [&](const char* why) {
         what = why;
@@ -441,11 +491,17 @@ bool read_terrain(In& in, const Its& its, const Layout& l, LoadedChunk& out, con
         u16& biome = goes ? c.biome[si] : no_biome;
         const u8 bits = in.num<u8>();
         if (bits == 0) {
-            const u16 state = in.num<u16>();
+            const u32 state = older::state(old, in.num<u16>());
             if (!in.ok || state >= state::kCount) return fail("a block state that does not exist");
-            s.fill(out.alloc, state);
+            s.fill(out.alloc, static_cast<BlockState>(state));
         } else if (bits == Section::kDirectBits) {
             const u8* data = in.take(Section::kVolume * 2);
+            std::array<u16, Section::kVolume> here;
+            if (UNLIKELY(data && old)) {
+                std::memcpy(here.data(), data, sizeof here);
+                if (!states_here(here, *old)) return fail("a block state that does not exist");
+                data = reinterpret_cast<const u8*>(here.data());
+            }
             if (!data || !s.load(out.alloc, bits, nullptr, 0, data)) return fail("a section that is not one");
         } else {
             const u16 n = in.num<u16>();
@@ -454,6 +510,7 @@ bool read_terrain(In& in, const Its& its, const Layout& l, LoadedChunk& out, con
             const u8* data = pal_bytes ? in.take(packed_bytes(bits)) : nullptr;
             if (!data) return fail("a section that is not one");
             std::memcpy(pal, pal_bytes, 2u * n);
+            if (UNLIKELY(old) && !states_here({pal, n}, *old)) return fail("a block state that does not exist");
             if (!s.load(out.alloc, bits, pal, n, data)) return fail("a section that is not one");
         }
         bool gone = false;
@@ -471,10 +528,10 @@ bool read_terrain(In& in, const Its& its, const Layout& l, LoadedChunk& out, con
             std::memcpy(b.index, index, 64);
             for (u32 k = 0; k < 64; ++k)
                 if (b.index[k] >= count) return fail("biomes that are not biomes");
-            for (u32 k = 0; k < count; ++k) biome_here(b.palette[k], gone);
+            for (u32 k = 0; k < count; ++k) biome_here(b.palette[k], old, gone);
             if (UNLIKELY(gone)) b = biomes_repacked(b, biome);
         } else {
-            biome_here(biome, gone);
+            biome_here(biome, old, gone);
         }
         c.dirty |= gone;  // (it is forgotten in the file as well: the pack's return brings nothing back)
     }
@@ -503,15 +560,19 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
     };
     bool terrain = false, boxes = false, pieces = false, inhabited = false;
     u8 version = kVersion;
+    const older::Numbers* old = nullptr;
     Its its{l.sections, 0};
     In in{blob.data(), blob.data() + blob.size()};
     if (!blob.empty()) {
         version = in.num<u8>();
         const u8 flags = in.num<u8>();
+        const bool known =
+            version > kVersionWithoutDataVersion ? older::numbers_of(in.num<u16>(), old) : older::numbers_unsaid(old);
         const i32 x = in.num<i32>(), z = in.num<i32>();
         const u8 sections = in.num<u8>(), light = in.num<u8>();
         if (!in.ok || version < kVersionWithoutTicks || version > kVersion)
             return fail("not a chunk of a version this server reads");
+        if (!known) return fail("a chunk that a version of the game wrote which this server knows nothing of");
         if (x != cx || z != cz) return fail("the chunk of another place");
         const bool placed = version > kVersionWithoutMadeEntities && (flags & kPlaced) != 0;
         if (sections == 0 || sections > kMostSections || (!placed && light != static_cast<u8>(sections + 2)))
@@ -536,7 +597,8 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
     } else {
         const char* what = nullptr;
         const bool read = with_way(l.sections, [&]<class S>(S) {
-            return UNLIKELY(moved) ? read_terrain<S, true>(in, its, l, out, what) : read_terrain<S, false>(in, its, l, out, what);
+            return UNLIKELY(moved) ? read_terrain<S, true>(in, its, old, l, out, what)
+                                   : read_terrain<S, false>(in, its, old, l, out, what);
         });
         if (!read) return fail(what);
     }
@@ -562,7 +624,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
             const std::span<const u8> copied = copy_into(out.arena, in.bytes());
             std::span<u8> held{const_cast<u8*>(copied.data()), copied.size()};
             bool gone = false;
-            if (!structure_boxes_here(held, gone)) return fail("boxes of structures that are none");
+            if (!structure_boxes_here(held, old, gone)) return fail("boxes of structures that are none");
             if (terrain) c.structure_boxes = {static_cast<u32>(held.size()), held.data()}, c.boxes_known = true, c.dirty |= gone;
         }
         if (inhabited) {
@@ -572,6 +634,12 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         if (!in.ok) return fail("a chunk that ends too early");
         if (terrain && !post_process_valid({c.post_process.bytes, c.post_process.len}, its.sections))
             return fail("marks of blocks that are none");
+        if (UNLIKELY(old)) {
+            // (Copies of this chunk's own. What is no number of then is none afterwards, and is refused below.)
+            const auto mine = [](std::span<const u8> part) { return std::span<u8>{const_cast<u8*>(part.data()), part.size()}; };
+            retype_saved_ticks(mine(out.parts.ticks), *old, older::Kind::kBlock);
+            retype_saved_ticks(mine(out.parts.fluid_ticks), *old, older::Kind::kFluid);
+        }
         if (!ticks_valid(out.parts.ticks, state::kBlockCount, its.sections * 16) ||
             !ticks_valid(out.parts.fluid_ticks, kFluidTickTypes, its.sections * 16))
             return fail("scheduled ticks that are none");
@@ -597,6 +665,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
             }
             c.boxes_known = true;
         }
+        if (UNLIKELY(old)) bring_up_entities(c, out.arena, old->version());
         // (Behind that: what a cat is that lives in a hut goes by where the hut is.)
         if (version <= kVersionWithoutMadeEntities && terrain && c.keep.len) part_made_entities(c, out.arena, gen);
         if (terrain && c.keep.len) part_kept_entities(c, out.arena);

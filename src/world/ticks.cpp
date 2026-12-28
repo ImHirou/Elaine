@@ -395,6 +395,15 @@ bool ticks_valid(std::span<const u8> bytes, u32 types, u32 height) {
     return true;
 }
 
+void retype_saved_ticks(std::span<u8> bytes, const older::Numbers& old, older::Kind kind) {
+    if (bytes.size() < 5) return;
+    const u32 shift = bytes[0] == kLowVersion ? kLowShift : kShift, most = ~0u >> shift;
+    for (usize at = 5; at + kRecordBytes <= bytes.size(); at += kRecordBytes) {
+        const u32 what = load_le<u32>(bytes.data() + at);
+        store_le<u32>(bytes.data() + at, std::min(old.now(kind, what >> shift), most) << shift | (what & ((1u << shift) - 1)));
+    }
+}
+
 void move_saved_ticks(std::span<const u8> bytes, i32 up, u32 new_height, base::ByteBuf& out) {
     if (bytes.size() <= 5) return;
     const u32 count = load_le<u32>(bytes.data() + 1);

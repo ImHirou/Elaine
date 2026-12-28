@@ -16,8 +16,8 @@ namespace combat = proto::gen::combat;
 
 namespace {
 
-// Equippable as its StreamCodec writes it: the slot, how it sounds, how it looks and what is before its wearer's eyes (a
-// client's), whom it is made for, five yes or no, and how it sounds as it is shorn off.
+// Equippable as its StreamCodec writes it: the slot, perhaps how it sounds, how it looks and what is before its wearer's eyes (a
+// client's), whom it is made for, five yes or no, and perhaps how it sounds as it is shorn off.
 struct Said {
     bool sets = false;  // the patch sets it: only then the rest means anything
     Sound equip_sound;
@@ -34,12 +34,12 @@ Said said(const ItemStack& stack) {
     proto::Reader in(f.value);
     in.varint();  // (ItemStack::equip_slot)
     e.sets = true;
-    e.equip_sound = read_sound(in);
+    e.equip_sound = read_optional_sound(in);
     for (u32 i = 0; i < 2; ++i)  // assetId, cameraOverlay
         if (in.u8v()) in.str(~0u);
     e.allowed = read_optional_holders(in, "minecraft:entity_type", e.restricted);
     for (bool* const b : {&e.dispensable, &e.swappable, &e.wears_when_hurt, &e.put_on_others, &e.shorn_off}) *b = in.u8v() != 0;
-    e.shearing_sound = read_sound(in);
+    e.shearing_sound = read_optional_sound(in);
     return e;
 }
 
@@ -74,7 +74,7 @@ bool shorn_off(const ItemStack& stack) {
 Sound equip_sound(const ItemStack& stack) {
     if (UNLIKELY(stack.has_patch()))
         if (const Said e = said(stack); e.sets) return e.equip_sound;
-    return Sound::of(stack.info().equip_sound);
+    return Sound::of_row(stack.info().equip_sound);
 }
 Sound shearing_sound(const ItemStack& stack) {
     if (UNLIKELY(stack.has_patch()))
