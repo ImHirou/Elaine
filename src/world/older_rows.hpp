@@ -96,11 +96,12 @@ inline constexpr Gone kGone26_3[] = {{"sound_event", "minecraft:intentionally_em
                                      {"fluid", "minecraft:flowing_water", "minecraft:water"},
                                      {"fluid", "minecraft:flowing_lava", "minecraft:lava"}};
 inline constexpr Shape kShapes26_3[] = {{"minecraft:jukebox", 1, 2, 1} /* playlist_mode */};
+inline constexpr std::string_view kCame26_3[] = {"block_sound_set", "dispense_behavior"};
 
 // The oldest first; what a step says is how its version's numbers lie among those of the one behind it.
 inline constexpr Step kSteps[] = {
-    {5023, "26.3", 0xc8a10eaf0a08ac15, kMoved26_3, kGone26_3, kShapes26_3, {}},
-    {5136, "26.4", 0xcf815a470f42fc37, {}, {}, {}, {}},
+    {5023, "26.3", 0xc8a10eaf0a08ac15, kMoved26_3, kGone26_3, kShapes26_3, kCame26_3},
+    {5136, "26.4", 0x6041d5b71838eec3, {}, {}, {}, {}},
 };
 inline constexpr i32 kNewest = 5141;  // 26.4.1
 

@@ -462,6 +462,7 @@ add_library(core STATIC
   src/world/light.cpp
   src/world/light_alone.cpp
   src/world/chunk.cpp
+  src/world/biomes.cpp
   src/world/chunk_codec.cpp
   src/world/chunk_io.cpp
   src/world/region.cpp

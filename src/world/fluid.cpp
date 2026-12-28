@@ -237,15 +237,19 @@ InWater water_around(const Dimension& d, const Aabb& whole, double x, double eye
         for (i32 cy = y0; cy <= y1; ++cy) {
             for (i32 cz = z0; cz <= z1; ++cz) {
                 const FluidState f = fluid_of(d.block(cx, cy, cz));
-                if (LIKELY(!is_water(f))) continue;
+                if (LIKELY(!f)) continue;
+                const u8 tags = fluid::kFlags[f];
+                const bool swimmable = (tags & fluid::kSwimmable) != 0;
+                if (fluid_family(f) != fluid::kWaterFamily && !swimmable && !(tags & fluid::kInWater)) continue;
                 const double bottom = static_cast<double>(cy);
                 const float height = fluid_height(d, f, cx, cy, cz);
                 if (bottom + static_cast<double>(height) < box.min[1]) continue;
-                out.in = true;
+                out.in |= fluid_family(f) == fluid::kWaterFamily, out.in_swimmable |= swimmable;
                 if (cx != eye_x || cz != eye_z || eye_y < bottom) continue;
                 // FluidState.getHeightForCamera
                 const float camera = fluid_source(f) && face_sturdy(d.block(cx, cy + 1, cz), kDown) ? 1.0f : height;
-                if (!(eye_y > bottom + static_cast<double>(camera))) out.eyes = true;
+                if (!(eye_y > bottom + static_cast<double>(camera)))
+                    out.eyes |= (tags & fluid::kInWater) != 0, out.eyes_in_swimmable |= swimmable;
             }
         }
     }

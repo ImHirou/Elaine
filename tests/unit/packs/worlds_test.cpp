@@ -176,7 +176,7 @@ TEST_F(PackWorlds, NoiseMakesAChunkByTheRowsPreset) {
         std::vector<u16> states;
         for (u32 at = 0; at < c->sections_count * world::Section::kVolume; ++at)
             states.push_back(c->sections[at / world::Section::kVolume].get(at % world::Section::kVolume));
-        states.insert(states.end(), c->cells, c->cells + c->sections_count * 64);
+        for (u32 at = 0; at < c->sections_count * 4096u; ++at) states.push_back(c->biome_at(at));
         return states;
     };
     const auto overworlds = made(wg::preset::kOverworld, 24);

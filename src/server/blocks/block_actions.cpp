@@ -557,10 +557,10 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (kind == gen::item_kind::kSpyglass) return raise_spyglass(pi, u.hand);
         return play_instrument(pi, held, u.hand);
     }
-    // What is thrown - a snowball, an egg, a pearl, a bottle: a throw is no building.
-    if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kEnderPearl ||
-        kind == gen::item_kind::kSplashPotion || kind == gen::item_kind::kLingeringPotion ||
-        kind == gen::item_kind::kExperienceBottle) {
+    // What is thrown - a snowball, an egg, a ball of ice, a pearl, a bottle: a throw is no building.
+    if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kIceBall ||
+        kind == gen::item_kind::kEnderPearl || kind == gen::item_kind::kSplashPotion ||
+        kind == gen::item_kind::kLingeringPotion || kind == gen::item_kind::kExperienceBottle) {
         if (!may_use(pi, held)) return;  // (its components become the thing's that flies - and of a potion the cloud's)
         if (throw_item(pi, held, u.hand) == Used::kSuccess) done();
         told_anew();

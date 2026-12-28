@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Chunk -> wire. Layouts read from the 26.3 jar (LevelChunkSection.write, PalettedContainer$Data.write,
+// Chunk -> wire. Layouts read from the 26.4 jar (LevelChunkSection.write, PalettedContainer$Data.write,
 // Strategy, SimpleBitStorage, ClientboundLevelChunkPacketData, ClientboundLightUpdatePacketData):
 //
 //   section        i16 non-air count, i16 fluid count (26.x), block states, biomes
-//   biomes         the same container over the 64 cells of a section (4x4x4): bits 0 one biome,
-//                  1..3 a palette, otherwise ceillog2 of the biome count and raw ids
+//   biomes         the same container over the blocks of a section (26.4; the cells of four blocks before that): bits 0 one
+//                  biome, 1..8 a palette, otherwise ceillog2 of the biome count and raw ids
 //   container      u8 bits | palette | longs WITHOUT a count
 //                    bits 0        single value: VarInt id, no longs
 //                    bits 4..8     VarInt n + n VarInt ids, then ceil(4096 / (64/bits)) longs
@@ -20,7 +20,7 @@
 //                  starts one section below the world.
 //
 // The in-memory section uses exact widths in a dense layout; put_section converts with pdep/pext or,
-// where the two layouts coincide (4, 8 and 16 bits), a byte-swapping copy.
+// where the two layouts coincide (1, 2, 4, 8 and 16 bits), a byte-swapping copy.
 #pragma once
 
 #include "base/buf.hpp"
@@ -28,7 +28,7 @@
 
 namespace world {
 
-// `biomes`: the section's 64 cells when they are not all `biome`.
+// `biomes`: those of the section's blocks when they are not all `biome`.
 usize section_wire_size(const Section& s, u32 biome, const BiomeSection* biomes = nullptr);  // exactly what put_section writes
 u8* put_section(u8* p, const Section& s, u32 biome, const BiomeSection* biomes = nullptr);
 // ClientboundChunksBiomesPacket.ChunkBiomeData.extractChunkData: the biomes of every section, from the bottom up, and nothing

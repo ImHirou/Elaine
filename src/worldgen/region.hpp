@@ -70,9 +70,6 @@ struct RegionWork {
     std::vector<u64> ticks;  // the (chunk, list, type, block) that have a tick: an open-addressing set
     u32 tick_count = 0;
     base::ByteBuf tag;  // a block entity's tag while the region writes one
-    // The biomes of the chunk that is decorated, once its features ask for them (Region::biome).
-    BiomeGrid biomes;
-    std::optional<ZoomedBiomes> zoomed;
 };
 
 class Region {
@@ -286,14 +283,14 @@ class Region {
         return highest_floor_;
     }
 
-    // LevelReader.getBiome: the biome of the cell BiomeManager picks for the block. (Nearly all that is asked is asked of
-    // the chunk that is decorated: some hundred placements and each of its columns.)
+    // LevelReader.getBiome: the block's own, y brought into the world (ChunkAccess.getBiome).
     u16 biome(i32 x, i32 y, i32 z) const {
-        if (LIKELY((x >> 4) == center_x_ && (z >> 4) == center_z_ && static_cast<u32>(y - min_y_) <= height_)) {
-            if (UNLIKELY(!work_.zoomed)) gather_biomes();
-            return work_.zoomed->at(x, y, z);
-        }
-        return biome_around(x, y, z);
+        const u32 slot = slot_of(x >> 4, z >> 4);
+        // (A region throws for a chunk beyond the nine.)
+        DCHECK(slot != kNoSlot);
+        if (UNLIKELY(slot == kNoSlot)) return 0;
+        const u32 up = static_cast<u32>(std::clamp(y - min_y_, 0, world_height() - 1));
+        return chunks_[slot]->biome_at(up << 8 | (static_cast<u32>(z) & 15) << 4 | (static_cast<u32>(x) & 15));
     }
     // The biomes there are in the nine chunks, a bit each (what applyBiomeDecoration collects).
     void possible_biomes(base::Bits& out) const;
@@ -400,8 +397,6 @@ class Region {
     }
     NOINLINE u16* spread(u32 section);
     NOINLINE void find_highest_floor();
-    NOINLINE void gather_biomes() const;
-    u16 biome_around(i32 x, i32 y, i32 z) const;
     NOINLINE void log_write(i32 x, i32 y, i32 z, u16 state);
     void update_height(world::GenChunk& chunk, u32 slot, u32 type, i32 x, i32 y, i32 z, u16 state);
     void put_placeholder(world::GenChunk& chunk, u32 at, bool another);

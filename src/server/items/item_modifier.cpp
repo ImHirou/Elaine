@@ -502,7 +502,7 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
             usize at = 0;
             const i32 least = f.has_least ? int_of(f.bounds[at++], ctx) : INT32_MIN;
             const i32 most = f.has_most ? int_of(f.bounds[at], ctx) : INT32_MAX;
-            w.count = std::min(std::max(n, least), most);  // Mth.clamp: of ends that cross, the upper one
+            w.count = std::min(std::max(n, least), std::max(most, least));  // of ends that cross, the lower one
             return;
         }
         case M::kExplosionDecay: {  // each of the stack by itself

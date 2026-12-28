@@ -351,7 +351,7 @@ TEST(TimeCommandArguments, TheTree) {
     // flags: an argument (2) that runs (4); no children; the name; the parser and its properties.
     const Bytes runs{2 | 4, 0}, asks{2 | 4 | 16, 0};
     EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + (Bytes{1, 0, 0, 0, 0})));
-    EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + (Bytes{0, 2 | 4 | 16, 0})));  // (no bounds, and the next node)
+    EXPECT_TRUE(holds(runs + str("time") + vi(argument::kTime) + (Bytes{0, 2, 1})));  // (no bounds; and then the clock)
     // ...with suggestions of its own (16), which are the server's to give.
     EXPECT_TRUE(holds(asks + str("timemarker") + vi(argument::kResourceLocation) + vi(suggestion::kAskServer)));
     EXPECT_TRUE(holds(asks + str("timeline") + vi(argument::kResource) + str("minecraft:timeline") + vi(suggestion::kAskServer)));

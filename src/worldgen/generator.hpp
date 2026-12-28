@@ -61,6 +61,7 @@ class NoiseGenerator final : public world::ChunkGenerator {
     // (Of the starts about it, which are a function of the seed - only those of the structures that have boxes to keep are
     // looked for -, and a hut's by where its floor is.)
     bool find_structure_boxes(const world::Chunk& c, std::vector<world::StructureBox>& out) override;
+    void upscale_cells(const u16* cells, i32 min_y, world::Chunk& c, world::ChunkArena& arena) override;
     // ChunkGenerator.findNearestMapStructure, a step of it (worldgen/locate.hpp): until `search.done`.
     // A function of the seed and the search, like everything here: any worker may take any step.
     void locate(Search& search);

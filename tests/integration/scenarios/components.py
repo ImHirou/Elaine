@@ -342,7 +342,7 @@ def components_a_stick_reaches_far(srv: Server):
         settle(a, b, ticks=30)
         mark = len(a.damage_events)
         if stab:
-            b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+            b.send("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
             settle(a, b, ticks=4)
         else:
             strike(srv, a, b, pig)
@@ -367,7 +367,7 @@ def components_a_stick_stabs(srv: Server):
     def stab(slot: int) -> list:
         again(srv, a, b, slot)
         mark = len(a.damage_events)
-        b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        b.send("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
         settle(a, b, ticks=4)
         return sorted(e[0] for e in a.damage_events[mark:])
     b.send("move_player_rot", struct.pack(">ffB", 0.0, 25.0, 1))
@@ -840,7 +840,7 @@ def components_what_is_eaten_without_end_is_paid_for(srv: Server):
 
     def eats(own: str, name: str, times: int, bites: int) -> tuple:
         """What Bob hears of such a bite, begun so many times; how often Alice is told that she has had one; and the ticks that took."""
-        value = struct.pack(">f", 0.05) + varint(1) + said(own) + b"\x00" + varint(times) + (varint(4) + said(name)) * times
+        value = struct.pack(">f", 0.05) + varint(1) + b"\x01" + said(own) + b"\x00" + varint(times) + (varint(4) + said(name)) * times
         a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, {"kConsumable": value}))
         settle(a, b)
         now = lambda: int(said_one(a, "time query gametime")["with"][-1])

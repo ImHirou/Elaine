@@ -121,8 +121,7 @@ class Surroundings {
 
     void next_tick() { ++now_; }  // ...or a clock was changed
 
-    // Whether a biome has a say: then `biome` is that of the place - of the cell of four blocks it is in, or of the block itself
-    // for what spawns (isFullResolutionBiomes) -, and else it is not looked at.
+    // Whether a biome has a say: then `biome` is that of the block (BiomeLayer.biomeAt), and else it is not looked at.
     bool by_biome(u32 attribute) const { return of_[attribute].by_biome; }
     AttributeValue value(u32 attribute, u32 biome = ~0u);
     // What that is to work out at the most, in units of LootWork: for whoever asks because a line of a stranger's says so.

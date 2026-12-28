@@ -65,7 +65,12 @@ than that.
 
 **What a node suggests from a list the game has** - who is banned, who is no operator yet - is `<targets:profile=@banned>`: the word behind
 the '@' is what `Game::ask_server` is asked by (`Registry::Asked::list`; `Game::Gate::suggest`), and each text is held against what is typed
-as `SharedSuggestionProvider.suggest` does - or, of a list written `=@@scheduled`, as `suggestResource` does: which of the two is the jar's to say. A list that is written out, `=1t|1s`, a client is told whole and offers by itself (`SuggestLiteralString`). **A command that names somebody who may not be here** takes a `profile` and asks
+as `SharedSuggestionProvider.suggest` does - or, of a list written `=@@scheduled`, as `suggestResource` does: which of the two is the jar's to say.
+A fixed list (`<rate:float(1,10000)=20>`) goes to the client with the tree, which offers it by itself (`SuggestLiteralString`). **What a client is told
+of a node** is `Registry::encode_tree`'s: the argument's type by its number in `minecraft:command_argument_type`, what that type says of itself
+(`SerializableArgumentTypes`: the `TYPE` of each class), and who completes it by a number of `minecraft:command_suggestion_type` - a new `cmd::Type` gets its
+line there, and in `parse_commands` of the test client. What is of a loot table says what it is checked in (`minecraft:context_key_set`):
+`<loot_table:loot_table(fishing)>`, `<provider:float_provider(command_compute_entity)>`; left out it is the usual one (`usual_context`). **A command that names somebody who may not be here** takes a `profile` and asks
 `Game::Gate::profiles`, never the roster (`access.md`, "Names").
 
 **What an argument looks up it looks up as it is read** (26.4: `resource`, `resource_or_tag`; `resource_key` and `resource_or_tag_key` are gone): an advancement, a recipe, a structure
