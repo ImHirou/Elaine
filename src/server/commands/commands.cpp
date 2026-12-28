@@ -3779,7 +3779,7 @@ void Game::fill_commands(cmd::Registry& r) {
     r.add("datapack @4create <id:string> <description:component>", cmd::kGamemasters, &Packs::create);
     r.add("debug start", cmd::kAdmins, &Profiling::debug_start);
     r.add("debug stop", cmd::kAdmins, &Profiling::debug_stop);
-    r.end("debug function <name:function>", cmd::kAdmins, cmd::Stage::kTrace);
+    r.end("debug @3function <name:function>", cmd::kAdmins, cmd::Stage::kTrace);  // (DebugCommand asks once more there)
     r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
     r.add("dialog show <targets:players> <dialog:dialog>", cmd::kGamemasters, &C::show);
     r.add("dialog clear <targets:players>", cmd::kGamemasters, &C::show);

@@ -83,6 +83,10 @@ that is usual for its type (`usual_context`). `LootValidation` (`server/items/lo
 one that asks for a key the context has not - `apply_bonus` for a tool, in a chest - refuses the line, `argument.resource.validation_failed`, without a place; the log says what it was. A *condition* that asks for one is not
 wrong: it never holds there, and what hangs on it alone is not looked at. **A new kind of any of the five that asks for something has its case there**, beside the one in its reader. Not while somebody types (`Registry::suggest`),
 and of a function as it is read, of a macro as it is filled in (`commands.function.error.validation`, behind all of its lines).
+What it says is `ProblemReporter.Collector.getReport`'s line for the first thing that is wrong, with the path to it (`Into`, by the names that the class's `validate` hands on: a new field has its own). **Left out**: the lines for what else
+is wrong and the warnings, which vanilla has beside it in the order of a hash map, and `->{#a:tag@...}` of what a tag brought.
+**What has a name is gone through once** for each set of keys and version of the packs (`KnownLoot`, the Registry's), with a purse of its own, and its price is remembered; a line has one purse for all its stages (`LootLine`) and pays that price
+once for each name it says, so what comes of it does not hang on what was asked before. Beyond that it is refused, which vanilla does not do. On a `/reload` each step is the packs' (`Allowance`, by `Registry::names_of`).
 
 **A node that asks for more than its command does** (`ArgumentBuilder.requires` further along a line) is written with the level in front:
 `random value <range:int_range> [@2<sequence:identifier=@random_sequences>]`. Whoever has less has no such node: it is not read, not

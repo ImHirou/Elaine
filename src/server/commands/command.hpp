@@ -73,10 +73,13 @@ class Game;
 struct SlotSource;     // server/items/slot_source.hpp
 struct ItemModifier;   // server/items/item_modifier.hpp
 struct LootTable;      // server/items/loot_table.hpp
+class KnownLoot;       // server/items/loot_validation.hpp
+struct LootLine;       // ...
 struct LootCondition;  // server/items/loot_context.hpp
 struct LootNumber;     // ...
 namespace packs {
-struct Library;  // server/packs/library.hpp
+struct Library;   // server/packs/library.hpp
+class Allowance;  // server/packs/allowance.hpp
 }
 namespace chat {  // server/chat_session.hpp
 struct Signed;
@@ -636,6 +639,9 @@ struct Parsed {
 class Registry {
   public:
     Registry();
+    ~Registry();
+    Registry(Registry&&) noexcept;
+    Registry& operator=(Registry&&) noexcept;
 
     // Adds one way of writing a command (the syntax is described at the top). False, with `err`
     // set, for a line that cannot be: a syntax error, an unknown type, a name already taken by
@@ -689,8 +695,9 @@ class Registry {
     u32 find(std::string_view path) const;
 
     // The packs whose loot tables, predicates, modifiers and numbers a line may name, wherever they are held: another version of
-    // them takes that place with a reload. None: the jar's alone.
-    void names_of(const std::shared_ptr<const packs::Library>* packs) { packs_ = packs; }
+    // them takes that place with a reload. None: the jar's alone. `may`: who reads packs, and has the lines in them read here,
+    // pays for what is gone through of that loot (LootValidation).
+    void names_of(const std::shared_ptr<const packs::Library>* packs, packs::Allowance* may = nullptr);
 
     // ---- suggestions (CommandDispatcher.getCompletionSuggestions). A client completes most of
     // a line by itself; for the arguments the tree marks minecraft:ask_server it asks, and is
@@ -714,6 +721,9 @@ class Registry {
 
   private:
     const std::shared_ptr<const packs::Library>* packs_ = nullptr;
+    // Of the loot with a name that lines have named: whether it may be, and in what. (Found out as lines are read. A registry is
+    // one thread's, as what it is asked of is.)
+    std::unique_ptr<KnownLoot> known_loot_;
 
     struct Node {
         enum Kind : u8 { kRoot, kLiteral, kArgument } kind = kRoot;
@@ -746,7 +756,7 @@ class Registry {
 
     u32 child(u32 parent, const Node& like, std::string& err);
     bool parse_argument(const Node& n, std::string_view line, u32& cursor, u8 level, Value& out, Error& err) const;
-    bool validated(const Node& n, const Value& v, Error& err) const;
+    bool validated(const Node& n, const Value& v, LootLine& line, Error& err) const;
     void parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, Reading&& so_far, Reading& out) const;
     void read_on(std::string_view line, u8 level, Reading& reading) const;
     std::string smart_usage(u32 node, u8 level, bool optional, bool deep) const;
