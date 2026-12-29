@@ -32,7 +32,7 @@ RELEASES = ["26.3", "26.4", "26.4.1"]  # every version that a world of ours may 
 OWN = ["block", "item", "data_component_type", "entity_type", "block_entity_type", "mob_effect", "potion", "sound_event", "attribute",
        "point_of_interest_type", "fluid", "villager_type", "custom_stat"]
 # ...and those that files have numbers of and that never moved: no Kind, and the readers take them as they stand.
-STAYS = ["stat_type", "consume_effect_type", "map_decoration_type"]
+STAYS = ["stat_type", "consume_effect_type", "map_decoration_type", "data_component_predicate_type"]
 # The registries of which something may go: whoever reads a file goes on without it. Of an item, a block, an entity's type, a component
 # nobody does yet - a stack of no item is not a file to be read -: teach the readers first.
 MAY_GO = {"sound_event", "fluid", "mob_effect", "potion", "point_of_interest_type", "custom_stat"}
