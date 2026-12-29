@@ -3,7 +3,7 @@
 # may be, and what of several packs is read, is tests/unit/packs'; what a vanilla server answers, tools/vanilla/record_steps/packs.py's.
 import zipfile
 
-PACKS_META = {"min_format": 121, "max_format": 121}
+PACKS_META = {"min_format": 129, "max_format": 129}
 PACKS_BUILT_IN = ["minecart_improvements", "redstone_experiments", "trade_rebalance"]
 
 
