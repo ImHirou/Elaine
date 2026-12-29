@@ -20,7 +20,8 @@ run - in an order that is the server's business. But a server makes more chunks 
 around what a player sees lie rings of chunks that got only as far as some earlier status, and
 those are saved as they stand. So:
 
-  * every chunk vanilla saved with its biomes (status `biomes` or later): the biome of each cell;
+  * every chunk vanilla saved with its biomes: the biome of each cell of four blocks, where the chunk still has them (status
+    `noise_biomes` up to `spawn`), and that of each block (`biomes` or later);
   * every chunk it saved with its terrain and before it was a chunk of the world (`terrain` up to
     `spawn`) - density, aquifers, surface, carvers, and nothing run in it yet: its blocks, the
     blocks marked to be let flow, in vanilla's order, and the two heightmaps generation goes by
@@ -282,20 +283,26 @@ class Names(dict):
 
 def read_chunk(tag: dict, states: States, biome_ids: dict) -> dict | None:
     """What a saved chunk says of itself, in the ids of this version (SerializableChunkData)."""
-    status = tag["Status"].removeprefix("minecraft:")
+    status = tag["status"].removeprefix("minecraft:")
     if status in ("empty", "structure_starts", "structure_references"):
         return None
     sections = {int(s["Y"]): s for s in tag["sections"]}
-    out = {"status": status, "biomes": []}
-    blocks = bytearray()
+    # (A finished chunk has no cells any more; one that has only cells says "plains" of its blocks.)
+    out = {"status": status, "biomes": [] if any("noise_biomes" in s for s in tag["sections"]) else None}
+    blocks, of_blocks = bytearray(), bytearray()
     for y in range(MIN_Y >> 4, (MIN_Y >> 4) + SECTIONS):
         s = sections.get(y, {})
-        b = s.get("biomes")
-        if b is None:
-            return None
-        palette = [biome_ids[name] for name in b["palette"]]
-        cells = [0] * 64 if len(palette) == 1 else unpack(b["data"], max(1, (len(palette) - 1).bit_length()), 64)
-        out["biomes"] += [palette[i] for i in cells]
+        for b, count in ((s.get("noise_biomes"), 64), (s.get("biomes"), 4096)):
+            if b is None:
+                if count == 4096 or out["biomes"] is None:
+                    continue
+                raise SystemExit(f"a chunk whose section {y} has no cells, and another has")
+            palette = [biome_ids[name] for name in b["palette"]]
+            cells = [0] * count if len(palette) == 1 else unpack(b["data"], max(1, (len(palette) - 1).bit_length()), count)
+            if count == 64:
+                out["biomes"] += [palette[i] for i in cells]
+            else:
+                of_blocks += struct.pack("<4096H", *(palette[i] for i in cells))
         bs = s.get("block_states")
         if bs is None:
             blocks += bytes(8192)
@@ -303,6 +310,8 @@ def read_chunk(tag: dict, states: States, biome_ids: dict) -> dict | None:
         palette = [states.of(entry) for entry in bs["palette"]]
         cells = [0] * 4096 if len(palette) == 1 else unpack(bs["data"], max(4, (len(palette) - 1).bit_length()), 4096)
         blocks += struct.pack("<4096H", *(palette[i] for i in cells))
+    if status != "noise_biomes" and len(of_blocks) == SECTIONS * 8192:
+        out["of_blocks"] = base64.b64encode(zlib.compress(bytes(of_blocks), 1)).decode()
     if status not in BARE:
         return out
     out["blocks"] = base64.b64encode(zlib.compress(bytes(blocks), 1)).decode()
@@ -352,7 +361,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
         chunks, statuses = {}, {}
         for region in sorted((world / "dimensions" / "minecraft" / DIMENSION / "region").glob("*.mca")):
             for tag in region_chunks(region):
-                statuses[tag["Status"]] = statuses.get(tag["Status"], 0) + 1
+                statuses[tag["status"]] = statuses.get(tag["status"], 0) + 1
                 chunk = read_chunk(tag, states, biome_ids)
                 if chunk:
                     chunks[f"{int(tag['xPos'])},{int(tag['zPos'])}"] = chunk
@@ -387,7 +396,7 @@ def record_ours(exe: str, out: str, seed: int) -> None:
 def read_ours(path: str) -> tuple[int, list, dict]:
     """terrain_dump's file: see tools/vanilla/terrain_dump.cpp."""
     data = Path(path).read_bytes()
-    assert data[:8] == b"TERRDMP2", "not a file of terrain_dump"
+    assert data[:8] == b"TERRDMP3", "not a file of terrain_dump"
     seed, count, named = struct.unpack_from("<qII", data, 8)
     at, names, chunks = 24, [], {}
     for _ in range(named):
@@ -403,13 +412,13 @@ def read_ours(path: str) -> tuple[int, list, dict]:
         at += SECTIONS * 64
         heights = struct.unpack_from("<512i", data, at)
         at += 512 * 4
-        marks_n, packed_n = struct.unpack_from("<II", data, at)
-        at += 8
+        marks_n, packed_n, biomes_n = struct.unpack_from("<III", data, at)
+        at += 12
         marks = list(struct.unpack_from(f"<{marks_n}I", data, at))
         at += 4 * marks_n
         chunks[f"{cx},{cz}"] = {"biomes": biomes, "tied": tied, "WORLD_SURFACE_WG": list(heights[:256]), "OCEAN_FLOOR_WG": list(heights[256:]),
-                                "marks": marks, "blocks": data[at:at + packed_n]}
-        at += packed_n
+                                "marks": marks, "blocks": data[at:at + packed_n], "of_blocks": data[at + packed_n:at + packed_n + biomes_n]}
+        at += packed_n + biomes_n
     return seed, names, chunks
 
 
@@ -432,12 +441,13 @@ def diff(a_path: str, b_path: str) -> int:
     if missing:
         print(f"{len(missing)} chunks vanilla saved lie further from the bot's stops than this probe makes them: {missing[:6]}")
     cells = biome_differ = biome_tied = 0
+    blocks_asked = blocks_differ = blocks_tied = 0
     terrain = terrain_bad = 0
     failed = 0
     for key in sorted(set(theirs["chunks"]) & set(ours), key=lambda k: tuple(int(v) for v in k.split(","))):
         a, b = theirs["chunks"][key], ours[key]
-        wrong = [i for i in range(SECTIONS * 64) if names[a["biomes"][i]] != our_names[b["biomes"][i]]]
-        cells += SECTIONS * 64
+        wrong = [i for i in range(SECTIONS * 64) if names[a["biomes"][i]] != our_names[b["biomes"][i]]] if a["biomes"] is not None else []
+        cells += SECTIONS * 64 if a["biomes"] is not None else 0
         hard = [i for i in wrong if not b["tied"][i]]
         biome_tied += len(wrong) - len(hard)
         if hard:
@@ -446,6 +456,20 @@ def diff(a_path: str, b_path: str) -> int:
             i = hard[0]
             print(f"chunk {key} ({a['status']}): {len(hard)} biome cells differ, first: section {i // 64 + (MIN_Y >> 4)} cell {i % 64}: "
                   f"vanilla {names[a['biomes'][i]]}, ours {our_names[b['biomes'][i]]}")
+        if "of_blocks" in a:
+            theirs_of = struct.unpack(f"<{SECTIONS * 4096}H", zlib.decompress(base64.b64decode(a["of_blocks"])))
+            ours_of = struct.unpack(f"<{SECTIONS * 4096}H", zlib.decompress(b["of_blocks"], wbits=-15))
+            as_ours = [our_names.index(name) if name in our_names else -1 for name in names]
+            where = [i for i in range(len(ours_of)) if as_ours[theirs_of[i]] != ours_of[i]]
+            blocks_asked += len(ours_of)
+            if where and any(b["tied"]):     # (a block goes by the cells about it: one of those may be either)
+                blocks_tied += len(where)
+            elif where:
+                blocks_differ += len(where)
+                failed += 1
+                i = where[0]
+                print(f"chunk {key} ({a['status']}): the biomes of {len(where)} blocks differ, first at {i & 15}, {(i >> 8) + MIN_Y}, {i >> 4 & 15}: "
+                      f"vanilla {names[theirs_of[i]]}, ours {our_names[ours_of[i]]}")
         if a["status"] not in BARE:
             continue
         terrain += 1
@@ -469,6 +493,7 @@ def diff(a_path: str, b_path: str) -> int:
             print(f"chunk {key}: " + "; ".join(said))
     print(f"biomes: {cells} cells of {len(set(theirs['chunks']) & set(ours))} chunks, {biome_differ} differ"
           + (f" ({biome_tied} more where two biomes are exactly as near: vanilla's own answer there depends on its thread)" if biome_tied else ""))
+    print(f"biomes: {blocks_asked} blocks, {blocks_differ} differ" + (f" ({blocks_tied} more in chunks with such a cell)" if blocks_tied else ""))
     print(f"terrain: {terrain} chunks vanilla saved before anything ran in them, {terrain_bad} differ")
     if terrain == 0:
         print("no chunk to compare the terrain of: vanilla saved none at such a status")

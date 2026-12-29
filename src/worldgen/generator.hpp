@@ -112,6 +112,8 @@ class NoiseGenerator final : public world::ChunkGenerator {
 
 // DebugLevelSource.getBlockStateFor: from (1, 1) on, every other block, to the south and then to the east.
 u16 every_state_at(i32 x, i32 z);
+// DebugLevelSource.getEntityTypeFor: the other way, from (-8, -8) on. kNoId: nobody.
+u32 every_entity_at(i32 x, i32 z);
 
 // PlayerSpawnFinder.getLevelRespawnPos: where one could stand in a column - on top of the first block, from the ground
 // down, whose upper face is whole, if that ground is no water's bed. `block(x, y, z)`: the blocks, by the same x and z;

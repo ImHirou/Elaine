@@ -420,7 +420,7 @@ def dispenser_does_what_the_stack_says(srv: Server):
         events, holds, _ = gun.fire("arrow", "air", f'components:{{"minecraft:dispense_behavior":[{off}]}}')
         assert events == STOPPED and "minecraft:arrow" in holds and not of_type(a, "kArrow"), (away, events, holds)
         said = run_command(a, f"execute if loaded {16 + int(float(away))} -60 12")["said"]
-        assert said[0]["translate"] == "commands.execute.conditional.fail", said
+        assert said == [failure(tr("commands.execute.conditional.fail"))], said
     # ---- a dropper drops it
     setblock(a, gun.trigger, "air")
     setblock(a, gun.at, "air")

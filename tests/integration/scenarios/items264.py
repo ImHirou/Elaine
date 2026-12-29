@@ -16,7 +16,8 @@ def _item_start(srv: Server) -> tuple:
 @test(gamemode="survival")
 def items_a_snowball_throws_a_player_back(srv: Server):
     """Player.hurtServer: "if (amount == 0.0f && !(source.getWeaponItem() is KNOCKS_BACK_PLAYERS_EVEN_WITH_ZERO_DAMAGE)) return false": a
-    snowball hurts nobody and throws a player back all the same, an egg does not. A shield that is held up to it takes it: he stands,
+    snowball hurts nobody and throws a player back all the same, a pearl does not (that is nobody's: an egg would do, but for the
+    chick that is in one of eight, and pushes). A shield that is held up to it takes it: he stands,
     the shield is heard, and nought was kept off by it, which is counted (LivingEntity.hurtServer: `damageBlocked.isPresent()`)."""
     a, b, _, idb = _item_start(srv)
     x, y, z = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
@@ -32,12 +33,12 @@ def items_a_snowball_throws_a_player_back(srv: Server):
         step_game(a, 3)
         settle(a, b)
         assert _entity_tag(a, "@a[name=Bob,limit=1]", "Health") == "20.0f"
-        assert not of_type(a, {"snowball": "kSnowball", "egg": "kEgg"}[what]), "it has met him"
+        assert not of_type(a, {"snowball": "kSnowball", "ender_pearl": "kEnderPearl"}[what]), "it has met him"
         return [v for name, v in log_of(a, idb, mark) if name == "set_entity_motion"], shield in [s[0] for s in a.sounds[heard:]]
 
     thrown, blocked = hit_by("snowball")
     assert thrown and thrown[0][0] > 0.2 and abs(thrown[0][2]) < 0.05 and not blocked, (thrown, blocked)
-    assert hit_by("egg") == ([], False)
+    assert hit_by("ender_pearl") == ([], False)
     run_command(a, "item replace entity Bob weapon.offhand with shield")
     settle(a, b)
     use(b, 1, 90.0, 0.0, 1)                 # (he looks to where it comes from)
@@ -45,7 +46,7 @@ def items_a_snowball_throws_a_player_back(srv: Server):
     run_command(a, "scoreboard objectives add kept minecraft.custom:minecraft.damage_blocked_by_shield")
     none = said_one(a, "scoreboard players get Bob kept")
     assert "commands.scoreboard.players.get.null" in str(none), none
-    assert hit_by("egg") == ([], False)
+    assert hit_by("ender_pearl") == ([], False)
     assert said_one(a, "scoreboard players get Bob kept") == none
     assert hit_by("snowball") == ([], True)
     assert said_one(a, "scoreboard players get Bob kept")["with"][1] == 0

@@ -143,7 +143,7 @@ TEST_F(PackTold, AClientIsToldWhatIsNew) {
               "x/wolf_variant/blue.json=" + wolf("[{\"priority\":1}]")});
     const Burst b = told({"a"});
     EXPECT_EQ(wrong, Strings{});
-    EXPECT_EQ(b.registries.size(), 32u);
+    EXPECT_EQ(b.registries.size(), 34u);  // (RegistryDataLoader.SYNCHRONIZED_REGISTRIES)
     const Heard& pictures = b.registries.at("minecraft:painting_variant");
     ASSERT_EQ(pictures.size(), reg::painting_variant::kCount + 1);
     for (u32 i = 0; i < pictures.size(); ++i) {
