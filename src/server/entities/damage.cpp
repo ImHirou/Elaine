@@ -938,11 +938,20 @@ void Game::kill(u32 row) {
         kill_entity(row, kNone);
 }
 
-// Entity.kill, ArmorStand.kill(level, attributedTo): "remove(KILLED); gameEvent(ENTITY_DIE, attributedTo != null ? attributedTo :
-// this)" - told while it is still here: who listens asks of it no more than vanilla does of one that is gone.
+// Entity.kill: "remove(KILLED); gameEvent(ENTITY_DIE)" - told while it is still here: who listens asks of it no more than vanilla
+// does of one that is gone. `by`: who broke what hangs, or an armor stand, whose kill(level, source) keeps the source as its last
+// (setLastDamageSource) for whoever asks: the event itself is never the breaker's.
 void Game::kill_entity(u32 row, u32 by) {
     const u32 slot = ents_.slot[row];
-    game_event_of(events::kEntityDie, row, by != kNone ? by : row);
+    if (UNLIKELY(listeners_.any())) {
+        EventSource source = event_source(row);
+        if (by != kNone) {
+            source.broken_by = ents_.handle(by);
+            if (by < players_.size()) source.has_player = true, source.player = ents_.uuid[by];
+            if (living(row)) vitals_of(row).last_damage_by = source.broken_by;  // (what an enchantment makes of its experience)
+        }
+        post_game_event(events::kEntityDie, ents_.x[row], ents_.y[row], ents_.z[row], row, world::Section::kNoState, &source);
+    }
     remove_entity(slot);
 }
 
