@@ -310,6 +310,12 @@ std::shared_ptr<const SurfaceRules> make_surface_rules(const wg::Preset& preset)
     return std::make_shared<const SurfaceRules>(preset);
 }
 bool lists_by_biome(const SurfaceRules& rules) { return !rules.over.empty(); }
+Deep deep_under(const NoiseWorld& world, u16 biome) {
+    const Rules& rules = *world.generation().surface;
+    if (rules.under.empty() || !rules.levelled || world.cells().veins.empty()) return Deep::kBlockByBlock;
+    const Rule& rule = rules.rules[rules.under[biome]];
+    return rule.plain ? Deep::kInBulk : rule.placed ? Deep::kAskedInBulk : Deep::kBlockByBlock;
+}
 
 namespace {
 

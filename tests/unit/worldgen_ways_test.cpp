@@ -700,6 +700,21 @@ TEST(WorldgenWays, TerrainByCellsIsTerrainByBlocks) {
     }
 }
 
+// Nine tenths of the overworld's stone lie deeper than any surface: they are laid row by row, and a rule that a new version ends
+// in another way must not cost that.
+TEST(WorldgenWays, TheDepthsOfTheOverworldAreLaidInBulk) {
+    const NoiseWorld world(kSeed);
+    ASSERT_TRUE(world.quick());
+    u32 in_bulk = 0, asked = 0;
+    for (const u16 biome : possible_biomes(world.preset())) {
+        const Deep deep = deep_under(world, biome);
+        EXPECT_NE(deep, Deep::kBlockByBlock) << world::biome_name(biome);
+        (deep == Deep::kInBulk ? in_bulk : asked) += 1;
+    }
+    EXPECT_GE(in_bulk, 50u);
+    EXPECT_LE(asked, 3u);  // (the sulfur caves, the ice caves)
+}
+
 // A chunk for every biome that is come across: the surface is a list a biome, and what is left out of it, each its own. Every
 // other one has its caves in it.
 TEST(WorldgenWays, TheSurfaceIsWhatTheRuleMakesOfEachBlock) {
