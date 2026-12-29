@@ -86,6 +86,7 @@ sys.exit(bad)
 EOF
 
 python3 tools/mcgen/mcgen.py check || fail=1
+python3 tools/mcgen/cdiff.py --self-test || { echo "tools/mcgen/cdiff.py hides what a version changed"; fail=1; }
 
 # Who reads the tables that a data pack may change (docs/conventions/data-packs.md, "Who may read what"): the games, the workers and
 # who starts the server. They stand while the tables are changed; no other thread does, so none of the others names one of them, nor what

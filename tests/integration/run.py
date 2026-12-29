@@ -29219,7 +29219,9 @@ def the_dragon_is_on_disk_once_or_twice():
 
         # ---- it is fought
         hears_until(lambda: disk.where("kEnderDragon", dragon), a, ticks=2000, what="it is written")
-        told, seen = collections.deque(maxlen=400), set()
+        # (An autosave goes by the clock and not by ticks: on a quick machine many hundred of them lie between two. So all she was told of it is kept,
+        # and what was on disk before is passed over.)
+        told, seen, before = [], set(), set(kept().values())
         for _ in range(80):
             for _ in range(10):
                 hears(1, a)
@@ -29227,7 +29229,8 @@ def the_dragon_is_on_disk_once_or_twice():
                     told.append(the_dragon(a).pos)
             now = kept()
             seen |= set(now.values())
-            assert len(told) < 400 or min(math.dist(p, q) for p in now.values() for q in told) < 4, (now, told[-1])
+            new = [p for p in now.values() if p not in before]
+            assert not new or min(math.dist(p, q) for p in new for q in told) < 4, (now, told[-1])
         assert len(seen) >= 4, "every hundred ticks it is written anew"
 
         # ---- the game stands

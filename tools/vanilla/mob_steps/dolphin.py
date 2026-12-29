@@ -121,10 +121,12 @@ def record(p) -> dict:
     out.append(("a dolphin and a swimmer", facts))
 
     # ---- it goes to what floats six blocks off, and is heard to
+    # (A stands sixteen blocks and a little from the end of the hole, and a sound goes sixteen: from there it was heard or not by where it had
+    # drifted before it thought of playing.)
     hole(9)
     hx, hy, hz = w((13, 0, 8))
-    _, tag = p.summon_even("dolphin", hx + 0.5, hy + 0.5, hz + 0.5)
-    lock.console(f"summon minecraft:item {hx - 5.5!r} {hy + 0.5!r} {hz + 0.5!r} {stick}")
+    _, tag = p.summon_even("dolphin", hx - 1.0, hy + 0.5, hz + 0.5)
+    lock.console(f"summon minecraft:item {hx - 6.5!r} {hy + 0.5!r} {hz + 0.5!r} {stick}")
     lock.sync()
     a.absorb()
     sounds, nearest = len(a.sounds), 6.0

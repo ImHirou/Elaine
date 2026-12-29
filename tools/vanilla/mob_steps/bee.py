@@ -201,5 +201,5 @@ def record(p) -> dict:
         out.append((f"a bee over {block}", {"grown": grown, f"is {then}": said}))
 
     begin()
-    lock.console("gamerule minecraft:random_tick_speed 3")
+    lock.console("gamerule minecraft:random_tick_speed 0")
     return {"bee": out}

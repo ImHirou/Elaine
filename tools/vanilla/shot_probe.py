@@ -1077,6 +1077,24 @@ def _data(data: dict) -> str:
     return "{" + ", ".join(shown) + "}"
 
 
+def _flashes(rows: list) -> set:
+    """The items that came and went within a step and that nobody took: what falls of a mob that the console kills, whose next line kills that
+    too. Vanilla shows one that lives for no tick (ChunkMap.addEntity) and takes it away; ours shows nobody what is gone by the tick's end."""
+    came, gone, taken = set(), set(), set()
+    for name, h in rows:
+        r = mc.Reader(bytes.fromhex(h))
+        if name == "add_entity":
+            eid = r.varint()
+            r.take(16)
+            if KINDS.get(r.varint()) == "item":
+                came.add(eid)
+        elif name == "remove_entities":
+            gone |= {r.varint() for _ in range(r.varint())}
+        elif name == "take_item_entity":
+            taken.add(r.varint())
+    return came & gone - taken
+
+
 def _normalise(rec: dict, who: str) -> dict[str, list]:
     own = rec["ids"][who]
     names = {rec["ids"]["A"]: "A", rec["ids"]["B"]: "B"}
@@ -1106,6 +1124,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
     for st in rec["steps"]:
         appeared, happened, touched, gone = [], [], set(), []
         drawn = st["drawn"]
+        flashes = _flashes(st.get(who, []))
         for name, h in st.get(who, []):
             r = mc.Reader(bytes.fromhex(h))
             if name == "add_entity":
@@ -1113,6 +1132,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 r.take(16)
                 kind = r.varint()
                 x, _, z = r.f64(), r.f64(), r.f64()
+                if eid in flashes and KINDS.get(kind) == "item":
+                    continue
                 if kind not in KINDS or not (near(x, z) or eid in names):     # (a bot joins at the spawn, far from here)
                     continue
                 if eid not in names:

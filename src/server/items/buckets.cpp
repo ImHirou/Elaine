@@ -16,8 +16,7 @@
 //     classes. (The one of powder snow is a block's item - SolidBucketItem: server/blocks/block_actions.cpp - but in a
 //     dispenser, and an empty bucket takes the snow up here.)
 //   * a block of an imported world that holds water and is of a class that is not ported: it
-//     takes none and gives none (server/blocks/fluids.cpp), though a bucket emptied at it sounds;
-//   * particles: the smoke where water is poured out and cannot be (the nether has no water).
+//     takes none and gives none (server/blocks/fluids.cpp), though a bucket emptied at it sounds.
 #include <cmath>
 
 #include "phys/mth.hpp"
@@ -162,10 +161,25 @@ bool Game::empty_bucket(u32 pi, u32 content, BlockPos pos, const world::ClipHit*
         return true;
     };
     if (water_evaporates(pos) && content == fluid::kWater) {
-        // Where water does not last it is gone with a hiss (and smoke, which nothing here makes) - but not outside the world.
+        // Where water does not last it is gone with a hiss and in smoke - but not outside the world.
         if (pos.y < world_.min_y() || pos.y > world_.max_y()) return false;  // Level.isInValidBounds
         play_sound(gen::sound::kBlockFireExtinguish, cb::Sound::kSourceBlocks, x, y, z, 0.5f,
                    2.6f + (random_float() - random_float()) * 0.8f, pi);
+        // "serverLevel.sendParticles(ParticleTypes.LARGE_SMOKE, x, y, z, 8, 1.0, 1.0, 1.0, 0.0, ALTERNATIVE)", of the block's own
+        // numbers: its corner. (Who emptied it is shown it too: its client makes none.)
+        constexpr u32 kAlternative = 1;  // RandomizationType.ALTERNATIVE
+        send_particles({.particle = gen::particle::kLargeSmoke,
+                        .x = static_cast<double>(pos.x),
+                        .y = static_cast<double>(pos.y),
+                        .z = static_cast<double>(pos.z),
+                        .dx = 1.0f,
+                        .dy = 1.0f,
+                        .dz = 1.0f,
+                        .speed_x = 0.0f,
+                        .speed_y = 0.0f,
+                        .speed_z = 0.0f,
+                        .count = 8,
+                        .randomization = kAlternative});
         return true;
     }
     if (container && content == fluid::kWater) {

@@ -84,7 +84,7 @@ void Game::shear_copper_golem(u32 row, u32 source) {
     ItemStack flower = equipment(row, kAntenna);
     const double x = ents_.x[row], y = ents_.y[row] + static_cast<double>(1.5f), z = ents_.z[row];
     equip_in_world(row, kAntenna, {});
-    spawn_item(std::move(flower), x, y, z, 10);
+    spawn_at_location(std::move(flower), x, y, z);
 }
 
 }  // namespace server

@@ -486,8 +486,10 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
                 read[who] = len(bot.log)
                 for number, m in enumerate(m for _, m in sorted(maps[who]["maps"].items())):       # (how many there were before is no matter)
                     colors = bytes(m["colors"])
-                    # (Of the picture what lies about B: of what is further away vanilla loads the chunks, and here they are left out.)
-                    near = b"".join(colors[z * 128 + 33:z * 128 + 64] for z in range(1, 32))
+                    # (Of the picture what lies about B: of what is further away vanilla loads the chunks, and here they are left out. Where
+                    # on the map B is goes by the spot, which is another in every run: MapItemSavedData.createFresh.)
+                    px, pz = (int(math.floor(v) + 64) % 128 for v in (b.pos[0], b.pos[2]))
+                    near = b"".join(colors[z * 128 + max(px - 15, 0):z * 128 + min(px + 16, 128)] for z in range(max(pz - 15, 0), min(pz + 16, 128)))
                     rows.append([who, number, m["scale"], m["locked"], sorted(m["marks"] or [], key=str), zlib.crc32(near), sum(map(bool, near))])
             for e in eyes.values():
                 e.rows()

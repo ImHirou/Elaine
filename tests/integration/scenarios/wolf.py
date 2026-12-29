@@ -109,7 +109,7 @@ def wolf_takes_to_who_gives_it_bones(srv: Server):
 def wolf_eats_and_wears_a_collar(srv: Server):
     """One that is hurt mends by twice what its food is worth, whoever feeds it (Wolf.mobInteract, TamableAnimal.feed) - and a stew
     leaves its bowl -; one that is whole is in love of it. Its collar is dyed by its owner alone, and the dye it has already is
-    neither used nor has it sit down."""
+    not used: it sits down for it, as for any other thing (up to 26.3 it did not)."""
     a, b = _wolf_start(srv)
     hurt = _wolf(a, 1, 1.5, f'{WOLF_HERS},Health:10f,Tags:["h"]')
     whole = _wolf(a, 1, -1.5, f'{WOLF_HERS},Health:40f,Tags:["f"]')
@@ -132,9 +132,9 @@ def wolf_eats_and_wears_a_collar(srv: Server):
     assert _wolf_tag(a, "f", "Sitting") == "0b"
 
     hold(a, 2)
-    for _ in range(2):      # (the second is of the colour it has)
+    for sits in ("0b", "1b", "0b"):      # (from the second on it is of the colour it has)
         _use_on(a, hurt, None)
-        assert _wolf_tag(a, "h", "CollarColor") == "11b" and _wolf_tag(a, "h", "Sitting") == "0b"
+        assert _wolf_tag(a, "h", "CollarColor") == "11b" and _wolf_tag(a, "h", "Sitting") == sits
         assert left()[2] == plain("kBlueDye", 1), a.slots[36:39]
     step_game(a, 1)
     assert _wolf_shows(hurt, "kCollarColor", 14) == 11, hurt.data

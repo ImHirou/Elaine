@@ -361,6 +361,9 @@ def items_a_kept_stack_loses_no_more_than_is_wrong_in_it(srv: Server):
     assert sorted(tags.strip("[]").split(", ")) == ['"b"', '"kept"'], tags      # (a set: in no order)
     run_command(a, f'summon area_effect_cloud {x + 4} {y} {z + 3} {{Duration:1000,custom_particle:{{type:"item",item:{{id:"stone",components:{{nothing:1}}}}}}}}')
     assert _entity_tag(a, "@e[type=area_effect_cloud,limit=1]", "custom_particle.item.id") == '"minecraft:stone"'
+    (cloud,) = of_type(a, "kAreaEffectCloud")
+    shows = a.entities[cloud].data[mc.CLOUD_DATA["kParticle"]][1]
+    assert shows == [(mc.PARTICLE["kItem"], (I["kStone"], 1, {}))], shows     # (ItemStackTemplate.STREAM_CODEC: the item, how many, its patch)
     said = run_command(a, f"give @s potion[potion_contents={{{effects}}}]")["said"]
     assert said and all(m.get("translate") != "commands.give.success.single" for m in said), said
 
