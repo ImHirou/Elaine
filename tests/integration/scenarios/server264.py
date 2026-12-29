@@ -9,13 +9,14 @@ def a_block_done_too_early_breaks_in_its_time(srv: Server):
     it, by the ticks since it was begun ("gameTicks - delayedTickStart"): of dirt, a fifteenth a tick by hand, it is gone some
     fifteen ticks after the first packet - and not at once, however long the player has been here."""
     a, b, _, _ = hurt_start(srv)
+    a.send("move_player_status_only", b"\x01")      # (on the ground: in the air a block takes five times as long)
     pos = (int(SPAWN[0]) + 1, -61, int(SPAWN[2]) + 1)
     run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} dirt")
-    settle(a, ticks=40)         # (sixty ticks and more of a player's: a fifteenth of each of them is four blocks of dirt)
+    collect(a, 40)              # (sixty ticks and more of a player's: a fifteenth of each of them is four blocks of dirt)
     before = len(a.level_events)
     dig(a, pos, 1)
-    settle(a, ticks=3)
-    dig(a, pos, 2, action=2)    # STOP_DESTROY_BLOCK
+    assert collect(a, 3) == {}
+    dig(a, pos, 2, STOP_DESTROY)
     went = 3
     while pos not in (got := collect(a, 1)):
         went += 1
@@ -30,13 +31,14 @@ def a_block_that_should_be_gone_makes_no_dust(srv: Server):
     """...and one that a client goes on with past its time - it never says that it is done - is cracked to the end and no more
     is heard of it: the level events 2019 and 2020 are of a progress from nought to one."""
     a, b, _, _ = hurt_start(srv)
+    a.send("move_player_status_only", b"\x01")      # (on the ground: in the air a block takes five times as long)
     pos = (int(SPAWN[0]) + 1, -61, int(SPAWN[2]) + 1)
     run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} dirt")
-    settle(a, b)
+    collect(b)
     before = len(b.level_events)
     dig(a, pos, 1)
     assert collect(a, 30) == {}         # (it is the client that breaks it)
-    settle(b)
+    collect(b)
     events = [e for e in b.level_events[before:] if e[0] in MINING_EVENTS]
     assert [e[0] for e in events] == [2020 if spent % 4 == 0 else 2019 for spent in range(1, 15)], events
     assert {e[1] for e in events} == {pos}, events

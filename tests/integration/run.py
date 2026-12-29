@@ -11024,7 +11024,8 @@ def command_tree_and_operators(srv: Server):
         a.commands["children"].keys()
     lst = a.commands["children"]["list"]
     assert lst["executable"] and not lst["restricted"] and list(lst["children"]) == ["uuids"] and lst["children"]["uuids"]["executable"]
-    assert a.commands["children"]["help"]["children"]["command"]["properties"] == {"type": "greedy"}
+    command = a.commands["children"]["help"]["children"]["command"]
+    assert (command["parser"], command["properties"]) == ("kGreedyString", {}), command
     # What is not in the tree is not a command, for this player.
     line = "setblock 8 -60 12 stone"
     got = run_command(a, line)
@@ -12924,7 +12925,7 @@ def time_of_day(srv: Server):
     assert list(tree) == ["set", "add", "pause", "resume", "rate", "query", "of"], list(tree)
     assert list(tree["set"]["children"]) == ["time", "timemarker"] and list(tree["query"]["children"]) == ["time", "timeline", "gametime"]
     assert tree["set"]["children"]["time"]["properties"] == {"min": 0}
-    assert tree["add"]["children"]["time"]["properties"] == {"min": -2147483648}
+    assert tree["add"]["children"]["time"]["properties"] == {}      # (TimeArgument.unboundedTime)
     assert tree["set"]["children"]["timemarker"]["suggestions"] == "minecraft:ask_server"
     assert tree["query"]["children"]["timeline"]["suggestions"] == "minecraft:ask_server"
     clock = tree["of"]["children"]["clock"]
@@ -37468,8 +37469,10 @@ def a_step_is_heard_on_the_block_below(srv: Server):
     assert [s[:2] + s[3:] for s in a.step_sounds[mark:]] == [said[2]], a.step_sounds[mark:]
     (rung,) = chimes()
     assert rung[1] == 5 and rung[2] == a.step_sounds[mark][2] and abs(rung[3] - 0.184) < 1e-6 and 0.5 <= rung[4] <= 0.584 + 1e-6, rung
-    # (Entity.move: the fall it ended first - the thud, the block's, and what they did to it - and the step behind that.)
-    assert len(a.sounds) > 1 and a.sounds[-1] == rung, a.sounds
+    # (Entity.move is the step; the fall it ended is counted behind that, with what the blocks do - applyEffectsFromBlocks -: the
+    # thud, the block's, and what they did to it.)
+    assert [s[0] for s in a.sounds[a.sounds.index(rung):]] == [mc.SOUND[s] for s in (
+        "kBlockAmethystBlockChime", "kEntityHostileBigFall", "kBlockAmethystBlockFall", "kEntityCreeperHurt")], a.sounds
 
 
 @test()
