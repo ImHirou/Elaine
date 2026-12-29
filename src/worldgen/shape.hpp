@@ -121,7 +121,7 @@ u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u1
             if (prop::flag(state, Prop::kWaterlogged)) water_tick();
             const i32 at_neighbour = optional_leaf_distance(neighbour);
             const i32 from = (at_neighbour < 0 ? 7 : at_neighbour) + 1;
-            if (from != 1 || static_cast<i32>(prop::get(state, Prop::kDistance)) + 1 != from) block_tick();
+            if (static_cast<i32>(prop::get(state, Prop::kDistance)) + 1 != from) block_tick();
             return state;
         }
         case ShapeOp::kSnowy:

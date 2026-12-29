@@ -28,7 +28,6 @@
 #include "base/platform.hpp"
 #include "item/codec.hpp"
 #include "item/components.hpp"
-#include "item/tool.hpp"
 #include "server/blocks/enchanting.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
@@ -282,8 +281,7 @@ void Game::drop_preserved_equipment(u32 row) {
         const ItemStack stack = c->worn[s];
         const u32 now = ents_.by_slot(slot);
         set_mob_item(now, s, {});
-        if (LIKELY(!item::broken(stack)))  // spawnAtLocation: "if (itemStack.isEmpty() || itemStack.isBroken()) return null"
-            spawn_item(stack, ents_.x[now], ents_.y[now], ents_.z[now], 10);
+        spawn_at_location(stack, ents_.x[now], ents_.y[now], ents_.z[now]);
     }
 }
 

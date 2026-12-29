@@ -1070,7 +1070,7 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
             item::PatchId id = 0;
             if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
         }
-        spawn_item(std::move(stack), x, y, z, 10);
+        spawn_at_location(std::move(stack), x, y, z);  // (of one drawn with no use left there is nothing to find)
         now[slot] = ItemStack();
         changed = true;
     }
@@ -1141,12 +1141,10 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
     for (u32 i = 0; i < n; ++i) {
         if (drops[i].count <= 0) continue;
         const ItemStack stack = loot::stack_of(drops[i]);
-        if (UNLIKELY(item::broken(stack)))
-            continue;  // Entity.spawnAtLocation: "if (itemStack.isEmpty() || itemStack.isBroken())"
         // LootTable.createStackSplitter, and Entity.spawnAtLocation of each: setDefaultPickUpDelay.
         const i32 most = static_cast<i32>(stack.max_stack());
         for (i32 left = drops[i].count; left > 0; left -= most, ++made)
-            spawn_item(stack.with_count(static_cast<u32>(std::min(left, most))), x, y, z, 10);
+            spawn_at_location(stack.with_count(static_cast<u32>(std::min(left, most))), x, y, z);
     }
     return made;
 }
@@ -1162,7 +1160,7 @@ u32 Game::drop_from_table_of(u32 row, const entity::DamageSource& source, bool p
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     std::vector<ItemStack> made;
     Tables::death(*this, table, row, source, player < players_.size() ? player : kNone, seed, made);
-    for (ItemStack& stack : made) spawn_item(std::move(stack), x, y, z, 10);
+    for (ItemStack& stack : made) spawn_at_location(std::move(stack), x, y, z);
     return static_cast<u32>(made.size());
 }
 

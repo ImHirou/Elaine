@@ -362,7 +362,7 @@ struct ClassCode<Fox> {
         const ItemStack held = g.equipment(row, eq::kMainhand);
         if (held.empty()) return;
         const u32 slot = g.ents_.slot[row];
-        g.spawn_item(held, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], 10);  // spawnAtLocation
+        g.spawn_at_location(held, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]);  // spawnAtLocation
         g.equip_in_world(g.ents_.by_slot(slot), eq::kMainhand, ItemStack());
     }
 

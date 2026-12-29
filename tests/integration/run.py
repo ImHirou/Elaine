@@ -21901,6 +21901,7 @@ def a_treasure_map_leads_to_the_treasure():
         # A second chest of the kind: the same treasure (these maps pass over none), on a map of its own. A chunk that is here says
         # itself what it is of (Level.getBiome): the one she stands in has been made an ocean, at the height the sea has.
         cx, cz = x >> 4, z >> 4
+        c.ignore = c.ignore | {"chunks_biomes"}
         srv.console(f"fillbiome {cx * 16} 63 {cz * 16} {cx * 16 + 15} 63 {cz * 16 + 15} minecraft:ocean")
         srv.typed()
         other = (x, y + 2, z - 1)
@@ -27887,12 +27888,12 @@ def four_crystals_call_the_dragon_back():
         let(a, lambda: not podium_is(a, foot, lit=False), ticks=20)
         blasts = len(a.explosions)
         let(a, lambda: of_type(a, "kEnderDragon"), ticks=3000)
-        # It is turned anywhere, but for its head: that looks where whatever is made and lives does, to the south and a little west
-        # (LivingEntity's constructor, which snapTo does not mend), or as near to it as its body lets it (75 degrees).
+        # It is turned anywhere, and so is its head by itself (LivingEntity's constructor: "random.nextFloat() * 360.0f", which snapTo
+        # does not mend) - as far as its body lets it (75 degrees).
         ((_, dragon),) = of_type(a, "kEnderDragon").items()
         head = dragon.head * 360 / 256
         behind = abs((head - dragon.yaw + 180) % 360 - 180)
-        assert -2 <= head <= 8 or 71 <= behind <= 79, (head, dragon.yaw)
+        assert behind <= 79, (head, dragon.yaw)
         let(a, lambda: a.bars, ticks=40)
         settle(a)
         ends = [e for e in a.explosions[blasts:] if e["radius"] == 6.0]
@@ -47760,20 +47761,25 @@ def a_bucket_is_emptied_where_water_does_not_last(srv: Server):
 
 @test()
 def dispensers_use_heavy_eggs_at_a_measure(srv: Server):
-    """Five hundred and seventy-six dispensers that are set off together, in each an egg with thirty kilobytes that its pig keeps.
+    """Five hundred and seventy-six dispensers that are set off together, in each an egg with thirty kilobytes that its pig keeps - or an armor stand.
     Sixteen mebibytes may be copied so at once, by all the dispensers of a dimension: in those that are over it the egg stays, and
     they click."""
     a = wet_start(srv)
-    egg = 'id:"minecraft:pig_spawn_egg",count:1,components:{"minecraft:custom_data":{a:"' + "x" * 30_000 + '"}}'
-    got = run_command(a, f"fill 0 -58 0 23 -58 23 dispenser[facing=down]{{Items:[{{Slot:0b,{egg}}}]}}")["said"]
-    assert got[0]["translate"] == "commands.fill.success", got
-    a.level_events.clear()
-    run_command(a, "fill 0 -57 0 23 -57 23 redstone_block")
-    step_game(a, 5)
-    settle(a)
-    done, clicks = ([e[1] for e in a.level_events if e[0] == event] for event in (1000, 1001))
-    assert len(done) == len(of_type(a, "kPig")) and 550 <= len(done) <= 560 and len(done) + len(clicks) == 576, (len(done), len(clicks))
-    assert block_data(srv, clicks[0], "Items[0].id") == '"minecraft:pig_spawn_egg"' and "[]" in block_data(srv, done[0], "Items")
+    for item, kind in (("pig_spawn_egg", "kPig"), ("armor_stand", "kArmorStand")):
+        egg = f'id:"minecraft:{item}",count:1,components:{{"minecraft:custom_data":{{a:"' + "x" * 30_000 + '"}}'
+        got = run_command(a, f"fill 0 -58 0 23 -58 23 dispenser[facing=down]{{Items:[{{Slot:0b,{egg}}}]}}")["said"]
+        assert got[0]["translate"] == "commands.fill.success", got
+        a.level_events.clear()
+        run_command(a, "fill 0 -57 0 23 -57 23 redstone_block")
+        step_game(a, 5)
+        settle(a)
+        done, clicks = ([e[1] for e in a.level_events if e[0] == event] for event in (1000, 1001))
+        assert len(done) == len(of_type(a, kind)) and 550 <= len(done) <= 560 and len(done) + len(clicks) == 576, (len(done), len(clicks))
+        assert block_data(srv, clicks[0], "Items[0].id") == f'"minecraft:{item}"' and "[]" in block_data(srv, done[0], "Items")
+        run_command(a, "kill @e[type=!player]")
+        run_command(a, "fill 0 -58 0 23 -57 23 air")
+        run_command(a, "kill @e[type=item]")
+        step_game(a, 400)        # (what has been spent comes back with the ticks)
 
 
 _ARMOUR_TIERS = ("Leather", "Copper", "Golden", "Chainmail", "Iron", "Diamond")
@@ -48092,13 +48098,15 @@ def _ask_all(c: Client, lines: list) -> list:
 # made with nor what a tag without the key reads as.
 ANGER = {"anger_end_time": "90000L", "angry_at": "[I; 1, 2, 3, 4]"}
 HORSES_KEYS = {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "Tame": "1b", "Owner": "[I; 5, 6, 7, 8]"}
+STEERED = "{boost_time_total: 300, boost_time: 5, boosting: 1b}"     # ItemBasedSteering.save: always, since 26.4 (in the order of a HashMap)
 OWN_KEYS = {
     # AgeableMob's and Animal's, on a cow; then Cow's, Pig's, Chicken's, MushroomCow's, Sheep's
     # - and Mob's lead, by who holds it and by the fence, and its home; and LivingEntity's bed
     "cow": {"Age": "-9000", "ForcedAge": "300", "AgeLocked": "1b", "InLove": "500", "LoveCause": "[I; 5, 6, 7, 8]",
             "variant": '"minecraft:warm"', "sound_variant": '"minecraft:moody"', "leash": "{UUID: [I; 1, 2, 3, 4]}"},
     "pig": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:big"', "leash": "[I; 3, -60, 5]", "home_radius": "7",
-            "sleeping_pos": "[I; 1, -60, 3]"},
+            "sleeping_pos": "[I; 1, -60, 3]", "item_based_steering": STEERED},
+    "strider": {"item_based_steering": STEERED},
     "chicken": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:picky"', "EggLayTime": "7000", "IsChickenJockey": "1b"},
     "mooshroom": {"Type": '"brown"'},
     "sheep": {"Color": "11b", "Sheared": "1b"},
@@ -50180,9 +50188,36 @@ def who_steers_is_not_set_back(srv: Server):
 
 
 @test()
+def a_horse_gallops_while_its_rider_has_it_go(srv: Server):
+    """AbstractHorse.playStepSound: from the sixth step on that it takes with somebody on it a horse is heard to gallop, every third step -
+    counted anew where its rider does not have it go ahead (tickRidden: "if (!input.forward() || input.backward()) gallopSoundCounter = 0"):
+    that one is heard to walk, however far it goes."""
+    a, b = riding_start(srv, "Bob")
+    x, y, z = SPAWN
+    horse = _mob(a, "kHorse", f"summon horse {x + 2} {y} {z + 2} {{Tame:1b,{SADDLED},OnGround:1b}}")
+    settle(b)
+    assert gets_on(b, b.entities[horse.id])
+    run_command(a, "tick unfreeze")
+    at, put = x + 2, []
+    for keys, way, gallops in ((1, 0.25, True), (0, -0.25, False), (3, 0.25, False), (1, -0.25, True)):       # (forward; none; forward and backward)
+        b.send("player_input", bytes([keys]))
+        collect(b, 2, teleports=put)
+        mark, stepped = len(a.sounds), len(a.step_sounds)
+        for _ in range(60):
+            at += way
+            yaw = -90.0 if way > 0 else 90.0
+            b.send_together(("move_player_rot", struct.pack(">ffB", yaw, 0.0, 0)), ("move_vehicle", mc.move_vehicle(at, y, z + 2, yaw, 0.0, True)))
+            collect(b, 1, teleports=put)
+        settle(a)
+        heard = [s[0] for s in a.sounds[mark:] + a.step_sounds[stepped:]]
+        assert not put and heard.count(mc.SOUND["kEntityHorseStepWood"]) >= 3, (keys, put, heard)     # (whatever it goes on)
+        assert (heard.count(mc.SOUND["kEntityHorseGallop"]) > 0) == gallops, (keys, heard)
+
+
+@test()
 def what_was_ridden_is_kept_with_its_saddle():
-    """A pig, a strider and a camel are in their chunk again after a restart, saddled, and are got on; what ran for its stick, and
-    how long a camel has to wait, no file keeps."""
+    """A pig, a strider and a camel are in their chunk again after a restart, saddled, and are got on; what ran for its stick has as
+    long to run as it had (ItemBasedSteering.save), and how long a camel has to wait no file keeps."""
     world = tempfile.mkdtemp(prefix="world-mounts-")
     srv = None
     kinds = ("pig", "strider", "camel")
@@ -50198,7 +50233,8 @@ def what_was_ridden_is_kept_with_its_saddle():
         assert gets_on(a, pig)
         use(a, 1, 0.0, 0.0)
         collect(a, 3, teleports=[])
-        assert boosted(a, pig) is not None
+        ran = boosted(a, pig)
+        assert ran is not None and 140 <= ran <= 700, pig.data
         gets_off(a)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -50207,7 +50243,7 @@ def what_was_ridden_is_kept_with_its_saddle():
         for kind in kinds:
             (one,) = of_type(a, "k" + kind.capitalize()).values()
             assert one.equipment == {SADDLE: plain("kSaddle")}, (kind, one.equipment)
-            assert D_BOOST not in one.data or kind == "camel", one.data
+            assert kind == "camel" or boosted(a, one) == (ran if kind == "pig" else None), (kind, ran, one.data)
             hold(a, 1)
             run_command(a, f"tp @s @e[tag={kind},limit=1]")
             assert gets_on(a, one), kind

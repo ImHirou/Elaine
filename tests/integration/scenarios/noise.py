@@ -24,7 +24,7 @@ def _noise_slope(top: int) -> dict:
 
 def _noise_cells(xz: int, y: int) -> dict:
     """What is between the corners of cells so wide and so high, along straight lines. (`input`: of what.)"""
-    line = lambda size: {"mode": "linear", "cell_size": size}
+    line = lambda size: {"mode": "interpolate_linear", "cell_size": size}
     return {"type": "upscale", "x": line(xz), "y": line(y), "z": line(xz)}
 
 

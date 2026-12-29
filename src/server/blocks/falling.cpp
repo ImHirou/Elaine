@@ -195,7 +195,7 @@ void Game::tick_falling(u32 slot, u32 row) {
     // the middle of the entity is ("BlockPos.containing(entity.getBoundingBox().getCenter())") - and heard, unless the entity is
     // silent (LevelEvent.playParticlesAndSoundDestroyBlock).
     const auto broken_after_fall = [&] {
-        if (info.kind == block_kind::kSpeleothem) level_event(info.alt[2], pos, 0);
+        if (info.kind == block_kind::kSpeleothem && !silent) level_event(info.alt[2], pos, 0);
         if (info.kind == block_kind::kAnvil && !silent) level_event(1029, pos, 0);
         if (info.kind == block_kind::kBrushable) {
             const double middle = m.pos[1] + static_cast<double>(phys::kFallingBlock.height) / 2.0;

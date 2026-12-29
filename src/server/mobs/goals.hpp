@@ -299,6 +299,9 @@ struct RangedState {
     u64 target;        // target: whom canUse last found it after (an entity handle), kept while its way is walked
     i32 attack_time1;  // attackTime + 1: -1 as it is made
     i32 see_time;      // seeTime
+    // What its last search for a way found: it asks for one with every tick in which it goes on, and where it cannot get to its
+    // target that would be a look at all it can reach, each time (nav_move_to_entity_again).
+    ai::NavAsked asked;
 };
 struct HorseOwn {        // AbstractHorse
     i32 eating_counter;  // eatingCounter: the ticks it has grazed for (that it does is shown: Cold::horse)

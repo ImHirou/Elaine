@@ -208,7 +208,7 @@ void Game::armadillo_step(MobTick& t) {
     const double x = t.self.x, y = t.self.y, z = t.self.z;
     std::vector<ItemStack> shed = mob_loot(t.row, gen::loot::kArmadilloShed);
     const bool any = !shed.empty();
-    for (ItemStack& stack : shed) spawn_item(std::move(stack), x, y, z, 10);  // "this::spawnAtLocation"
+    for (ItemStack& stack : shed) spawn_at_location(std::move(stack), x, y, z);  // "this::spawnAtLocation"
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return;
     // "playSound(SoundEvents.ARMADILLO_SCUTE_DROP, 1.0f, (random.nextFloat() - random.nextFloat()) * 0.2f + 1.0f)"
     if (any) {
@@ -257,7 +257,7 @@ bool Game::brush_off_scute(u32 row, const ItemStack& tool, u32 by) {
     if (Behaviors::is_baby(*this, row)) return false;
     const u32 slot = ents_.slot[row];
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-    for (ItemStack& stack : mob_loot(row, gen::loot::kArmadilloBrush, &tool, by)) spawn_item(std::move(stack), x, y, z, 10);
+    for (ItemStack& stack : mob_loot(row, gen::loot::kArmadilloBrush, &tool, by)) spawn_at_location(std::move(stack), x, y, z);
     if ((row = ents_.by_slot(slot)) != kNone) mob_play_sound(row, gen::sound::kEntityArmadilloBrush, 1.0f, 1.0f);
     if (row != kNone) game_event_of(events::kEntityInteract, row);
     return true;

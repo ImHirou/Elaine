@@ -235,9 +235,12 @@ Game::Used Game::use_mob_bucket(u32 pi, const ItemStack& held, u32 hand) {
 Game::Dispensed Game::dispense_mob_bucket(BlockPos front, const ItemStack& stack) {
     const mob_bucket::Row* const bucket = bucket_of_item(stack.item());
     if (!bucket) return Dispensed::kFailed;
-    if (!dispenser_may_use(stack)) return Dispensed::kStopped;
+    if (ents_.full() || !dispenser_may_use(stack)) return Dispensed::kStopped;
     if (bucket->water) {
-        if (!empty_bucket(kNone, world::fluid::kWater, front, nullptr, bucket->empty_sound)) return Dispensed::kFailed;
+        if (!empty_bucket(kNone, world::fluid::kWater, front, nullptr, bucket->empty_sound)) {
+            dispensers_take_back(stack);  // (what refuses is what pours, and nothing is done)
+            return Dispensed::kFailed;
+        }
     } else {
         play_sound(bucket->empty_sound, cb::Sound::kSourceNeutral, front.x + 0.5, front.y + 0.5, front.z + 0.5, 1.0f, 1.0f);
     }

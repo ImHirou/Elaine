@@ -957,21 +957,23 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
     }
     const bool chest = chest_kind(kind);
     if (!chest && kind != gen::block_kind::kFurnace) return Loaded::kNone;
-    u32& keep = chest ? chests_[ref->data].keep : furnaces_[ref->data].keep;
+    const auto keep = [&, id = ref->data]() -> u32& { return chest ? chests_[id].keep : furnaces_[id].keep; };
     nbt::Doc kept;
     ContainerTag read;
     const bool shelf = bare_container(kind), pot = kind == gen::block_kind::kDecoratedPot;
     if (!read_container_tag(tag, kind, chest ? container_size(kind) : Furnace::kSlots, !chest, shelf, pot, with_components,
-                            with_components ? nbt::Tag{} : kept_entry(keep, "components", kept), read, why))
+                            with_components ? nbt::Tag{} : kept_entry(keep(), "components", kept), read, why))
         return Loaded::kRefused;
     base::ByteBuf before, after;
     save_block_entity(pos.x, pos.y, pos.z, before);
+    // (JukeboxBlockEntity.loadAdditional: a song that played to another disc stops. Ahead of whatever is held here of it: a list
+    // goes on then, for which the chest over it may have to be made - and all of those move.)
+    const u32 id = ref->data;
+    if (kind == gen::block_kind::kJukebox && !chests_[id].items[0].empty() &&
+        !item::same_item_same_components(read.items[0], chests_[id].items[0]))
+        jukebox_stop(id);
     if (chest) {
-        Chest& c = chests_[ref->data];
-        // (JukeboxBlockEntity.loadAdditional: a song that played to another disc stops.)
-        if (kind == gen::block_kind::kJukebox && !c.items[0].empty() &&
-            !item::same_item_same_components(read.items[0], c.items[0]))
-            jukebox_stop(ref->data);
+        Chest& c = chests_[id];
         for (u32 i = 0; i < Chest::kSlots; ++i) c.items[i] = std::move(read.items[i]);
         machine_from_tag(c, tag);
         if (kind == gen::block_kind::kChiseledBookshelf || kind == gen::block_kind::kCampfire)
@@ -983,21 +985,21 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         }
         if (kind == gen::block_kind::kLectern) {
             const cmd::Source as = Scores::source_at(*this, pos, "Lectern");
-            lectern_set_book(ref->data, c.items[0].take(), read.num[Chest::kPage], &as);
+            lectern_set_book(id, c.items[0].take(), read.num[Chest::kPage], &as);
         }
         if (kind == gen::block_kind::kJukebox) {
             // (Behind that stop, which may have gone on to the next disc of a list - which is lost then, as vanilla's is.)
-            for (const u32 n : {Chest::kPlaylist, Chest::kHasPlaylist}) chests_[ref->data].num[n] = read.num[n];
-            if (read.resume) jukebox_resume(ref->data, read.song_ticks);
+            for (const u32 n : {Chest::kPlaylist, Chest::kHasPlaylist}) chests_[id].num[n] = read.num[n];
+            if (read.resume) jukebox_resume(id, read.song_ticks);
         }
     } else {
-        Furnace& f = furnaces_[ref->data];
+        Furnace& f = furnaces_[id];
         for (u32 i = 0; i < Furnace::kSlots; ++i) f.items[i] = std::move(read.items[i]);
         f.cook = read.cook, f.cook_total = read.cook_total, f.lit_remaining = read.lit_remaining, f.lit_total = read.lit_total;
         f.speed = read.speed;
     }
-    drop_kept(keep);
-    keep = keep_tag({read.rest.data, read.rest.len});
+    drop_kept(keep());
+    keep() = keep_tag({read.rest.data, read.rest.len});
     save_block_entity(pos.x, pos.y, pos.z, after);
     changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
     if (changed) world_.mark_dirty(pos.x, pos.z);

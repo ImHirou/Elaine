@@ -34,7 +34,6 @@
 
 #include "item/codec.hpp"
 #include "item/equippable.hpp"
-#include "item/tool.hpp"
 #include "server/blocks/enchanting.hpp"
 #include "server/mobs/equipment.hpp"
 #include "server/mobs/goals.hpp"
@@ -504,8 +503,8 @@ void Game::horse_drops(u32 row) {
     const Hold* h = holds_.find(slot);
     for (u32 i = 0; h && i < h->size; ++i) {
         const ItemStack stack = h->items[i];
-        if (stack.empty() || loot::never_drops(stack) || UNLIKELY(item::broken(stack))) continue;
-        spawn_item(stack, x, y, z, 10);  // spawnAtLocation: setDefaultPickUpDelay
+        if (stack.empty() || loot::never_drops(stack)) continue;
+        spawn_at_location(stack, x, y, z);
         h = holds_.find(slot);
     }
     if ((row = ents_.by_slot(slot)) == kNone || !ents_.mount_bit(row, entity::mount::kChest)) return;

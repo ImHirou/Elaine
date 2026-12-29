@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The path search against paths a vanilla server found, and the type of a cell against itself.
 //
-// tests/unit/data/paths.bin is what tools/vanilla/mob_probe.py recorded on a vanilla 26.3 server (`compare.py
+// tests/unit/data/paths.bin is what tools/vanilla/mob_probe.py recorded on a vanilla 26.4 server (`compare.py
 // mob_probe -k paths --keep <dir>`, then `mob_probe.py emit`): some sixty fixtures on a plot of a flat world -
 // a wall, a fence, water, a drop - each with a mob at one end and something that leads it at the other, and
 // the first path the mob's navigation asked for, as the server tells it to an operator who is subscribed to

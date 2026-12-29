@@ -302,11 +302,11 @@ TEST(TimeCommandArguments, ATimeIsANumberAndAUnit) {
     EXPECT_EQ(ticks("0.024s"), "0");  // 0.48 of a tick
     EXPECT_EQ(ticks("0.026s"), "1");
     EXPECT_EQ(ticks("-3d"), "-72000");
-    EXPECT_EQ(ticks("100000d"), "2147483647");   // what no int holds is the largest
+    EXPECT_EQ(ticks("100000d"), "The tick count must not be greater than 2147483647: found 2400000000 @16");
     EXPECT_EQ(ticks("5x"), "Invalid unit @11");  // behind the unit
     EXPECT_EQ(ticks("5dd"), "Invalid unit @12");
-    EXPECT_EQ(ticks("d"), "Expected float @9");
-    EXPECT_EQ(ticks("1.2.3"), "Invalid float '1.2.3' @9");
+    EXPECT_EQ(ticks("d"), "Expected double @9");
+    EXPECT_EQ(ticks("1.2.3"), "Invalid double '1.2.3' @9");
     // `set` takes no time before 0 - and then reads the word as a time marker: an identifier.
     EXPECT_EQ(read(r, "time set 0"), "time");
     EXPECT_EQ(read(r, "time set 5s", &v), "time");

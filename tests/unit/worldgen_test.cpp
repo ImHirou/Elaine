@@ -466,7 +466,7 @@ TEST(Worldgen, ClimateSearchFindsVanillasBiome) {
         }
     }
     EXPECT_EQ(searches, 24u * 96u);
-    // The script lands on the faces of boxes on purpose: some searches are decided by the one before.
+    // The script lands on purpose where two biomes are as near: some searches are decided by the one before.
     EXPECT_GT(kept, 0u);
 }
 

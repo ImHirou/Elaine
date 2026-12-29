@@ -102,7 +102,7 @@ void Game::play_step(u32 row, phys::Body& b) {
     // Most steps are out of everybody's hearing and end here: nobody is near its chunk - which despawn_check has asked in
     // this tick already, of a mob that thinks - or it is silent (Entity.playSound: "if (!isSilent())"). How loud it is says
     // whether the list will do: a warden's step, at ten, is heard far beyond it, and asked of everybody. (A block's step is
-    // `how.volume` of the block's volume, which is one at the most: gen_steps.py looks.) Amethyst counts with nobody there.
+    // `how.volume` of the block's volume: one at the most in the jar, and with a data pack ten - of which it is a step all the same.) Amethyst counts with nobody there.
     const i32 gallops = !stroke && UNLIKELY(how.how == steps::kHorse) && !(gen::state::kHolds[b.step_on] & gen::state::kLiquid)
                             ? horse_gallops(row)  // (counted whether anybody hears it or not)
                             : 0;
@@ -252,7 +252,7 @@ void Game::chime(u32 row, double x, double y, double z, bool unheard, u32 but) {
 }
 
 // Entity.doWaterSplashEffect, what of it is heard: its bubbles and drops are its clients' own ("addParticle" says nothing on a
-// server). A player's is the others' - and a spectator has none (Player.doWaterSplashEffect).
+// server). A player's is the others' - and a spectator has none (Player.onEnterFluid).
 void Game::splash(u32 row, double x, double y, double z, float volume) {
     const bool player = row < players_.size();
     if (player && players_[row].spectator()) return;

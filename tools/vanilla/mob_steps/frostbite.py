@@ -5,6 +5,7 @@ When it throws and how often by the difficulty, what that is and does; at which 
 is near and cannot be reached; what its blow leaves; how it goes through powder snow, to the bit, beside a zombie; the tick a zombie, a husk
 and a drowned turn in there, and what of them is there afterwards; and how hard a ball of ice hits by how fast it is. Which way a ball goes
 is drawn: of those that are thrown the tick is said and where from."""
+import re
 import struct
 
 import mcproto as mc
@@ -115,10 +116,21 @@ def record(p) -> dict:
             if b.health is not None and had is not None and b.health < had:
                 hits.append((tick, had - b.health))
                 if len(hits) == 1:
-                    facts["B has"] = p.query(p.name_b, "active_effects")
+                    # (A player's effects run on while the game stands still: how much of it is gone is this probe's own pace.)
+                    left = p.query(p.name_b, "active_effects") or ""
+                    spans = [int(v) for v in re.findall(r"duration: (\d+)", left)]
+                    facts["B has"] = re.findall(r'id: "([^"]+)"', left), bool(spans) and 0 < spans[0] <= 60
             had = b.health
         facts["hits"] = hits
         out.append((f"a frostbite hits B with {name}", facts))
+    # (...and to the tick, of who stands still with the game.)
+    begin()
+    struck = "struck"       # (of whatever id: it has no thoughts. An UUID is had once.)
+    lock.console("summon minecraft:villager %r %r %r {Tags:[mp,struck],NoAI:1b,PersistenceRequired:1b,UUID:[I;7,7,7,7]}" % there((4, 0, 8)))
+    p.summon_even("frostbite", *there((3, 0, 8)), ",OnGround:1b,last_hurt_by_mob:[I;7,7,7,7],ticks_since_last_hurt_by_mob:1" + STILL)
+    facts = {"hit in tick": wait(lambda: p.of_tag(struck, "active_effects") is not None, 60)}
+    facts |= {key: p.of_tag(struck, key) for key in ("active_effects", "Health", "TicksFrozen")}
+    out.append(("a frostbite hits a villager", facts))
 
     # ---- through powder snow, and into it, beside a zombie
     snow = ((4, 0, 6), (11, 1, 10), "powder_snow")

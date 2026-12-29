@@ -108,7 +108,7 @@ TEST_F(GenerationRefused, AFunctionThatIsNone) {
        "minecraft:worldgen/density_function_type]: minecraft:interpolated");
     of(in_cells("1", 0, 8), "outside of range [1:64] (cell_size)");
     of(in_cells("1", 4, 65), "outside of range [1:64] (cell_size)");
-    of(R"({"type":"upscale","input":1,"x":{"mode":"linear","cell_size":4},"y":{"mode":"linear","cell_size":4}})", "No key z");
+    of(R"({"type":"upscale","input":1,"x":{"mode":"interpolate_linear","cell_size":4},"y":{"mode":"interpolate_linear","cell_size":4}})", "No key z");
     of(R"({"type":"upscale","input":1,"x":{"mode":"round","cell_size":4}})", "round");
     of(R"({"type":"domain_warp","input":1})", "At least one of offset_x, offset_y, or offset_z must be specified");
     of(R"({"type":"gradient","axis":"x","from_coordinate":{"absolute":0},"to_coordinate":1,"from_value":0,"to_value":1})",

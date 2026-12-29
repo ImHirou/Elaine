@@ -378,13 +378,14 @@ def parrot_says_what_the_monsters_near_it_say(srv: Server):
     for i in range(30):
         _mob(a, "kParrot", f"summon parrot {x - 6 + i % 6} {y} {z - 3 + i // 6} {{NoAI:1b}}")
     run_command(a, f"summon zombie {x + 4} {y} {z} {{NoAI:1b,PersistenceRequired:1b}}")
-    run_command(a, f"summon creeper {x + 4} {y} {z + 3} {{NoAI:1b,Silent:1b,PersistenceRequired:1b}}")
+    _ask_all(a, [f"summon creeper {x + 4 + i % 5} {y} {z + 3 + i // 5} {{NoAI:1b,Silent:1b,PersistenceRequired:1b}}" for i in range(19)])
     run_command(a, f"summon blaze {x + 4} {y} {z + 26} {{NoAI:1b,PersistenceRequired:1b}}")
-    # (Of thirty in five hundred ticks: nineteen times, half of them of the silent one. None: one run in ten thousand.)
+    # (Of thirty in five hundred ticks: nineteen times, for who is silent is not among those that are drawn of. Fewer than five: one run in
+    # thirty thousand - and where they were, one of twenty of these was heard, five of them hardly ever.)
     mark = len(a.heard)
     step_game(a, 500)
     said = [(ids[s[0]], s[1], round(s[3], 2)) for s in a.heard[mark:] if s[0] in ids and round(s[3], 2) != 1.0]
-    assert set(said) == {("zombie", PARROT_NEUTRAL, 0.7)}, said
+    assert set(said) == {("zombie", PARROT_NEUTRAL, 0.7)} and len(said) >= 5, said
     run_command(a, "kill @e[type=parrot]")
     step_game(a, 22)
     for i in range(30):

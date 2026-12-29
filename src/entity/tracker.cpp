@@ -212,7 +212,8 @@ u32 Tracker::spawn(u32 type, bool player, Uuid uuid, double x, double y, double 
     return e;
 }
 
-// Painting.trackingPosition: "Vec3.atLowerCornerOf(this.pos)", of the block it is in - and not where it stands, as of all else.
+// HangingEntity.trackingPosition: "Vec3.atLowerCornerOf(this.pos)", of the block it is in, a frame as a painting - and not where
+// it stands, as of all else.
 static void corner_of(u64 packed, double& x, double& y, double& z) {
     const proto::BlockPos pos = proto::unpack_block_pos(packed);
     x = pos.x, y = pos.y, z = pos.z;
@@ -248,7 +249,7 @@ void Tracker::created_as_it_is(u32 e) {
     Sent& t = sent_[e];
     DCHECK(t.viewers == 0);
     t.bx = s_.x[e], t.by = s_.y[e], t.bz = s_.z[e];
-    if (UNLIKELY(s_.type[e] == entity_type::kPainting)) corner_of(s_.hung_at(e), t.bx, t.by, t.bz);
+    if (UNLIKELY(hangs(s_.type[e]))) corner_of(s_.hung_at(e), t.bx, t.by, t.bz);
     created_turned(e);
     created_with_velocity(e);
     created_on_ground(e);
@@ -1588,7 +1589,7 @@ HOT void Tracker::send_changes(u32 e) {
         const bool rotated = yaw != t.yaw || pitch != t.pitch;
         const bool on_ground = (f & flag::kOnGround) != 0;
         double x = s_.x[e], y = s_.y[e], z = s_.z[e];
-        if (UNLIKELY(s_.type[e] == entity_type::kPainting)) corner_of(s_.hung_at(e), x, y, z);
+        if (UNLIKELY(hangs(s_.type[e]))) corner_of(s_.hung_at(e), x, y, z);
         // Who sits on something is where that is: its client puts it there, and it is told how it is turned, and no more.
         const bool rides = UNLIKELY((f & flag::kMounted) != 0) && s_.riding.vehicle(s_.slot[e]) != Riding::kNobody;
         t.teleport_delay += !rides;

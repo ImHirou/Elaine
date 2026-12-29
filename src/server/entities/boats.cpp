@@ -494,11 +494,12 @@ Game::Used Game::use_boat(u32 pi, const ItemStack& held, u32 hand) {
     return Used::kSuccess;
 }
 
-// BoatDispenseItemBehavior.execute: beside the dispenser at `pos`, a boat's half width off its face - in the water before it, a
-// block up; or over the water below that, where nothing is before it. False: it is dropped as an item is.
-bool Game::dispense_boat(BlockPos pos, u32 facing, const ItemStack& stack) {
+// PlaceBoatDispenseBehavior.execute: beside the dispenser at `pos`, a boat's half width off its face - in the water before it, a
+// block up; or over the water below that, where nothing is before it.
+Game::Dispensed Game::dispense_boat(BlockPos pos, u32 facing, const ItemStack& stack) {
     const auto water = [&](i32 x, i32 y, i32 z) { return world::holds_water(world_.block(x, y, z)); };
     const EggType its = egg_type(stack);
+    if (!its.ok || !entity::is_boat(its.type)) return Dispensed::kFailed;
     const i32 x = pos.x + world::kStepX[facing], y = pos.y + world::kStepY[facing], z = pos.z + world::kStepZ[facing];
     double up;
     if (water(x, y, z))
@@ -506,14 +507,15 @@ bool Game::dispense_boat(BlockPos pos, u32 facing, const ItemStack& stack) {
     else if (world::is_air(world_.block(x, y, z)) && water(x, y - 1, z))
         up = 0.0;
     else
-        return false;
+        return Dispensed::kFailed;
+    if (ents_.full() || !dispenser_may_use(stack)) return Dispensed::kStopped;  // (what it is called, its data: the boat's then)
     const double outside = 0.5625 + static_cast<double>(phys::kBoat.width) / 2.0;  // justOutsideDispenser
     const double at[3] = {pos.x + 0.5 + static_cast<double>(world::kStepX[facing]) * outside,
                           pos.y + 0.5 + static_cast<double>(static_cast<float>(world::kStepY[facing]) * 1.125f) + up,
                           pos.z + 0.5 + static_cast<double>(world::kStepZ[facing]) * outside};
     // Direction.toYRot: "(data2d & 3) * 90" - and of up and down, whose data2d is -1, 270.
     const float yaw = facing == world::kSouth ? 0.0f : facing == world::kWest ? 90.0f : facing == world::kNorth ? 180.0f : 270.0f;
-    return its.ok && entity::is_boat(its.type) && make_boat(its.type, at, yaw, stack) != kNone;
+    return make_boat(its.type, at, yaw, stack) == kNone ? Dispensed::kStopped : Dispensed::kDone;
 }
 
 // ---------------------------------------------------------------------------- its tag

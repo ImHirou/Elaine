@@ -264,7 +264,7 @@ bool Game::raider_takes_banner(u32 slot, u32 item_slot) {
         const entity::Cold* c = ents_.cold(row);
         const double chance = static_cast<double>(c ? c->drop_chance[equip::kHead] : entity::kDefaultDropChance);
         if (static_cast<double>(std::max(random_float() - 0.1f, 0.0f)) < chance)
-            spawn_item(worn, ents_.x[row], ents_.y[row], ents_.z[row], 10);  // spawnAtLocation
+            spawn_at_location(worn, ents_.x[row], ents_.y[row], ents_.z[row]);  // spawnAtLocation
         if ((row = ents_.by_slot(slot)) == kNone) return true;
     }
     lies = ents_.by_slot(item_slot);

@@ -235,7 +235,8 @@ TEST(Cats, StepLightlyWhileTheyStalk) {
 }
 
 // travelInWater: "slowDown = isSprinting() ? 0.9f : getWaterSlowDown()"; getFluidFallingAdjustedMovement: "baseGravity != 0.0 &&
-// !isSprinting()"; updateSwimming: with its eyes under water as the tick begins, and until it is out of it or walks.
+// !isSprinting()"; updateSwimming: where its eyes are under water ("isEyeInFluid(FluidTags.SWIMMABLE)", behind that tick's look
+// at the fluids: with the first), and until it is out of it or walks.
 TEST(Cats, SwimWhileTheySprintUnderWater) {
     Yard yard;
     for (i32 x = -2; x <= 2; ++x)
@@ -258,7 +259,7 @@ TEST(Cats, SwimWhileTheySprintUnderWater) {
     const phys::Motion fast = goes(sprints, b);
     EXPECT_EQ(fast.vel[1], 0.1 * 0.800000011920929);
     EXPECT_EQ(fast.vel[2], 0.1 * static_cast<double>(0.9f));
-    EXPECT_FALSE(b.swimming);  // (its eyes had been in no water yet)
+    EXPECT_TRUE(b.swimming);  // (up to 26.3 with the second: "wasEyeInWater")
     goes(sprints, b);
     EXPECT_TRUE(b.swimming);
     goes(walks, b);

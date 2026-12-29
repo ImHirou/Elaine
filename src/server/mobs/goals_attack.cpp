@@ -485,7 +485,7 @@ void Goals::ranged_tick_by(T& t, const Row& row, void* state, i32 least, i32 mos
     const float radius = row.f[0];
     if (far > static_cast<double>(radius * radius) || s.see_time < 5 || !stops)  // attackRadiusSqr
         // "mob.getNavigation().moveTo(target, speedModifier)"
-        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(g.ents_, target), row.speed);
+        ai::nav_move_to_entity_again(s.asked, t.way(), t.goer(), t.env, block_position(g.ents_, target), row.speed);
     else
         ai::nav_stop(t.way().nav, t.env.pool);
     ai::set_look_at(t.mind, tx, ty + static_cast<double>(g.size_of(target).eyes), tz, 30.0f, 30.0f);
