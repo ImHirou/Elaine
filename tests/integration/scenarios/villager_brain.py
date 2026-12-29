@@ -895,7 +895,9 @@ def villager_brain_plays(srv: Server):
     assert _memories(a, alone)["nearest_bed"] == _vbrain_told_place(head), _memories(a, alone)
     # A bed is nine sixteenths high: a leap, of a block and a quarter, is over it by more than half a block at its height.
     leaps = lambda: alone.pos[1] > VBRAIN[1] + 1.1 and math.dist(alone.pos[::2], (head[0] + 0.5, head[2])) < 1.8       # noqa: E731
-    assert _vbrain_waits(a, leaps, 250, step=2) is not None, (alone.pos, _brain(a, alone))
+    # (One that thinks of the bed in its first tick is not on the ground yet, and gets no way there: it stands for its hundred ticks, and thinks of it
+    # again later.)
+    assert _vbrain_waits(a, leaps, 1500, step=2) is not None, (alone.pos, _brain(a, alone))
     assert a.block_at(head) == bed("kRedBed", "south", "head")
 
 
