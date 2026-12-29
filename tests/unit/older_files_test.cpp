@@ -274,7 +274,7 @@ TEST(OlderFiles, AChunkHasTheBlocksItHad) {
         const Read r(ChunkThen{}.bytes(head));
         ASSERT_TRUE(r.ok) << r.err;
         const world::Chunk& c = r.made.chunk;
-        EXPECT_FALSE(c.dirty) << "a chunk is not written for having been read";
+        EXPECT_TRUE(c.dirty) << "a chunk whose cells were made blocks is to be written";
         EXPECT_EQ(named(c.sections[0].get(77)), "minecraft:stone+0");
         // has_record=true, false; playlist_mode was not there, and is false: +1, +3
         EXPECT_EQ(named(c.sections[1].get(0)), "minecraft:jukebox+1");

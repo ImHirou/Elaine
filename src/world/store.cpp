@@ -23,6 +23,18 @@ u16 local_of(i32 cx, i32 cz) { return static_cast<u16>((static_cast<u32>(cz) & 3
 
 }  // namespace
 
+// What a chunk of cells is made of, the second time a worker has it.
+struct ChunkStore::Around {
+    std::vector<u8> bytes;  // its own
+    struct One {            // ...and where those of each chunk around it are: nowhere, of one that nothing is kept of
+        Region* region = nullptr;
+        base::File fd = base::kNoFile;
+        RegionEntry entry = {};
+        Blob* blob = nullptr;
+    } of[8];
+    static i32 dx(u32 i) { return static_cast<i32>(i < 4 ? i : i + 1) % 3 - 1; }
+    static i32 dz(u32 i) { return static_cast<i32>(i < 4 ? i : i + 1) / 3 - 1; }
+};
 struct ChunkStore::LoadJob {
     ChunkStore* store;
     i32 cx, cz;
@@ -39,6 +51,7 @@ struct ChunkStore::LoadJob {
     LoadedChunk* out = nullptr;
     std::string error = {};
     GenChunk* made = nullptr;  // the second time round: the blocks `out` was waiting for
+    std::unique_ptr<Around> around = {};
 };
 struct ChunkStore::OpenJob {
     ChunkStore* store;
@@ -305,6 +318,42 @@ void ChunkStore::read_known(Region& r, LoadJob* job) {
     hand_out(job);
 }
 
+// Its bytes are here and are not enough. The tables of the regions around are opened first, one behind the other: there are up to
+// three more of them, and nobody holds anything meanwhile.
+void ChunkStore::look_around(LoadJob* job) {
+    for (u32 i = 0; i < 8; ++i) {
+        Region* r = find_region((job->cx + Around::dx(i)) >> 5, (job->cz + Around::dz(i)) >> 5);
+        if (!r || (r->state != Region::kClosed && r->state != Region::kOpening)) continue;
+        job->at = LoadJob::kTable;
+        r->waiting.push_back(job);
+        if (r->state == Region::kClosed) start_open(*r, false);
+        return;
+    }
+    for (u32 i = 0; i < 8; ++i) {
+        const i32 x = job->cx + Around::dx(i), z = job->cz + Around::dz(i);
+        Around::One& one = job->around->of[i];
+        if (UNLIKELY(!writes_))
+            if (const auto it = kept_.find(key_of(x, z)); it != kept_.end()) one.blob = it->second.blob;
+        Region* r = find_region(x >> 5, z >> 5);
+        if (r && !one.blob) {
+            const u16 index = local_of(x, z);
+            one.blob = find(r->pending, index);
+            if (!one.blob) one.blob = find(r->in_flight, index);
+            if (!one.blob && r->state == Region::kOpen && r->index[index].sector) {
+                one.region = r;
+                one.fd = r->file->fd;
+                one.entry = r->index[index];
+                ++r->readers;
+                r->last_used = now_;
+            }
+        }
+        if (one.blob) ++one.blob->refs;
+    }
+    job->at = LoadJob::kOut;
+    ++jobs_;
+    workers_.submit({&load_work, &load_done, this, job, 0, 0, 0, 0}, 2);
+}
+
 void ChunkStore::hand_out(LoadJob* job) {
     if (pipeline_ && !job->region && !job->blob) {  // nothing to read after all
         --begun_;
@@ -375,13 +424,32 @@ void ChunkStore::load_work(base::Task& t) {
     }
     thread_local std::vector<u8> raw;
     std::span<const u8> bytes;
-    if (job->blob) {
+    CellsAround cells;
+    if (UNLIKELY(job->around != nullptr)) {
+        bytes = job->around->bytes;
+        for (u32 i = 0; i < 8; ++i) {
+            const Around::One& one = job->around->of[i];
+            std::span<const u8> its;
+            std::string ignored;  // (whoever asks for that chunk is told of it)
+            if (one.blob)
+                its = {one.blob->data(), one.blob->len};
+            else if (one.region && region_read(one.fd, one.entry, raw, ignored))
+                its = raw;
+            if (!its.empty())
+                cells_from(its, Around::dx(i), Around::dz(i), job->cx, job->cz, s.layout_, s.gen_.seed_of_zoom, cells);
+        }
+    } else if (job->blob) {
         bytes = {job->blob->data(), job->blob->len};
     } else if (job->region) {
         if (region_read(job->fd, job->entry, raw, job->error)) bytes = raw;
     }
+    if (UNLIKELY(has_cells(bytes)) && !job->around) {
+        job->around = std::make_unique<Around>();
+        job->around->bytes.assign(bytes.begin(), bytes.end());
+        return;
+    }
     LoadedChunk* lc = LoadedChunk::make(s.layout_.sections);
-    if (job->error.empty() && load_chunk(bytes, job->cx, job->cz, s.layout_, s.gen_, *lc, job->error)) {
+    if (job->error.empty() && load_chunk(bytes, job->cx, job->cz, s.layout_, s.gen_, *lc, job->error, &cells)) {
         job->out = lc;
         return;
     }
@@ -403,11 +471,23 @@ void ChunkStore::load_done(base::Task& t) {
     if (job->blob) s.release(job->blob);
     job->region = nullptr;
     job->blob = nullptr;
+    if (UNLIKELY(job->around != nullptr)) {
+        for (Around::One& one : job->around->of) {
+            if (one.region) --one.region->readers;
+            if (one.blob) s.release(one.blob);
+            one = {};
+        }
+    }
     const auto it = s.coming_.find(key_of(job->cx, job->cz));
     if (UNLIKELY(it == s.coming_.end() || it->second != job)) {
         // Forgotten while the worker had it - and asked for again since, it may be: then another is on its way.
         delete job->out;
         delete job;
+        return s.begin_loads();
+    }
+    if (UNLIKELY(!job->out)) {  // (a chunk of cells)
+        ++s.begun_;
+        s.look_around(job);
         return s.begin_loads();
     }
     if (!job->error.empty()) LOG_ERROR("chunk %d, %d cannot be read (%s): generated anew", job->cx, job->cz, job->error.c_str());
@@ -474,6 +554,8 @@ void ChunkStore::open_done(base::Task& t) {
         if (UNLIKELY(load->dropped)) {
             --s.begun_;
             delete load;
+        } else if (UNLIKELY(load->around != nullptr)) {
+            s.look_around(load);
         } else if (r.state == Region::kOpen) {
             s.read_known(r, load);
         } else {

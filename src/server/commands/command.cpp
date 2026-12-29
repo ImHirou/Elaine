@@ -392,14 +392,16 @@ i32 Invocation::which(std::string_view alternatives) const {
     return -1;
 }
 
-Registry::Registry() : known_loot_(std::make_unique<KnownLoot>()) { nodes_.emplace_back(); }
-Registry::~Registry() = default;
-Registry::Registry(Registry&&) noexcept = default;
-Registry& Registry::operator=(Registry&&) noexcept = default;
+Registry::Registry() { nodes_.emplace_back(); }
+
+Registry::OwnKnownLoot::OwnKnownLoot(packs::Allowance* may) : its(std::make_unique<KnownLoot>(may)) {}
+Registry::OwnKnownLoot::OwnKnownLoot(OwnKnownLoot&&) noexcept = default;
+Registry::OwnKnownLoot& Registry::OwnKnownLoot::operator=(OwnKnownLoot&&) noexcept = default;
+Registry::OwnKnownLoot::~OwnKnownLoot() = default;
 
 void Registry::names_of(const std::shared_ptr<const packs::Library>* packs, packs::Allowance* may) {
     packs_ = packs;
-    known_loot_ = std::make_unique<KnownLoot>(may);
+    known_loot_ = OwnKnownLoot(may);
 }
 
 // The child of `parent` that is `like` (CommandNode.addChild: a node of that name is merged
@@ -684,7 +686,7 @@ struct Registry::Reading {
 bool Registry::validated(const Node& n, const Value& v, LootLine& line, Error& err) const {
     if (LIKELY(usual_context(n.type).empty())) return true;
     LootValidation check(loot_key::allowed(proto::gen::command::kContextKeySets[n.context]), packs_ ? packs_->get() : nullptr,
-                         *known_loot_, line);
+                         *known_loot_.its, line);
     if (v.table) check(*v.table);
     if (v.condition) check(*v.condition);
     if (v.modifier) check(*v.modifier);

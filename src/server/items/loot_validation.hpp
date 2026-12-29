@@ -71,8 +71,9 @@ class KnownLoot {
         }
     };
     struct One {
-        i64 cost = 0;       // what whoever names it pays, itself and all it names in turn, as often as it does
-        std::string wrong;  // from where it is named on: ".pools[0].rolls: ..."; empty: it is good
+        i64 cost = 0;           // what whoever names it pays, itself and all it names in turn, as often as it does
+        std::string wrong;      // from where it is named on: ".pools[0].rolls: ..."; empty: it is good
+        bool too_dear = false;  // ...more than whoever asked first had for one
         bool weighed = false;
         Always always = Always::kUnknown;  // of a condition, if it is `weighed`
     };
@@ -89,15 +90,20 @@ struct LootLine {
     // loot_problems), for a condition may be gone through twice, once for what is in it and once for what it always is. And of a
     // line: one of those, and as much again.
     static constexpr i64 kMostOfOne = 2 * kWorkOfALine, kMost = kMostOfOne + kWorkOfALine;
-    i64 left = kMost;
+    i64 left = kMost, of_one = kMostOfOne;
     std::unordered_set<KnownLoot::Key, KnownLoot::Hash> paid;  // what it has named: that is paid for once
 };
 
 class LootValidation {
   public:
-    // `allowed`: the keys there are. `packs`: whose names it may name, beside the jar's (null: none). `known`, `line`: whose this
-    // is a part of; without them it is all there is.
-    LootValidation(u32 allowed, const packs::Library* packs) : LootValidation(allowed, packs, own_known_, own_line_) {}
+    // `allowed`: the keys there are. `packs`: whose names it may name, beside the jar's (null: none). `most`: how much is looked
+    // at. (What is named is looked at once, however many of those that are handed to one of these name it: so all tables of a
+    // pack that are of one type are gone through in the time of what they are - loot_problems.)
+    LootValidation(u32 allowed, const packs::Library* packs, i64 most = LootLine::kMost)
+        : LootValidation(allowed, packs, own_known_, own_line_) {
+        own_line_.left = own_line_.of_one = most;
+    }
+    // ...as a part of what a line asks, by whoever keeps what is known of names.
     LootValidation(u32 allowed, const packs::Library* packs, KnownLoot& known, LootLine& line)
         : allowed_(allowed), packs_(packs), known_(known), line_(line), left_(&line.left) {
         known_.of(packs);

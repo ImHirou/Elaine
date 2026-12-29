@@ -321,14 +321,14 @@ bool Game::scaffolding_place_at(u32 pi, const sb::UseItemOn& u, const ItemStack&
     const BlockInfo& there = world::block_info_of(state_for_client(at));
     if (there.kind != block_kind::kScaffolding) return scaffolding_distance(at) != 7;
     u32 dir;
-    if (players_[pi].shift)
+    if (placer_sneaks(pi))
         dir = u.inside ? world::opposite(u.direction) : u.direction;
     else
-        dir = u.direction == world::kUp ? horizontal_direction(ents_.yaw[pi]) : u32{world::kUp};
+        dir = u.direction == world::kUp ? placer_looks(pi) : u32{world::kUp};
     BlockPos to = step(at, dir);
     for (u32 sideways = 0; sideways < 7;) {
         if (to.y < world_.min_y() || to.y > world_.max_y()) {  // Level.isInWorldBounds
-            if (to.y > world_.max_y()) build_limit_message(pi, true);
+            if (to.y > world_.max_y() && pi != kNone) build_limit_message(pi, true);
             return false;
         }
         const BlockState s = state_for_client(to);

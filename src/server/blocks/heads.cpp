@@ -287,7 +287,7 @@ ItemStack Game::banner_item(BlockPos pos) {
 BlockState Game::decor_for_placement(u32 pi, const sb::UseItemOn& u, const BlockInfo& block, u32 kind, BlockPos at,
                                      bool replacing_clicked) const {
     const auto none = world::Section::kNoState;
-    const float yaw = ents_.yaw[pi];
+    const float yaw = placer_turn(pi);
     u32 dirs[6];
     placement_directions(pi, u.direction, replacing_clicked, dirs);
     BlockState standing, wall = none;

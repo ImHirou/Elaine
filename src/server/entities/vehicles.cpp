@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What boats and carts have in common (VehicleEntity, 26.3): made, hit and broken - and what one holds behind a screen
+// What boats and carts have in common (VehicleEntity, 26.4): made, hit and broken - and what one holds behind a screen
 // (ContainerEntity: a boat with a chest, a cart with a chest or a hopper). What a boat does and what a cart does: boats.cpp,
 // minecarts.cpp. docs/conventions/riding.md.
 #include "server/entities/vehicles.hpp"
@@ -57,8 +57,8 @@ bool Game::hurt_vehicle(u32 row, const entity::DamageSource& source, float damag
 }
 
 // destroy(level, source): "kill(level)", and then what it was made of, named as it was, where it stood (spawnAtLocation) - while
-// the game rule entity_drops holds. (What it held falls out of it whatever the rule says: AbstractMinecartContainer.remove and
-// AbstractChestBoat.remove do that, before chestVehicleDestroyed asks.)
+// the game rule entity_drops holds. (What it held falls out of it as it goes, by the same rule: ContainerEntity.
+// chestVehicleRemoved.)
 void Game::destroy_vehicle(u32 row, const entity::DamageSource& source) {
     const u32 type = ents_.type[row];
     const bool holds = holds_.find(ents_.slot[row]) != nullptr;
@@ -70,9 +70,9 @@ void Game::destroy_vehicle(u32 row, const entity::DamageSource& source) {
     item::PatchId patch = 0;
     if (named.build(patch) != item::Verdict::kOk) patch = 0;
     remove_entity(ents_.slot[row]);
-    if (!entity_drops_) return;
-    if (const u32 item = vehicle_item(type); item != world::kNoId) spawn_item(ItemStack(item, 1, patch), x, y, z, 10);
-    // ContainerEntity.chestVehicleDestroyed, behind the same rule: "if (source.getDirectEntity() instanceof Player player)
+    if (entity_drops_)
+        if (const u32 item = vehicle_item(type); item != world::kNoId) spawn_item(ItemStack(item, 1, patch), x, y, z, 10);
+    // ContainerEntity.chestVehicleDestroyed, whatever the rule says: "if (source.getDirectEntity() instanceof Player player)
     // PiglinAi.angerNearbyPiglins(level, player, true)" - of a hopper's too.
     if (UNLIKELY(holds) && source.direct != entity::kNoEntity)
         if (const u32 by = ents_.by_slot(source.direct); by != kNone && by < players_.size())

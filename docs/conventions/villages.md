@@ -54,7 +54,7 @@ four are `Villagers::release_poi(g, row, memory)` and `release_all_pois` (`serve
   is as far as a village is told** - `isCloseToVillage(pos, 6)` is not a section more than 5 -, and where one was, within five of what was its middle,
   it is **6 until the server stops** (`poi::kWasVillage`): no village, but nearer to one than 7 is, for `closest_to_village` and for who asks for six. Hence
   `Square::were` (`Poi.AVillageIsToldFiveSectionsFar`, `Poi.AVillageIsWhereSomethingIsHeld`).
-- **The file** (`poi.bin`, beside the dimension's chunks; `what-is-kept-on-disk.md`) holds the whole index, tickets too, and is written with the
+- **The file** (`poi.bin`, beside the dimension's chunks; `what-is-kept-on-disk.md`) holds the whole index, tickets too, says whose numbers its types are (version 3: the data version), and is written with the
   world's other files when it changed - encoded by so many chunks a tick (`Index::write_some`, `Game::tend_poi_file`: at once it would be 2 ms
   of 20 000 chunks), and all of it as the server stops. An import writes the first one of vanilla's `poi/*.mca`: where each is, and that **nobody holds any** - the villagers who did stay kept as tags
   (`made_of_import`), and what is held for one who never comes nobody else can take. Whoever makes them of an import takes for each what its `Brain` remembers. It is no part of a chunk's bytes: a ticket is given back by a villager that dies far from its bed,

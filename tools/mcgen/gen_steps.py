@@ -255,15 +255,6 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], cfloat32, d
     for method, digest in PLAYER.items():
         held("Player", method, declared["Player"][method], digest)
 
-    # ---- the sounds a horse makes on wood: "blockSoundSetHolder.get().is(BlockSoundSetTags.SOUNDS_WOODEN)". Told by the sound a block is placed
-    # with, which no other set has (its step would not do: hard_crop has wood's, and a melon's stem is stood on - under a carpet).
-    sets = {n.rsplit("/", 1)[1][:-5]: json.loads(data.zip.read(n)) for n in data.names if n.startswith("data/minecraft/block_sound_set/") and n.endswith(".json")}
-    wooden = [n.split(":", 1)[-1] for n in data.tags("block_sound_set")["minecraft:sounds_wooden"]]
-    if not wooden or any(n.startswith("#") or n not in sets or "place_sound" not in sets[n] for n in wooden):
-        die(f"gen_steps: #sounds_wooden is {wooden}")
-    wood = sorted({sets[n]["place_sound"] for n in wooden})
-    if any(its.get("place_sound") in wood and n not in wooden for n, its in sets.items()):
-        problems.append("a block_sound_set is placed with the sound of one of #sounds_wooden: it is not told from it")
     # ---- a copper golem's, by how far it has weathered (CopperGolem.playStepSound: getOxidationLevel(getWeatherState()).stepSound())
     levels = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, ["net.minecraft.world.entity.animal.golem.CopperGolemOxidationLevels"]),
                            None, fields=True)
@@ -273,9 +264,6 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], cfloat32, d
         if not m:
             die(f"gen_steps: CopperGolemOxidationLevels.{state} is not made the way it is read here")
         green.append(sound(m.group(1)))
-    # (Game::play_step says how loud a block's step can be, before it looks which block: as loud as the row says, at the most.)
-    if max(b["sound"]["volume"] for b in game["blocks"].values()) > 1:
-        problems.append("a block's set of sounds is louder than 1")
     if problems:
         die("gen_steps: what is heard of an entity that moves is not what was read (mcgen.py pseudo; then its tables):\n       " +
             "\n       ".join(problems))
@@ -392,8 +380,6 @@ inline constexpr Row kRows[entity_type::kCount] = {
              "// What a player's step sounds like, where one lies on the block it is on - in its place, or with the block muffled under it\n"
              "// (Entity.getPrimaryStepSoundBlockPos).\n" + tags.named("kInsideStep", "block", "inside_step_sound_blocks") +
              tags.named("kCombinationStep", "block", "combination_step_sound_blocks") +
-             "// #sounds_wooden of the sets of block sounds (AbstractHorse.playStepSound), by the sound the block is placed with\n"
-             f"inline constexpr unsigned short kHorseWood[{len(wood)}] = {{{', '.join(str(sounds[w]) for w in wood)}}};\n"
              f"inline constexpr unsigned short kHorseStepWood = {sound('HORSE_STEP_WOOD')};\n"
              "// CopperGolemOxidationLevels, stepSound: by WeatheringCopper.WeatherState\n"
              f"inline constexpr unsigned short kCopperGolem[4] = {{{', '.join(str(i) for i in green)}}};\n\n"

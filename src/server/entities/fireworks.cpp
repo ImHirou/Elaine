@@ -177,7 +177,7 @@ void Game::tick_rocket(u32 slot, u32 row) {
     if (UNLIKELY(attached)) {
         if (const u32 who = attached_to(s); who != kNone) rocket_pulls(who, m);
         ents_.x[row] = m.pos[0], ents_.y[row] = m.pos[1], ents_.z[row] = m.pos[2];
-        phys::rocket_look(w, m, f);
+        phys::rocket_look(w, m, movers_[slot].body, f);
     } else {
         phys::rocket_begin(w, m, movers_[slot].body, (ents_.shot_flags[row] & shot::kAtAngle) != 0, f);
     }

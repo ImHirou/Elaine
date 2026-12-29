@@ -98,7 +98,7 @@ void Game::strider_before(u32 slot, u32 row, const ai::Mind& m) {
 bool Game::strider_after(u32 slot, u32 row) {
     phys::Body& body = movers_[slot].body;
     if (movers_[slot].asleep && body.on_ground && body.has_support) return false;
-    if (body.first_tick || !(body.lava_height > 0)) return false;
+    if (!phys::is_in_lava(body)) return false;
     phys::Motion m = motion_of(row);
     phys::World w = phys_world(slot);
     const bool rises = phys::float_on_lava(w, kind_of(slot, row), m, body);

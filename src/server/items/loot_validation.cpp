@@ -3,15 +3,16 @@
 
 #include <algorithm>
 #include <iterator>
+#include <span>
 #include <utility>
 
+#include "proto/gen/current.hpp"
 #include "server/items/jar_loot.hpp"
 #include "server/packs/allowance.hpp"
 #include "server/packs/attributes.hpp"
 #include "server/packs/library.hpp"
 
 #include PROTO_GEN_BIOMES_HPP
-#include PROTO_GEN_REGISTRIES_HPP
 
 namespace server {
 
@@ -158,10 +159,11 @@ void LootValidation::needs(u32 keys) {
 
 struct LootValidation::Aside {
     LootValidation& v;
-    i64 left = LootLine::kMostOfOne;
+    i64 left;
     i64* const was_left;
     const At* const was_at;
-    explicit Aside(LootValidation& of) : v(of), was_left(std::exchange(of.left_, &left)), was_at(std::exchange(of.at_, nullptr)) {
+    explicit Aside(LootValidation& of)
+        : v(of), left(of.line_.of_one), was_left(std::exchange(of.left_, &left)), was_at(std::exchange(of.at_, nullptr)) {
         ++v.names_;
     }
     // (It is begun where all was good yet, and what is wrong in it is for who asked to say.)
@@ -182,7 +184,7 @@ const KnownLoot::One& LootValidation::known(const T& what) {
     if (known_.may_) known_.may_->keep(sizeof(*at) + 32);  // (refused: the next step is, too)
     const Aside by_itself(*this);
     (*this)(what);
-    one.cost = too_much_ ? LootLine::kMost + 1 : LootLine::kMostOfOne - by_itself.left;
+    one.cost = line_.of_one - by_itself.left, one.too_dear = too_much_;
     one.wrong = why_;
     return one;
 }
@@ -196,6 +198,7 @@ void LootValidation::named(const T* what, std::string_view registry, std::string
     // A line pays once for what it names. What is named in that it has paid for with it, each time it is: so the price of a line
     // is the same whoever has asked before it.
     if (names_ == 0 && !line_.paid.insert({what, allowed_}).second) return;
+    if (UNLIKELY(one.too_dear)) return void(too_much_ = true);
     if (!pay(one.cost) || LIKELY(one.wrong.empty())) return;
     // ElementReferencePathElement; of what the line itself is a name of, RootElementPathElement.
     why_ = path();

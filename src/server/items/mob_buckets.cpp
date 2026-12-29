@@ -230,17 +230,18 @@ Game::Used Game::use_mob_bucket(u32 pi, const ItemStack& held, u32 hand) {
     return Used::kSuccess;
 }
 
-// ...by a dispenser, into the block before it. kDroppedTwice: the water went nowhere, and the bucket is as it was. (kFailed: it
+// ...by a dispenser, into the block before it. kFailed: the water went nowhere, and the bucket is as it was. (kStopped: it
 // is too heavy for now, or there is no room for anybody.)
 Game::Dispensed Game::dispense_mob_bucket(BlockPos front, const ItemStack& stack) {
     const mob_bucket::Row* const bucket = bucket_of_item(stack.item());
-    if (!bucket || !dispenser_may_use(stack)) return Dispensed::kFailed;
+    if (!bucket) return Dispensed::kFailed;
+    if (!dispenser_may_use(stack)) return Dispensed::kStopped;
     if (bucket->water) {
-        if (!empty_bucket(kNone, world::fluid::kWater, front, nullptr, bucket->empty_sound)) return Dispensed::kDroppedTwice;
+        if (!empty_bucket(kNone, world::fluid::kWater, front, nullptr, bucket->empty_sound)) return Dispensed::kFailed;
     } else {
         play_sound(bucket->empty_sound, cb::Sound::kSourceNeutral, front.x + 0.5, front.y + 0.5, front.z + 0.5, 1.0f, 1.0f);
     }
-    return let_out_of_bucket(kNone, stack, front) ? Dispensed::kDone : Dispensed::kFailed;
+    return let_out_of_bucket(kNone, stack, front) ? Dispensed::kDone : Dispensed::kStopped;
 }
 
 // MobBucketItem.checkExtraContent, spawn: made as an egg makes it (EntityType.create with createDefaultStackConfig: its

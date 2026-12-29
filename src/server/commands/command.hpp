@@ -639,9 +639,6 @@ struct Parsed {
 class Registry {
   public:
     Registry();
-    ~Registry();
-    Registry(Registry&&) noexcept;
-    Registry& operator=(Registry&&) noexcept;
 
     // Adds one way of writing a command (the syntax is described at the top). False, with `err`
     // set, for a line that cannot be: a syntax error, an unknown type, a name already taken by
@@ -721,9 +718,18 @@ class Registry {
 
   private:
     const std::shared_ptr<const packs::Library>* packs_ = nullptr;
-    // Of the loot with a name that lines have named: whether it may be, and in what. (Found out as lines are read. A registry is
-    // one thread's, as what it is asked of is.)
-    std::unique_ptr<KnownLoot> known_loot_;
+    // Of the loot with a name that lines have named: whether it may be, and in what. It is found out as lines are read, so it is
+    // one thread's: a copy of a registry - each game has one of its own (Game::init_commands) - knows nothing yet.
+    struct OwnKnownLoot {
+        std::unique_ptr<KnownLoot> its;
+        explicit OwnKnownLoot(packs::Allowance* may = nullptr);
+        OwnKnownLoot(const OwnKnownLoot&) : OwnKnownLoot() {}
+        OwnKnownLoot& operator=(const OwnKnownLoot& other) { return this == &other ? *this : *this = OwnKnownLoot(); }
+        OwnKnownLoot(OwnKnownLoot&&) noexcept;
+        OwnKnownLoot& operator=(OwnKnownLoot&&) noexcept;
+        ~OwnKnownLoot();
+    };
+    OwnKnownLoot known_loot_;
 
     struct Node {
         enum Kind : u8 { kRoot, kLiteral, kArgument } kind = kRoot;

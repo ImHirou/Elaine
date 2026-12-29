@@ -435,8 +435,11 @@ void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3], c
         ents_.vx[pi] = ents_.vx[pi] * 0.6, ents_.vz[pi] = ents_.vz[pi] * 0.6;  // "getDeltaMovement().multiply(0.6, 1.0, 0.6)"
         set_sprinting(pi, false);
     }
-    if (row != kNone && row < players_.size() && (ents_.flags[row] & flag::kSyncVelocity)) {
-        send(row, cb::SetEntityMotion{ents_.net_id(row), ents_.vx[row], ents_.vy[row], ents_.vz[row]});
+    // "entity.getControllingPassengerOrSelf() instanceof ServerPlayer serverPlayer && entity.syncVelocity": the player it is, or
+    // who steers it.
+    const u32 told = row == kNone || row < players_.size() ? row : driver_of(row);
+    if (told != kNone && (ents_.flags[row] & flag::kSyncVelocity)) {
+        send(told, cb::SetEntityMotion{ents_.net_id(row), ents_.vx[row], ents_.vy[row], ents_.vz[row]});
         ents_.flags[row] &= static_cast<u16>(~flag::kSyncVelocity);
         ents_.vx[row] = old[0], ents_.vy[row] = old[1], ents_.vz[row] = old[2];
     }

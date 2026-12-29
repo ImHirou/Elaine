@@ -17,6 +17,10 @@
 //            been waiting five seconds, or holds 256 chunks, or flush() says so. One write per
 //            region at a time; the job owns the RegionFile (table and sector bitmap) while it
 //            runs and hands the new table back.
+//   cells    a chunk whose file has the biomes of its cells of four blocks, as 26.3 wrote them, is made of nine: its worker hands
+//   its
+//            bytes back, and is asked once more with where those of the eight chunks around it are (LoadJob::around). Once: the
+//            chunk that comes of it has its blocks' biomes, and is written.
 //   between  a chunk that is asked for while its bytes wait or are being written is decoded from
 //            those bytes - they are newer than the file.
 //   kept     a store that writes nothing (`writes` false: a world that is run and not changed, by many servers at once it may be)
@@ -157,6 +161,7 @@ class ChunkStore {
     static constexpr usize kKeptOverhead = 160;  // of each, beside its bytes: the tables below, and what the heap takes
     void keep(i32 cx, i32 cz, Blob* blob);
     struct LoadJob;
+    struct Around;
     struct Region {
         enum State : u8 { kNone, kClosed, kOpening, kOpen, kFailed };
         i32 rx = 0, rz = 0;
@@ -184,6 +189,7 @@ class ChunkStore {
     bool nothing_kept(i32 cx, i32 cz);
     void begin(LoadJob* job);
     void read_known(Region& r, LoadJob* job);
+    void look_around(LoadJob* job);
     void hand_out(LoadJob* job);
     void drop_queued(LoadJob* job);
     void start_open(Region& r, bool create);

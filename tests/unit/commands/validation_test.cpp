@@ -294,6 +294,29 @@ TEST(LootValidation, WhatIsKnownIsOfOneContextAndOfThesePacks) {
     EXPECT_EQ(p.said("chest p:of_it"), "");
 }
 
+// Each game has a registry of its own, copied from one that all begin with, and reads with it on its own thread: what one has
+// found out is not the other's.
+TEST(LootValidation, ACopyOfARegistryKnowsNothingYet) {
+    OfPacks p;
+    p.condition("p:big", many(5000));
+    p.reload();
+    EXPECT_GE(p.steps(p.ifs("p:big", 1)), 5000u);
+    cmd::Registry other = p.registry;
+    packs::Allowance its;
+    other.names_of(&p.library, &its);
+    cmd::Parsed parsed;
+    other.parse(p.ifs("p:big", 1), cmd::kAll, parsed);
+    EXPECT_TRUE(parsed.run);
+    EXPECT_GE(its.taken(packs::Allowance::kSteps), 5000u);
+    EXPECT_LE(p.steps(p.ifs("p:big", 1)), 4u);  // (and it is the first one's still)
+    // One that is only copied pays for nobody.
+    const u64 before = p.may.taken(packs::Allowance::kSteps);
+    other = p.registry;
+    other.parse(p.ifs("p:big", 1), cmd::kAll, parsed);
+    EXPECT_TRUE(parsed.run);
+    EXPECT_EQ(p.may.taken(packs::Allowance::kSteps), before);
+}
+
 // Whoever reads packs has so many steps, and what a line of theirs names is among them: beyond that nothing is gone through.
 TEST(LootValidation, WhoReadsPacksPaysForIt) {
     OfPacks p;
