@@ -133,7 +133,9 @@ def record(p) -> dict:
             p.console(f"experience set {a.name} 0 levels")
             p.console(f"experience set {a.name} 0 points")
             holds(a, "stick" + ench(name))
-            p.console(f'summon husk {p.w(0, 0, 0)} {{NoAI:1b,Tags:["it"],Health:0.1f,DeathLootTable:"minecraft:empty",equipment:{{chest:{{id:"diamond_chestplate"'
+            # (What a mob wears makes it worth one to three points more, by a draw: where it is worth something it wears nothing.)
+            p.console(f'summon husk {p.w(0, 0, 0)} {{NoAI:1b,Tags:["it"],Health:0.1f,DeathLootTable:"minecraft:empty"}}' if name == "mob_experience" else
+                      f'summon husk {p.w(0, 0, 0)} {{NoAI:1b,Tags:["it"],Health:0.1f,DeathLootTable:"minecraft:empty",equipment:{{chest:{{id:"diamond_chestplate"'
                       + (f',components:{{enchantments:{{"{MINE}keeps":1}}}}' if name == "keeps" else "") + "}},drop_chances:{chest:"
                       + ("1.0f" if name == "keeps" else "0.001f") + "}}")
             p.run(24)
@@ -339,7 +341,7 @@ def record(p) -> dict:
                 if kind == "apply_exhaustion":      # (four of them are a point of its food)
                     facts["tired"] = (tired() - before) % 400
                 facts["worn"] = said(f"data get entity {a.name} SelectedItem.components.minecraft:damage")
-                facts["heard"] = [s for s in heard(b, mark) if not any(w in str(s[0]) for w in ("Attack", "Pig", "Generic", "Ambient"))]
+                facts["heard"] = [s for s in heard(b, mark) if not any(w in str(s[0]) for w in ("Attack", "Pig", "Generic", "Ambient", ":ambient"))]    # (a pack's cow lows too)
                 facts["particles"] = [str(v) for v in b.particles[seen:]] if kind == "spawn_particles" else []
                 # (How far a blast's rays go is drawn: of the blocks only the one beneath it is sure.)
                 where = ((0, -1, 0),) if kind == "explode" else ((0, -1, 0), (1, -1, 0), (2, -1, 0), (0, -2, 0), (0, -1, 2), (0, 0, 2))

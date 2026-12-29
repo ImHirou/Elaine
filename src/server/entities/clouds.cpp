@@ -237,7 +237,7 @@ bool Game::read_cloud_tag(nbt::Tag tag, CloudTag& out, std::string& why) {
     }
     if (const nbt::Tag contents = tag.get("potion_contents")) {  // PotionContents.CODEC: as the component of a stack
         base::ByteBuf value;
-        const item::Verdict v = item::value_from_nbt(item::component::kPotionContents, contents, value);
+        const item::Verdict v = item::value_from_nbt(item::component::kPotionContents, contents, value, true);
         if (v == item::Verdict::kUnsupported) {
             why = "Potions with contents this server does not read";
             return false;

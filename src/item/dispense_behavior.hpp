@@ -75,8 +75,9 @@ struct DispenseBehavior {
     bool operator==(const DispenseBehavior&) const = default;
 };
 
-// DispenseBehavior.LIST_CODEC over a tag: a list of them, each {type, ...}. False, and `why`: it is none.
-bool read_dispense_behaviors(nbt::Tag tag, std::vector<DispenseBehavior>& out, std::string& why);
+// DispenseBehavior.LIST_CODEC over a tag: a list of them, each {type, ...}. False, and `why`: it is none. (`partial`: of a kept
+// tag those that are right - codec.hpp, value_from_nbt.)
+bool read_dispense_behaviors(nbt::Tag tag, std::vector<DispenseBehavior>& out, std::string& why, bool partial = false);
 // ...and back: the elements of a list of `all.size()` compounds, which is open.
 void write_dispense_behaviors(std::span<const DispenseBehavior> all, nbt::Writer& w);
 
