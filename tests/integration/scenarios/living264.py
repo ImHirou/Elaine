@@ -73,7 +73,7 @@ def test_living264_a_fall_is_what_its_way_was(srv: Server):
     for tag, at in (("webbed", x + 4), ("plain", x + 8)):
         run_command(a, f"summon sheep {at} {y + 25} {z} {{{NO_SPEED},Tags:[{tag}],attributes:[{{id:\"minecraft:max_health\",base:100.0d}}],Health:100f}}")
     mark = len(a.particles)
-    step_game(a, 200)
+    step_game(a, 640)       # (for as long as any of it is in the web it sinks by a twentieth of 0.0784 a tick: some 590 of them)
     # LivingEntity.checkFallDamage: who falls 22 blocks further than it may throws up "(int) (150.0 * Math.min(0.2f + power / 15.0, 2.5))" chips
     # of the ground, and who fell out of the web fewer.
     chips = [p for p in a.particles[mark:] if p[0] == mc.PARTICLE["kBlock"]]
@@ -81,7 +81,8 @@ def test_living264_a_fall_is_what_its_way_was(srv: Server):
     assert [round(v, 4) for v in next(p for p in chips if p[4] == 250)[1]] == [x + 8, y, z] and len(chips) == 2, chips
     # LivingEntity.calculateFallDamage: "floor((fallDistance + 1.0E-6 - 3.0) * 1.0)", of 25 blocks.
     assert _living_number(a, "plain", "Health") == 100.0 - 22.0, _living_number(a, "plain", "Health")
-    assert _living_number(a, "webbed", "Health") > 100.0 - 4.0, "the web took what was over it"
+    # (It is out of the web with its head 4.7 blocks over the ground.)
+    assert _living_number(a, "webbed", "Health") == 100.0 - 1.0, "the web took what was over it"
     assert _living_number(a, "plain", "fall_distance") == 0.0
 
 
@@ -199,7 +200,7 @@ def test_living264_nothing_is_found_of_what_was_worn_through(srv: Server):
         for n in range(20):
             run_command(a, f'summon zombie {x + n % 5} {y} {z + n // 5} {{NoAI:1b,Silent:1b,equipment:{{mainhand:{{id:"minecraft:golden_sword",count:1}}}},'
                            'drop_chances:{mainhand:1.0f}}', ticks=1)
-        run_command(a, "damage @e[type=zombie] 1000 minecraft:player_attack by @s")
+        run_command(a, "execute as @e[type=zombie] run damage @s 1000 minecraft:player_attack by Alice")
         settle(a)
         swords += [e.data[D_ITEM][1][2].get("kDamage", 0) for e in items_of(a, "kGoldenSword")]
         run_command(a, "kill @e[type=item]")

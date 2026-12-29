@@ -350,7 +350,7 @@ that is over is told as no value.
   `compare.py mob_probe -k paths --keep <dir>`, then `mob_probe.py emit <dir>/mob_probe.vanilla.json`, writes
   fixtures and paths to `tests/unit/data/paths.bin`; `Path.FindsWhatAVanillaServerFound` builds the same blocks at
   the same coordinates and compares the nodes and the open set in order - every float by its bits - and the closed
-  set as a set (it is a `HashSet`'s order there). 86 scenarios, all the same. What the probe says of a mob by hand,
+  set as a set (it is a `HashSet`'s order there). 97 scenarios, all the same. What the probe says of a mob by hand,
   until its goals are generated rows (`mob-ai.md`, step 4): what it follows, and that a `FloatGoal` made it float.
 - **Mobs** of every box that changes the search: a chicken (under half a block wide, and water costs it nothing),
   a cow and a pig (one cell; a pig one cell tall), a horse (two cells wide, a step of one), an iron golem (two
