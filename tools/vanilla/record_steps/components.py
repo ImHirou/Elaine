@@ -3,6 +3,7 @@
 itself"): eaten, worn, mined with, whatever its item is. `compare.py records_probe -k components_eaten`, ...
 
 Whoever uses one is B, in survival; A stands by and hears. What is drawn - how loud and how high a bite is, where a leap ends - is left out."""
+import math
 import struct
 
 import mcproto as mc
@@ -17,6 +18,7 @@ def once(swings: list) -> list:
 
 class Bench:
     """B with something in the hand, and what came of what B did with it."""
+    home = None         # where B stands as the module begins: the parts before may have taken it elsewhere
 
     def __init__(self, p):
         self.p, self.seq = p, 0
@@ -24,9 +26,15 @@ class Bench:
         p.console("clear @a")
         p.console(f"effect clear {p.b.name}")
         p.console(f"gamemode survival {p.b.name}")
+        p.console(f"tp {p.b.name} {self.home[0]} {self.home[1]} {self.home[2]}")
+        # (Who stands in water that a part before has left is heard to swim, now and then.)
+        x, y, z = (math.floor(v) for v in self.home)
+        for _ in range(2):
+            p.console(f"fill {x - 9} {y} {z - 9} {x + 9} {y + 2} {z + 9} air replace water")
         # (A player heals, and in a peaceful world is fed, by ticks of its own, one a loop of the server: so not at all, and full to begin with.)
         p.console("gamerule natural_health_regeneration false")
         p.console(f"effect give {p.b.name} saturation 1 20 true")
+        p.console(f"effect give {p.b.name} instant_health 1 4 true")    # (what the parts before took: all of them together are a life)
         p.run(3)
         p.console(f"effect clear {p.b.name}")
         p.b.send("set_carried_item", struct.pack(">h", 0))
@@ -328,6 +336,9 @@ def burnt(p) -> list:
     p.run(1)
     p.console(f"summon tnt {x + 1.5} {y} {z + 0.5} {{fuse:1}}")
     out.append(("blown up", {"left": lies(4)}))
+    # (How deep it dug is drawn, and what is set there later would fall.)
+    for low, high, of in ((-3, -2, "dirt"), (-1, -1, "grass_block")):
+        p.console(f"fill {x - 6} {y + low} {z - 6} {x + 8} {y + high} {z + 6} {of} replace air")
     p.console("kill @e[type=item]")
     drop(("stone", ""))
     p.run(1)
@@ -358,7 +369,7 @@ def waited(p) -> list:
             ("less than a tick", f"coal[{at_once},use_cooldown={{seconds:0.01}}] 9", 3), ("for ever", f"clay[{at_once},use_cooldown={{seconds:3e38}}] 9", 3), ("...again", "", 3),
             ("three years", f"flint[{at_once},use_cooldown={{seconds:107000000}}] 9", 3), ("...again", "", 3),
             ("eaten in a while", "apple[consumable={consume_seconds:0.2},food={nutrition:1,saturation:1,can_always_eat:true},use_cooldown={seconds:0.5}] 9", 20),
-            ("a snowball", "snowball[use_cooldown={seconds:0.5}] 9", 1), ("a second", "", 12), ("a third", "", 1), ("a pearl with none", "ender_pearl[!use_cooldown] 9", 1),
+            ("a snowball", "snowball[use_cooldown={seconds:2}] 9", 1), ("a second", "", 45), ("a third", "", 1), ("a pearl with none", "ender_pearl[!use_cooldown] 9", 1),
             ("a hat", "diamond[equippable={slot:head},use_cooldown={seconds:0.5}]", 12), ("a horn", "goat_horn[instrument=ponder_goat_horn,use_cooldown={seconds:0.5,cooldown_group:'probe:horn'}]", 3),
             ("a book", "written_book[written_book_content={title:x,author:y,pages:[]},use_cooldown={seconds:0.5}]", 12),
             ("a bucket", "milk_bucket[use_cooldown={seconds:0.5}]", 45), ("a bow with nothing to shoot", "bow[use_cooldown={seconds:0.5}]", 12)):
@@ -961,6 +972,7 @@ def of_mobs(p) -> list:
 
 def record(p) -> dict:
     parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning, "components_brewed": brewed, "components_allowed": allowed, "components_transformed": transformed, "components_mobs": of_mobs}
+    Bench.home = tuple(p.b.pos)
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
     p.console("gamerule mob_drops true")

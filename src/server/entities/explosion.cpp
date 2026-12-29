@@ -222,6 +222,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                         : is_shot(source) ? shot_owner(source)
                                           : kNone;
     const entity::Handle whose = culprit == kNone ? 0 : ents_.handle(culprit);
+    const bool by_player = culprit < players_.size();  // "getIndirectSourceEntity() instanceof Player" (kNone is none)
     // Explosion.getDefaultDamageSource: DamageSources.explosion(source, getIndirectSourceEntity(source)) - a player_explosion
     // where there is one. (Of all but a TNT whoever makes the blast says so: by_source, cause.)
     if (is_tnt && culprit != kNone) kind.cause = ents_.slot[culprit];
@@ -523,9 +524,9 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         if (UNLIKELY(info.kind == block_kind::kCreakingHeart)) heart_blown_up(pos, state, blast);  // (before Block's)
         if (info.kind != block_kind::kTnt) {
             // BlockBehaviour.onExplosionHit: spawnAfterBreak, then getDrops - for no tool, and with
-            // what set the explosion off as the entity that broke the block. ("doDropExperienceHack =
-            // explosion.getIndirectSourceEntity() instanceof Player": not asked here, so an ore gives none.)
-            spawn_after_break(state, pos, ItemStack(), kNone, false);
+            // what set the explosion off as the entity that broke the block. "doDropExperienceHack =
+            // explosion.getIndirectSourceEntity() instanceof Player": an ore gives its experience where a player is behind it.
+            spawn_after_break(state, pos, ItemStack(), kNone, by_player);
             if (info.kind == block_kind::kBeehive)
                 hive_broken_by(pos, state, source);  // BeehiveBlock.getDrops (server/blocks/hives.cpp)
             drops_.clear();

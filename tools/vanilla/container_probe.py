@@ -132,7 +132,6 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     for bot in (a, b):
         bot.begin(lock)
     lock.place((a, b), "container " + name_a + name_b)
-    lock.console("gamerule minecraft:random_tick_speed 0")      # (grass under a shelf turns to dirt when a draw says so)
 
     def step(name: str, action=None, ticks: int = 6):
         """Run `action`, let the game take `ticks` ticks, then log what arrived."""
@@ -291,7 +290,6 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B fills its hotbar", ticks=4)
 
     def finish() -> None:
-        lock.console("gamerule minecraft:random_tick_speed 3")
         lock.close()
         for bot in (a, b):
             bot.c.close()

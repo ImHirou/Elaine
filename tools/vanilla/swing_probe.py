@@ -822,7 +822,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B holds the sprint key", lambda: (b.c.send("player_command", varint(b.entity_id) + varint(START_SPRINTING) + varint(0)),
                                             b.c.send("player_input", bytes([0x01 | 0x40]))))
     step("sweet berries on stone are eaten", lambda: b.use_on(stone, hand=1), ticks=40)
-    step("...and on grass a bush is planted", lambda: b.use_on(plot, hand=1))
+    # (Where the parts before have planted one already it is another meal, which is broken off.)
+    step("...and on grass a bush is planted", {0: lambda: b.use_on(plot, hand=1), "munch": lambda: b.action(RELEASE_USE)})
     step("B lets go of the sprint key", lambda: (b.c.send("player_input", bytes([0])),
                                                  b.c.send("player_command", varint(b.entity_id) + varint(STOP_SPRINTING) + varint(0))))
     step("the console takes the bush away", lambda: lock.console("setblock {} {} {} minecraft:air".format(*above(plot))))

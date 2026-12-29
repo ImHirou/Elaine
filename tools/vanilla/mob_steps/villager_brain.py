@@ -395,6 +395,8 @@ def record(p) -> dict:
                                (0, ("wheat", 9), *[("stick", 64)] * 7), (7, ("wheat_seeds", 40))):
             begin(2500)
             put((8, 0, 8), f"composter[level={level}]")
+            if level == 7:
+                lock.run(21)        # (it is ripe after twenty: whether the farmer comes to it before that is drawn)
             eid, tag = comes(STILL + trade("farmer") + knows(job_site=w((8, 0, 8))) + carries(*stacks), (6, 0, 8), dx=1.2)
             known, seen = len(a.added), len(a.sounds)
             until(lambda: mc.SOUND["kEntityVillagerWorkFarmer"] in a.sounds[seen:], 900)

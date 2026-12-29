@@ -156,15 +156,18 @@ class Tags:
 
     def need(self, components: dict[str, dict]) -> None:
         """Notes the tags that the items' own components are made anew of with every reload (Items: "context.getOrThrow(DamageTypeTags.IS_FIRE)"),
-        which fails without one. (The rules of a tool, what mends an item, whom gear is made for are sets of the bootstrap's: those stay.)"""
+        which fails without one. (Since 26.4 the rules of a tool, what mends an item and whom gear is made for are among them: a "delayedComponent".)"""
         for own in components.values():
-            for registry, spec in (("damage_type", own.get("minecraft:damage_resistant", {}).get("types")),
-                                   ("damage_type", own.get("minecraft:blocks_attacks", {}).get("bypassed_by")),
-                                   ("banner_pattern", own.get("minecraft:provides_banner_patterns"))):
-                if spec is not None:
-                    if not isinstance(spec, str) or not spec.startswith("#"):
-                        die(f"an item's own component names {spec} of {registry}, which is no tag: gen_tags.need")
-                    self.needed.add((registry, spec[1:]))
+            sets = [("damage_type", own.get("minecraft:damage_resistant", {}).get("types")),
+                    ("damage_type", own.get("minecraft:blocks_attacks", {}).get("bypassed_by")),
+                    ("banner_pattern", own.get("minecraft:provides_banner_patterns")),
+                    ("item", own.get("minecraft:repairable", {}).get("items")),
+                    ("entity_type", own.get("minecraft:equippable", {}).get("allowed_entities")),
+                    *(("block", rule["blocks"]) for rule in own.get("minecraft:tool", {}).get("rules", []))]
+            named = {(registry, tag) for registry, spec in sets for tag in ([spec[1:]] if isinstance(spec, str) and spec.startswith("#") else [])}
+            if missed := _tags_named(own) - {tag for _, tag in named}:
+                die(f"an item's own component names #{min(missed)}, and nobody says of which registry: gen_tags.need")
+            self.needed |= named
 
     # ---- that nothing is forgotten
     def note(self, registry: str, tag: str) -> None:
@@ -362,6 +365,13 @@ def has_value(block: dict, state: int, name: str, value: str) -> bool:
 
 def _space(registry: str) -> str:
     return registry.rsplit("/", 1)[-1]
+
+
+def _tags_named(of) -> set[str]:
+    """Every tag that a component names, wherever in it."""
+    if isinstance(of, str):
+        return {of[1:]} if of.startswith("#") else set()
+    return {tag for part in (of.values() if isinstance(of, dict) else of if isinstance(of, list) else ()) for tag in _tags_named(part)}
 
 
 def _who() -> str:

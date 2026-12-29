@@ -81,6 +81,7 @@ def record(p) -> dict:
         if mode == "survival":
             lock.console(f"gamemode survival {p.name_b}")
             lock.console(f"effect give {p.name_b} minecraft:instant_health 1 20 true")
+            lock.console(f"effect give {p.name_b} minecraft:saturation 1 20 true")      # (what mends B between two blows, whatever was before)
         step(2)
         forget()
 
@@ -527,7 +528,7 @@ def record(p) -> dict:
         hoglin, _ = summon("hoglin", (6, 0, 8), STILL + STAYS + ",Age:-24000")
         young, tag = summon("piglin", (6, 0, 8), STILL + STAYS + ",IsBaby:1b", off=0.8)
         riders = lambda: ([on for e, on in a.sat if e == hoglin] or [()])[-1]       # noqa: E731
-        facts = {"gets on within 860": within(860, lambda: riders() == (young,))}
+        facts = {"gets on within 3000": within(3000, lambda: riders() == (young,))}       # (when is drawn: once in some runs not within 860)
         facts.update({"does": does(young), "rides": memories(young, ("ride_target",), hoglin=hoglin)})
         lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:generic")
         facts["off within 22"] = within(22, lambda: riders() == ())
