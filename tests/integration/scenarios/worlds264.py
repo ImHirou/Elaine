@@ -299,11 +299,11 @@ def older_what_a_newer_server_wrote_is_not_written_over():
 
 def _older_turned_away(c: Client, name: str) -> str:
     """Somebody comes and is not let in; the words they are told."""
-    try:
-        join(c, name, view=2)
-    except AssertionError as e:
-        return str(e)
-    raise AssertionError(f"{name} was let in")
+    c.login(name)
+    c.configure(view_distance=2)
+    got, r = c.recv()
+    assert got == "disconnect", f"{name} was let in: {got}"
+    return json.dumps(r.nbt())
 
 
 @test()
