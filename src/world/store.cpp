@@ -2,7 +2,6 @@
 #include "world/store.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <tuple>
@@ -116,11 +115,10 @@ std::string aside_path(const std::string& dir, i32 cx, i32 cz, const char* what,
 bool write_aside(const std::string& path, std::span<const u8> bytes) {
     std::error_code ec;
     if (std::filesystem::exists(path, ec)) return true;
-    // (Two workers may be handed the same bytes at once: each writes a file of its own, and the later takes the place of its
-    // like.)
-    static std::atomic<u32> count{0};
+    // (Two workers may be handed the same bytes at once: each writes a file of its own - by where its stack is -, and the later
+    // takes the place of its like.)
     const std::string folder = std::filesystem::path(path).parent_path().string(),
-                      beside = path + "." + std::to_string(count.fetch_add(1, std::memory_order_relaxed)) + ".tmp";
+                      beside = path + "." + std::to_string(reinterpret_cast<usize>(&ec)) + ".tmp";
     std::filesystem::create_directories(folder, ec);
     const base::File f = base::open_file(beside.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenTruncate);
     if (f == base::kNoFile) return false;
