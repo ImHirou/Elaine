@@ -46,7 +46,7 @@ TEST(Phantom, FliesAsItsMoveControlSays) {
             expect_flight(f, {0x1.d5fcd8a10b366p-3, -0x1.6225707262be3p-4, 0x1.3ba0fc23974fbp-6}, -257.15228271484375f,
                           -31.567787170410156f, 0.125f, "the thirtieth: turned about, and as slow as it began");
         if (tick == 40)
-            expect_flight(f, {-0x1.decad5fce10fcp-4, -0x1.716734b61fd8p-5, 0x1.f5fcc5733d2p-7}, 62.84771728515625f,
+            expect_flight(f, {-0x1.decad5fce10fcp-4, -0x1.716734b61fd80p-5, 0x1.f5fcc5733d200p-7}, 62.84771728515625f,
                           -23.673540115356445f, 0.20000000298023224f, "the fortieth, on its way round");
     }
     EXPECT_EQ(f.pos[0], 0x1.0f7f36b7fec4bp+2);

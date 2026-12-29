@@ -120,7 +120,7 @@ def read(raw: bytes) -> tuple[dict, np.ndarray, np.ndarray]:
     while data.i < len(data.d):
         data.take(4)
         blocks.append(paletted(data, 4096, 9))
-        biomes.append(paletted(data, 64, 4))
+        biomes.append(paletted(data, 4096, 9))
     return maps, np.concatenate(blocks).reshape(-1, 16, 16), np.concatenate(biomes)
 
 

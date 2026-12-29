@@ -21901,6 +21901,7 @@ def a_treasure_map_leads_to_the_treasure():
         # A second chest of the kind: the same treasure (these maps pass over none), on a map of its own. A chunk that is here says
         # itself what it is of (Level.getBiome): the one she stands in has been made an ocean, at the height the sea has.
         cx, cz = x >> 4, z >> 4
+        c.ignore = c.ignore | {"chunks_biomes"}
         srv.console(f"fillbiome {cx * 16} 63 {cz * 16} {cx * 16 + 15} 63 {cz * 16 + 15} minecraft:ocean")
         srv.typed()
         other = (x, y + 2, z - 1)

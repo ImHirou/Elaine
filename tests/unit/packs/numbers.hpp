@@ -55,7 +55,7 @@ struct PackNumbers : testing::Test {
         fs::remove_all(root);
         fs::create_directories(root + "/data");
         std::ofstream(root + "/pack.mcmeta")
-            << "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121}"
+            << "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129}"
             << (filter.empty() ? "" : ",\"filter\":{\"block\":[{\"path\":\"" + filter + "\"}]}") << "}";
         for (const std::string& file : files) {
             const usize says = file.find('=');
