@@ -1121,9 +1121,9 @@ Bindings are generated (part 2). An SDK is what makes them pleasant, and is writ
 
 **An SDK has no secret with the server**: whatever it does is done with documented calls, or the next language cannot.
 
-**The documentation** is of two kinds. What there is to call and to hear is generated from the interface's table, as `mcgen` writes the site's
-lists: a page for each, with what it returns when it cannot, where it may be called, and the same three lines in every language. How to think is
-written by hand and is short: "Whose is it?" is its first page, the two plugins above its second, and the table for who comes from Bukkit its third.
+**The documentation** is of two kinds. What there is to call and to hear is generated from the interface's table: a page for each, with what it
+returns when it cannot, where it may be called, and the same three lines in every language. How to think is written by hand and is short: "Whose is
+it?" is its first page, the two plugins above its second, and the table for who comes from Bukkit its third.
 
 ### Edit and try
 

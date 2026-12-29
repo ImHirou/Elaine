@@ -166,11 +166,10 @@ grep -oE '\{"[a-z_]+(\.[a-z_]+)+", FIELD' src/server/options.cpp | sed -E 's/^\{
     grep -qF "| \`$option\` |" docs/config.md || echo "docs/config.md has no line for the option $option"
 done | grep . && fail=1
 
-# The roadmap - docs/blocks-roadmap.md, README.md's Roadmap, site/roadmap.html's lists - and the site's lists of
-# items and commands are generated from the jar and tools/mcgen/site_areas.py: they need the cache
-# `mcgen.py setup` leaves.
+# The roadmap - docs/blocks-roadmap.md and README.md's Roadmap - is generated from the jar and
+# tools/mcgen/areas.py: it needs the cache `mcgen.py setup` leaves.
 python3 tools/mcgen/roadmap.py --check || {
-    echo "the roadmap or the site's lists are stale: python3 tools/mcgen/roadmap.py"
+    echo "the roadmap is stale: python3 tools/mcgen/roadmap.py"
     fail=1
 }
 

@@ -354,7 +354,7 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   (`itself`: `getMoveToTarget`). `wait` is `nextStartTick` where that is no draw (a cat's: forty looks). What another class overrides
   besides becomes a field of `BlockGoal` with it.
 - **A goal left out** is entered as left out, with why (`"left_out": "<why>"`; there is none at present): its row is there and
-  never runs, `roadmap.py` stops unless `site_areas.MOBS_MAY_LACK` names it with why, and nothing is
+  never runs, `roadmap.py` stops unless `areas.MOBS_MAY_LACK` names it with why, and nothing is
   silently missing.
 
 ## What a goal may ask
@@ -694,7 +694,7 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   (`WALL_CLIMBERS`), `phys::Body::climbs` is its `onClimbable` - the game sets it behind every tick from what the tick
   ran into (`spider_climbs`) - and what `LivingEntity.travel` does of it is `src/phys`'s.
 - **A method that is ported in part** is entered `left out: <what is missing>`, and the type is "in part". `roadmap.py` stops for one that
-  `site_areas.MOBS_MAY_LACK` does not name: every mob is done, and what is left is what nobody could notice.
+  `areas.MOBS_MAY_LACK` does not name: every mob is done, and what is left is what nobody could notice.
 - **A mob that carries stacks of its own** (`getSlot` from 300 on) gives them by the hook `slots`; `Game::Slots` (`server/items/slots.cpp`)
   does the rest, and `getSlot` is entered `ported`.
 - **What a mob takes of what lies by it** (`Mob.aiStep`, of one that `CanPickUpLoot`) is `Game::pick_up_loot` ->

@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/ImHirou/elaine/actions/workflows/ci.yml/badge.svg)](https://github.com/ImHirou/elaine/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
-[![Website](https://img.shields.io/badge/website-imhirou.github.io%2FElaine-7c93ff.svg)](https://imhirou.github.io/Elaine/)
+[![Website](https://img.shields.io/badge/website-elainemc.org-7c93ff.svg)](https://elainemc.org)
 [![Support me on Ko-fi](https://img.shields.io/badge/support%20me-Ko--fi-ff5e5b.svg?logo=ko-fi&logoColor=white)](https://ko-fi.com/mcelaine)
 
 > NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
@@ -16,7 +16,7 @@ is compared with a real vanilla server before it is called done.
 
 ## Roadmap
 
-<!-- Written by tools/mcgen/roadmap.py from tools/mcgen/site_areas.py: change those, not this. -->
+<!-- Written by tools/mcgen/roadmap.py from tools/mcgen/areas.py: change those, not this. -->
 
 ### In progress
 
@@ -29,8 +29,8 @@ is compared with a real vanilla server before it is called done.
 
 <!-- End of what roadmap.py writes. -->
 
-Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md). What is done already, and how far the rest is: the
-[website's roadmap](https://imhirou.github.io/Elaine/roadmap.html).
+Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md). What is done already, area by area:
+[docs/status.md](docs/status.md).
 
 **Non-goals:** Bukkit/Paper plugins, Bedrock, client mods, several client versions at once,
 gameplay changes (that is a plugin's job).

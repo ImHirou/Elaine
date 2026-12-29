@@ -286,7 +286,7 @@ bind today's code are as they were. They say less than was decided, and in three
 - `docs/conventions/dimensions.md`, "Plugins": the same two sentences, and the rows of "Who owns what" that parts 1 and 4 write out.
 - `AGENTS.md`: the threads (a plugin's own), rule 1 (the mutexes), the layers (`wasm`), "Plugins", the dependency that is no system package, a
   row for these files under "Conventions".
-- `docs/status.md`, `docs/layout.md`, `tools/mcgen/site_areas.py`: as the steps are built.
+- `docs/status.md`, `docs/layout.md`, `tools/mcgen/areas.py`: as the steps are built.
 
 Until then: where one of them and "What the user decided" disagree about plugins, the decision is the later word.
 

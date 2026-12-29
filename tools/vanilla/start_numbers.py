@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The numbers on the site's home page (site/index.html), taken on our server and on vanilla the same way.
+"""How long a server takes to start and to make a view of new land, and what it weighs: ours and vanilla, the same way.
 
-    tools/vanilla/site_numbers.py build/release/elaine [--runs 3] [--only ours|vanilla] [--json out.json]
+    tools/vanilla/start_numbers.py build/release/elaine [--runs 3] [--only ours|vanilla] [--json out.json]
 
 A run starts each server three times, in a world of its own made for the run (one seed, structures on):
 
@@ -22,7 +22,6 @@ defaults), ours without settings; both with view and simulation distances of 10 
 (ours makes no monsters yet). Vanilla reads .cache/vanilla-server/server.properties, which the probes
 keep at a view of 2: while it starts, the file says 10 - it is put back as it was once the server has
 read and rewritten it. The servers take turns (ours, vanilla; then vanilla, ours), and medians are printed.
-The home page shows `start` and `idle RAM`, with the date, the commit and the machine they were taken on.
 """
 from __future__ import annotations
 
@@ -53,7 +52,7 @@ VANILLA_PORT = 25611   # ports no probe uses: a probe of another session may be 
 OUR_PORT = 25612
 VIEW = 10
 FAR = (2000, 2000)     # a chunk far from any spawn: nobody has been there
-WORLD = "site-numbers"
+WORLD = "start-numbers"
 PATIENCE = 300.0
 
 
@@ -199,7 +198,7 @@ class Ours:
 
     def __init__(self, exe: Path):
         self.exe = exe
-        self.tmp = Path(tempfile.mkdtemp(prefix="site-numbers-"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="start-numbers-"))
 
     def fresh(self) -> None:
         shutil.rmtree(self.tmp / "world", ignore_errors=True)
@@ -236,7 +235,7 @@ class Vanilla:
         self.ours = ("\n".join(lines + [f"view-distance={VIEW}", f"simulation-distance={VIEW}"]) + "\n").encode()
         self.jar = ROOT / ".cache" / "mc" / VERSION / "server.jar"
         self.world = SERVER_DIR / WORLD
-        self.logs = Path(tempfile.mkdtemp(prefix="site-numbers-vanilla-"))
+        self.logs = Path(tempfile.mkdtemp(prefix="start-numbers-vanilla-"))
 
     def fresh(self) -> None:
         shutil.rmtree(self.world, ignore_errors=True)

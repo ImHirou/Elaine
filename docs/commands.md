@@ -130,7 +130,7 @@ python3 tools/mcgen/mcgen.py worldgen_packs                # what vanilla makes 
 python3 tools/vanilla/compare.py records_probe -k tall_ --pack tools/vanilla/packs/tall   # a probe with a data pack in both servers' worlds;
                                                            # `terrain_probe --pack=<folder or .zip>`: a pack's ground;
                                                            # `--height=<lowest>:<how high>`: the game's own, in a world as high as that
-python3 tools/mcgen/roadmap.py                             # after porting a block class, adding a command or moving an area: docs/blocks-roadmap.md, site/data.js, site/areas.js, README.md's Roadmap, site/roadmap.html's lists (--check: stale?)
+python3 tools/mcgen/roadmap.py                             # after porting a block class, adding a command or moving an area: docs/blocks-roadmap.md, README.md's Roadmap (--check: stale?)
 ```
 
 Other presets: `native` (`-march=native`, for the production box), `profile` (frame pointers + `-g`, for `perf`),
