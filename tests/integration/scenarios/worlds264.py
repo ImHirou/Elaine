@@ -60,12 +60,14 @@ def _older_said(answer: str):
 
 def _older_now(tag):
     """What 26.4 has of what 26.3 had: a sound that a component does not name is none now, so what was the default is named
-    (DefaultComponentSoundRemainderFix), and the sound that was silence is none."""
+    (DefaultComponentSoundRemainderFix), and the sound that was silence is none. A jukebox has one property more."""
     if isinstance(tag, list):
         return [_older_now(v) for v in tag]
     if not isinstance(tag, dict):
         return tag
     out = {k: _older_now(v) for k, v in tag.items()}
+    if out.get("id") == '"minecraft:jukebox"' and "properties" in out:
+        out["properties"]["playlist_mode"] = '"false"'      # (a block's state has it now, and what was a jukebox is none that goes through a playlist)
     for component, sounds in (("minecraft:consumable", {"sound": "entity.generic.eat"}),
                               ("minecraft:equippable", {"equip_sound": "item.armor.equip_generic", "shearing_sound": "item.shears.snip"})):
         for key, was in sounds.items() if component in out else ():

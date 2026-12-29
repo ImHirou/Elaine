@@ -42,9 +42,9 @@ def _features_records(path: str) -> list:
                 size = r.varint()
                 assert size <= len(kept) - r.i
                 runs.append(r.take(size))
-            assert all(run and run[0] in (1, 2) for run in runs)  # (each run's own version: the recipe book is at its second)
+            assert [run[0] for run in runs][::2] == [2, 2] and runs[1][0] in (1, 2) and runs[0][1:3] == PLAYER_DATA_VERSION  # (each run's own version; whose numbers)
             stats = mc.Reader(runs[0])
-            stats.i = 1
+            stats.i = 3
             for kind, names in mc.STAT_TYPES:
                 which = 0
                 for _ in range(stats.varint()):

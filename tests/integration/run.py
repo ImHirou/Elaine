@@ -1284,7 +1284,7 @@ def with_structure_boxes(*boxes: tuple):
                     for name, whole, (x0, y0, z0), (x1, y1, z1) in boxes)
 
     def change(raw: bytes) -> bytes:
-        assert raw[0] == 5 and not raw[1] & 16, (raw[0], raw[1])
+        assert raw[0] == CHUNK_VERSION and not raw[1] & 16, (raw[0], raw[1])
         return raw[:1] + bytes([raw[1] | 16]) + raw[2:] + struct.pack("<I", len(part)) + part
     return change
 
@@ -1295,7 +1295,7 @@ def with_made_entities(*tags: dict):
     records = b"".join(struct.pack("<I", len(tag)) + tag for tag in map(mc.nbt, tags))
 
     def change(raw: bytes) -> bytes:
-        assert raw[0] == 5 and raw[-4:] == bytes(4), (raw[0], raw[-4:])
+        assert raw[0] == CHUNK_VERSION and raw[-4:] == bytes(4), (raw[0], raw[-4:])
         return raw[:-4] + struct.pack("<I", len(records)) + records
     return change
 
@@ -13751,7 +13751,10 @@ def open_and_check_chest(c: Client, pos: tuple, seq: int) -> None:
     settle(c)
 
 
-PLAYER_VERSION = 22    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
+# What a player's file and a chunk's bytes begin with (server/save/player_data.hpp: kPlayerVersion; world/chunk_io.hpp): the version of the file, a byte - of a
+# player the dimension, of a chunk its flags -, and the data version of the numbers in it: of a player's most significant byte first, of a chunk's least.
+PLAYER_VERSION, CHUNK_VERSION = 23, 7
+PLAYER_DATA_VERSION, CHUNK_DATA_VERSION = (struct.pack(order + "H", mc.META["world_version"]) for order in "><")
 
 
 def player_file(name: str) -> str:
@@ -13849,7 +13852,7 @@ def a_player_comes_back(srv: Server):
     # ...and its effects: strength for ever, four hits in store for ten minutes.
     srv.console("effect give Bob minecraft:strength infinite 1")
     srv.console("effect give Bob minecraft:absorption 600")
-    srv.wait_log("Applied effect Absorption to Bob")
+    srv.typed()     # (what is said of it since 26.4 is how many effects, in the words for which: "Applied effect 1 to Bob")
     settle(a, b)
     assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 4.0)
     # ...and its experience: a hundred points are seven levels (7 + 9 + ... + 19 = 91) and nine of the twenty-one the
@@ -28474,8 +28477,10 @@ def a_dead_dragon_leaves_an_egg_and_opens_the_way_home():
         to_the_end(srv, a)
         let(a, lambda: of_type(a, "kEnderDragon"))
         assert len(of_type(a, "kEnderDragon")) == 1 and len(a.bars) == 1, a.bars
-        column = [y for y in range(50, 90) if a.block_at((0, y, 0)) == mc.BLOCK["kBedrock"]]
-        foot = column[1]
+        # (She is told of in the tick she comes in, and the way home, which is built in the same, with the blocks of the next.)
+        column = lambda: [y for y in range(50, 90) if a.block_at((0, y, 0)) == mc.BLOCK["kBedrock"]]
+        let(a, lambda: len(column()) > 1)
+        foot = column()[1]
         x, _, z = gateway = gateways_of(END["level_seed"])[0]
         run_command(a, f"tp @s {x * 0.7} 90 {z * 0.7}")             # (within sixty-four blocks of it)
         a.send("chat_command", mc.mc_str("kill @e[type=ender_dragon]"))
@@ -33556,7 +33561,7 @@ def with_kept_entities(*tags: dict):
 
     def change(raw: bytes) -> bytes:
         # (Behind the third: scheduled ticks, those of fluids, marks, who is to be made. Nothing of any, in a chunk nobody touched.)
-        assert raw[0] == 5 and raw[-28:] == bytes(28), (raw[0], raw[-28:])
+        assert raw[0] == CHUNK_VERSION and raw[-28:] == bytes(28), (raw[0], raw[-28:])
         return raw[:-20] + struct.pack("<I", len(kept)) + kept + bytes(16)
     return change
 
@@ -53282,10 +53287,10 @@ def a_creaking_and_its_heart_are_kept_across_a_restart():
             at = raw.index(head + bytes([6]))
             have = head + bytes([6]) + bytes(4) + bytes([2]) + mc.nbt({})
             assert raw[at:at + len(have)] == have, raw[at:at + 20]
-            size, = struct.unpack_from("<I", raw, at - 6)       # (the part: a version and a count of one before the record)
+            size, = struct.unpack_from("<I", raw, at - 8)       # (the part: a version, a data version and a count of one before the record)
             now = head + bytes([0, 0])
-            assert size == 2 + len(have) and raw[at - 1] == 1, (size, raw[at - 6:at])
-            return raw[:at - 6] + struct.pack("<I", 2 + len(now)) + raw[at - 2:at] + now + raw[at + len(have):]
+            assert size == 4 + len(have) and raw[at - 1] == 1, (size, raw[at - 8:at])
+            return raw[:at - 8] + struct.pack("<I", 4 + len(now)) + raw[at - 4:at] + now + raw[at + len(have):]
         rewrite_chunk(world, x >> 4, z >> 4, forgotten)
 
         srv = Server(EXE, world=world)
