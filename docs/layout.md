@@ -588,6 +588,7 @@ site/         the website, published as it is by .github/workflows/pages.yml: on
               writes from tools/mcgen/site_areas.py, where it is written by hand from docs/status.md (none has one now)
 install.sh    a fresh clone to a built server (install.ps1: the same on Windows);  tools/check.py  build + test, quietly;  tools/ci/checks.sh  what CI checks without building;  .github/  CI, templates
 cmake/who_includes.py  which files reach a header, for the precompiled ones (CMakeLists.txt, MC_PCH)
+cmake/unity_groups.py  which files of the game may be compiled as one (CMakeLists.txt, MC_UNITY)
 cmake/mingw-w64.cmake + tools/cross/sysroot.py  a Windows build made on Linux (the windows-cross preset), and check_exe.py, which looks into
               what it made: docs/conventions/platforms.md
 tests/integration/plat.py, tools/vanilla/host.py  where the tools' two systems differ (stopping a server, a console without a FIFO)
