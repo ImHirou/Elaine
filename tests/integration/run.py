@@ -13849,7 +13849,7 @@ def a_player_comes_back(srv: Server):
     # ...and its effects: strength for ever, four hits in store for ten minutes.
     srv.console("effect give Bob minecraft:strength infinite 1")
     srv.console("effect give Bob minecraft:absorption 600")
-    srv.wait_log("Applied effect Absorption to Bob")
+    srv.typed()     # (what is said of it since 26.4 is how many effects, in the words for which: "Applied effect 1 to Bob")
     settle(a, b)
     assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 4.0)
     # ...and its experience: a hundred points are seven levels (7 + 9 + ... + 19 = 91) and nine of the twenty-one the
@@ -28460,8 +28460,10 @@ def a_dead_dragon_leaves_an_egg_and_opens_the_way_home():
         to_the_end(srv, a)
         let(a, lambda: of_type(a, "kEnderDragon"))
         assert len(of_type(a, "kEnderDragon")) == 1 and len(a.bars) == 1, a.bars
-        column = [y for y in range(50, 90) if a.block_at((0, y, 0)) == mc.BLOCK["kBedrock"]]
-        foot = column[1]
+        # (She is told of in the tick she comes in, and the way home, which is built in the same, with the blocks of the next.)
+        column = lambda: [y for y in range(50, 90) if a.block_at((0, y, 0)) == mc.BLOCK["kBedrock"]]
+        let(a, lambda: len(column()) > 1)
+        foot = column()[1]
         x, _, z = gateway = gateways_of(END["level_seed"])[0]
         run_command(a, f"tp @s {x * 0.7} 90 {z * 0.7}")             # (within sixty-four blocks of it)
         a.send("chat_command", mc.mc_str("kill @e[type=ender_dragon]"))
