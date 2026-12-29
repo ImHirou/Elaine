@@ -73,6 +73,7 @@ def moves(p) -> list:
     p.console(f"fill {p.w(12, 0, 0)} {p.w(12, 5, 0)} stone")
     p.console(f"setblock {p.w(12, 6, 0)} oak_leaves[persistent=true]")
     p.console(f"setblock {p.w(12, 7, 0)} tripwire")
+    p.console("forceload add -1 -1 1 3")        # (the marker goes there, and is asked where it is: in a chunk that is there or not it would be found or not)
     p.run(2)
     column = f"{x + 9} {y} {z - 3}"
     for stages in ("at @s", "at @e[tag=pig]", "at @e[tag=post,sort=nearest]", "at @e[tag=nobody]", "positioned as @e[tag=pig]", "rotated as @e[tag=pig]",
@@ -89,6 +90,7 @@ def moves(p) -> list:
         said = p.said(p.a, f"execute {stages} run tp @e[tag=probe] ~ ~ ~ ~ ~")
         out.append((stages, {"said": said, "at": p.said(p.a, "data get entity @e[tag=probe,limit=1] Pos"),
                              "turned": p.said(p.a, "data get entity @e[tag=probe,limit=1] Rotation")}))
+    p.console("forceload remove -1 -1 1 3")
     # What it makes, and who runs the rest: the new one, where the line stood.
     for line in ("execute summon marker run data merge entity @s {Tags:[made]}", "execute summon pig run tag @s add made", "execute summon player run say no",
                  "execute summon marker positioned as @s run say it", "execute positioned ~2 ~ ~ rotated 33 44 summon armor_stand run tag @s add made"):
@@ -143,6 +145,8 @@ def both(p, out: list, conditions) -> None:
 
 def conditions(p) -> list:
     out = p.steps("engine_if")
+    p.console("kill @e[type=item]")             # (how much an animal of the part before has left is a draw, and what of it is in A's hands is counted)
+    p.console(f"clear {p.a.name}")
     chest, other = p.w(4, 0, 4), p.w(4, 0, 9)
     p.console(f"setblock {chest} chest[facing=east]{{Items:[{{Slot:2b,id:\"minecraft:diamond\",count:3}},{{Slot:3b,id:\"minecraft:stone\",count:5}}]}}")
     p.console(f"fill {p.w(6, 0, 3)} {p.w(8, 1, 5)} oak_stairs[facing=west]")
