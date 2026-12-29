@@ -42,7 +42,6 @@ namespace flag = entity::flag;
 namespace {
 
 constexpr float kThrowPower = 1.5f;                           // WindChargeItem.PROJECTILE_SHOOT_POWER
-constexpr i32 kAboveTheWorld = 30;                            // AbstractWindCharge.tick: "level().getMaxY() + 30"
 constexpr float kRadius = 1.2f, kBreezeRadius = 3.0f;         // WindCharge.RADIUS, BreezeWindCharge.RADIUS
 constexpr float kKnockback = 1.22f, kBreezeKnockback = 1.0f;  // SimpleExplosionDamageCalculator.knockbackMultiplier; none: 1
 constexpr double kOffTheBlock = 0.25;                         // AbstractWindCharge.JUMP_SCALE
@@ -99,14 +98,8 @@ u32 Game::shoot_wind_charge(const double at[3], const double way[3], const ItemS
 
 // ---------------------------------------------------------------------------- the tick, and what it hits
 
-// AbstractWindCharge.tick: more than thirty blocks over the top of the world it bursts where it is, whatever is there; else
-// AbstractHurtingProjectile's. And WindCharge.tick: a tick less in which nothing turns it back.
+// WindCharge.tick: AbstractHurtingProjectile's, and a tick less in which nothing turns it back.
 void Game::tick_wind_charge(u32 slot, u32 row) {
-    if (UNLIKELY(floor_int(ents_.y[row]) > world_.max_y() + kAboveTheWorld)) {
-        wind_bursts(slot, ents_.x[row], ents_.y[row], ents_.z[row]);
-        if (is_shot(slot)) remove_shot(slot);
-        return;
-    }
     tick_fireball(slot, row);
     if (is_shot(slot) && shots_[slot].no_deflect > 0) --shots_[slot].no_deflect;
 }
@@ -184,12 +177,32 @@ void Game::large_fireball_hit(u32 slot, entity::Handle victim, const double at[3
         shot_landed_in(slot, {block->x, block->y, block->z});
     else
         shot_landed(slot, shot_source(slot), at[0], at[1], at[2]);
+    large_fireball_explodes(slot);
+    if (is_shot(slot)) remove_shot(slot);
+}
+
+// LargeFireball.explode: "level().explode(this, getX(), getY(), getZ(), (float) explosionPower, grief, ExplosionInteraction.MOB)"
+// - fire is what mobs may set (mob_griefing).
+void Game::large_fireball_explodes(u32 slot) {
     const u32 row = ents_.by_slot(slot);
     Blast blast = tnt_blast();
     blast.fire = mob_griefing_;
     blast.interaction = Blast::kMob;
     if (const u32 owner = shot_owner(slot); owner != kNone && living(owner)) blast.cause = ents_.slot[owner];
     explode(ents_.x[row], ents_.y[row], ents_.z[row], static_cast<float>(shots_[slot].explosion_power), slot, &blast);
+}
+
+// AbstractHurtingProjectile.killFromHeight, of one that is more than thirty blocks over the top of the world: a ghast's fireball,
+// a wither's skull and a wind charge burst where they are; and it is gone, whatever it is.
+void Game::fireball_killed_from_height(u32 slot) {
+    const u32 row = ents_.by_slot(slot);
+    const u8 kind = shots_[slot].kind;
+    if (kind == kShotLargeFireball)
+        large_fireball_explodes(slot);
+    else if (kind == kShotWitherSkull)
+        wither_skull_explodes(slot);
+    else if (wind_charge_kind(kind))
+        wind_bursts(slot, ents_.x[row], ents_.y[row], ents_.z[row]);
     if (is_shot(slot)) remove_shot(slot);
 }
 

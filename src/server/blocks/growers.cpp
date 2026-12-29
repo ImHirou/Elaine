@@ -530,7 +530,9 @@ bool Game::meal_bamboo(BlockState state, const BlockInfo& info, BlockPos pos) {
 // ---------------------------------------------------------------------------- mushrooms
 
 // MushroomBlock.randomTick: one time in twenty-five, while few of it are near, it walks up to four steps through
-// places where one could stand, and stands one where the fifth leads - if one can stand there.
+// places it may spread to, and stands one where the fifth leads - if that is one. canSpreadTo: air, over what
+// #overrides_mushroom_light_requirement has or in the dark over what holds the middle of a block (canSupportCenter), which is
+// all that one asks to stay where it is (canSurvive).
 void Game::tick_mushroom(BlockState state, BlockPos pos) {
     if (random_int(25) != 0 || !few_near(world::block_of(state), pos)) return;
     const auto next = [&](BlockPos from) {
@@ -539,7 +541,11 @@ void Game::tick_mushroom(BlockState state, BlockPos pos) {
         const i32 dz = static_cast<i32>(random_int(3)) - 1;
         return BlockPos{from.x + dx, from.y + up - down, from.z + dz};
     };
-    const auto free = [&](BlockPos p) { return world::is_air(state_for_client(p)) && can_survive(state, p); };
+    const auto free = [&](BlockPos p) {
+        if (!world::is_air(state_for_client(p))) return false;
+        const BlockState under = state_for_client({p.x, p.y - 1, p.z});
+        return (st::kGrow[under] & st::kMushroomGround) || (raw_brightness(p, 0) < 13 && can_survive(state, p));
+    };
     BlockPos to = next(pos);
     for (u32 i = 0; i < 4; ++i) {
         if (free(to)) pos = to;

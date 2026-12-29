@@ -27,18 +27,23 @@ namespace mobs = proto::gen::mobs;
 
 // ---------------------------------------------------------------------------- what is counted
 
-// tickBoost: "if (boosting && boostTime++ > boostTimeTotal()) boosting = false" - nought to total + 1 are asked, and total + 1 is
-// the first that is more.
+// tickBoost: "if (boosting && boostTime++ > boostTimeTotal()) { boosting = false; .. }" - nought to total + 1 are asked, and
+// total + 1 is the first that is more.
 TEST(Mounts, ABoostRunsForItsTimeAndTwoTicksMore) {
-    for (const i32 total : {0, 1, 140, 980}) {
+    for (const i32 total : {0, 1, 140, 700}) {
         Steering s{true, 0};
         i32 ticks = 0;
-        while (s.tick(total)) ASSERT_LT(++ticks, 2000);
+        while (!s.tick(total)) ASSERT_LT(++ticks, 2000);
         EXPECT_EQ(ticks, total + 1) << total;  // (that many it still ran behind; in the next it stopped)
         EXPECT_FALSE(s.boosting);
+        EXPECT_EQ(s.boost_ticks, total + 2);  // ...and what it had run is kept, and counts no more
+        EXPECT_FALSE(s.tick(total));
+        EXPECT_EQ(s.boost_ticks, total + 2);
     }
-    // "random.nextInt(841) + 140": the most it can draw is 980 ticks.
-    EXPECT_EQ(Steering::kDrawn - 1 + static_cast<u32>(Steering::kLeast), 980u);
+    // A tag says any number: Java's int goes round.
+    Steering s{true, 0x7FFFFFFF};
+    EXPECT_FALSE(s.tick(0x7FFFFFFF));
+    EXPECT_EQ(s.boost_ticks, -0x7FFFFFFF - 1);
 }
 
 // Camel: setDashing(true) has the cooldown begin at 55; from below 50 on a dash ends where it stands on something - and that sets

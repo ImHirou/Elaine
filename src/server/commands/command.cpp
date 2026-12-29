@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The command tree: Brigadier's CommandDispatcher (parse, the choice between readings, the
 // usage lines), its StringReader and argument types, and vanilla's Commands.finishParsing and
-// ClientboundCommandsPacket around them. Read from brigadier-1.3.11.jar and the 26.3 server jar.
+// ClientboundCommandsPacket around them. Read from brigadier-1.3.11.jar and the 26.4 server jar.
 #include "server/commands/command.hpp"
 
 #include <algorithm>
@@ -15,6 +15,7 @@
 #include "base/log.hpp"
 #include "entity/attributes.hpp"
 #include "item/dialog.hpp"
+#include "item/recipe_tables.hpp"
 #include "item/slot_range.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/identifier.hpp"
@@ -22,11 +23,17 @@
 #include "server/clock.hpp"
 #include "server/game_mode.hpp"
 #include "server/items/jar_loot.hpp"
+#include "server/items/loot_validation.hpp"
+#include "server/packs/library.hpp"
+#include "server/records/advancement_set.hpp"
+#include "server/records/recipe_book.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/particle_tags.hpp"
 #include "server/tests/registry.hpp"
 #include "text/component.hpp"
 #include "world/poi.hpp"
+#include "worldgen/names.hpp"
+#include "worldgen/structure.hpp"
 
 #include PROTO_GEN_COMMAND_DATA_HPP
 #include PROTO_GEN_DAMAGE_HPP
@@ -224,7 +231,7 @@ constexpr TypeName kTypes[] = {
     {"swing_animation", Type::kSwingAnimation},
     {"attribute", Type::kAttribute},
     {"damage_type", Type::kDamageType},
-    {"mob_effect", Type::kMobEffect},
+    {"effect_or_tag", Type::kEffectOrTag},
     {"attribute_modifier", Type::kAttributeModifier},
     {"boss_bar", Type::kBossBar},
     {"structure", Type::kStructure},
@@ -298,8 +305,8 @@ u32 context_number(std::string_view name) {
 }
 
 // What a node says of who completes it, beside its own type: nobody, by most of them; else a type of
-// minecraft:command_suggestion_type (CustomSuggestion). (A structure, a recipe, an advancement, an objective are asked for
-// without the tree saying so: they are a registry's that the client lacks.)
+// minecraft:command_suggestion_type (CustomSuggestion). (A structure, an advancement, an objective are asked for without the tree
+// saying so: they are a registry's that the client lacks. Of a recipe it says so: RecipeCommand suggests those one can learn.)
 u32 completed_by(Type t) {
     switch (t) {
         case Type::kSound: return suggestion::kAvailableSounds;
@@ -313,6 +320,7 @@ u32 completed_by(Type t) {
         case Type::kAttributeModifier:
         case Type::kBossBar:
         case Type::kCriterion:
+        case Type::kRecipe:
         case Type::kTemplate:
         case Type::kTests:
         case Type::kTriggerObjective:
@@ -322,11 +330,11 @@ u32 completed_by(Type t) {
     }
 }
 
-// Math.round(float): the nearest int, a half upwards; what no int holds is the nearest that does.
-i32 java_round(float v) {
+// Math.round(double): the nearest long, a half upwards; what no long holds is the nearest that does.
+i64 java_round(double v) {
     if (v != v) return 0;
-    const double r = std::floor(static_cast<double>(v) + 0.5);
-    return r <= -2147483648.0 ? INT32_MIN : r >= 2147483647.0 ? INT32_MAX : static_cast<i32>(r);
+    const double whole = std::floor(v), r = v - whole >= 0.5 ? whole + 1.0 : whole;
+    return r <= -0x1p63 ? INT64_MIN : r >= 0x1p63 ? INT64_MAX : static_cast<i64>(r);
 }
 
 // Integer.parseInt(s, begin, end, 16), of a word that has no other characters than an unquoted string may have - so a sign is one
@@ -385,6 +393,16 @@ i32 Invocation::which(std::string_view alternatives) const {
 }
 
 Registry::Registry() { nodes_.emplace_back(); }
+
+Registry::OwnKnownLoot::OwnKnownLoot(packs::Allowance* may) : its(std::make_unique<KnownLoot>(may)) {}
+Registry::OwnKnownLoot::OwnKnownLoot(OwnKnownLoot&&) noexcept = default;
+Registry::OwnKnownLoot& Registry::OwnKnownLoot::operator=(OwnKnownLoot&&) noexcept = default;
+Registry::OwnKnownLoot::~OwnKnownLoot() = default;
+
+void Registry::names_of(const std::shared_ptr<const packs::Library>* packs, packs::Allowance* may) {
+    packs_ = packs;
+    known_loot_ = OwnKnownLoot(may);
+}
 
 // The child of `parent` that is `like` (CommandNode.addChild: a node of that name is merged
 // into), made if it is not there. (Looked for from the back: a line goes on where the line before it did, nearly always.)
@@ -584,6 +602,7 @@ u32 Registry::find(std::string_view path) const {
         std::string_view word = path.substr(0, space);
         path = space == std::string_view::npos ? std::string_view() : path.substr(space + 1);
         if (word.empty()) continue;
+        if (word.size() > 2 && word[0] == '@') word.remove_prefix(2);  // "@3word": whose it is does not matter here
         if (word.starts_with('<') && word.ends_with('>')) {  // "<name:type>": the argument of that name
             word = word.substr(1, word.size() - 2);
             word = word.substr(0, word.find(':'));
@@ -651,6 +670,9 @@ bool Registry::remove(std::string_view name) {
 // ParseResults: how far a reading got - its CommandContextBuilder, where its reader stands,
 // and what the children it tried last threw.
 struct Registry::Reading {
+    // What is named is held against the context it is named for (ValidationWrapper.Provider.IMMEDIATE), and this is what all of
+    // the line may ask of that. Null: it is only asked what could stand next (LAZY).
+    LootLine* loot = nullptr;
     std::vector<Parsed::Step> steps;
     Handler run = nullptr;
     void* user = nullptr;
@@ -659,6 +681,23 @@ struct Registry::Reading {
     u32 goes_on = kNone;  // it ends at a node that redirects, with more behind it: the node to go on at (read_on)
     std::vector<Error> errors;
 };
+
+// ParseContext.getOrCreateValidationWrapper, of what has a context.
+bool Registry::validated(const Node& n, const Value& v, LootLine& line, Error& err) const {
+    if (LIKELY(usual_context(n.type).empty())) return true;
+    LootValidation check(loot_key::allowed(proto::gen::command::kContextKeySets[n.context]), packs_ ? packs_->get() : nullptr,
+                         *known_loot_.its, line);
+    if (v.table) check(*v.table);
+    if (v.condition) check(*v.condition);
+    if (v.modifier) check(*v.modifier);
+    if (v.provider) check(*v.provider);
+    if (v.slots) check(*v.slots);
+    if (LIKELY(check.good())) return true;
+    err = {Text::translatable("argument.resource.validation_failed"), -1};  // (create: no place)
+    err.kind = Error::kNotValid;
+    err.detail = check.why();
+    return false;
+}
 
 // ArgumentCommandNode.parse -> the argument type's parse.
 bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor, u8 level, Value& out, Error& err) const {
@@ -776,9 +815,8 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             }
             [[fallthrough]];
         case Type::kIdentifier:
-        case Type::kAdvancement:  // ResourceKeyArgument.parse: "ResourceKey.create(registryKey, Identifier.read(reader))"
-        case Type::kDimension:    // DimensionArgument.parse: "Identifier.read(reader)"
-        case Type::kPostEffect:   // IdentifierArgument.parse
+        case Type::kDimension:   // DimensionArgument.parse: "Identifier.read(reader)"
+        case Type::kPostEffect:  // IdentifierArgument.parse
         case Type::kSound: ok = read_identifier(r, out.text, err); break;
         case Type::kNbtCompound:
         case Type::kNbtTag: ok = parse_nbt(line, r.at, n.type == Type::kNbtCompound, out.tag, err); break;
@@ -845,13 +883,58 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(at);
             break;
         }
-        case Type::kFunction:     // FunctionArgument.parse, the same way
-        case Type::kStructure: {  // ResourceOrTagKeyArgument.parse: "#" and a tag's name, or a name
+        case Type::kFunction: {  // FunctionArgument.parse: "#" and a tag's name, or a name
             // (A tag's name that is no identifier: the error stands behind the '#', where Identifier.read
             // made it - the cursor vanilla then moves back is the reader's, not the error's.)
             out.flag = r.can_read() && r.peek() == '#';
             if (out.flag) ++r.at;
             ok = read_identifier(r, out.text, err);
+            break;
+        }
+        case Type::kStructure: {  // ResourceOrTagArgument.parse over minecraft:worldgen/structure (the cursor: as a biome's)
+            out.flag = r.can_read() && r.peek() == '#';
+            if (out.flag) ++r.at;
+            if (!read_identifier(r, out.text, err)) return false;
+            if (std::vector<u16> members; out.flag ? !tag_members("minecraft:worldgen/structure", out.text, members)
+                                                   : worldgen::find_structure(out.text) == ~0u) {
+                err = error_at(r, Text::translatable(out.flag ? "argument.resource_tag.not_found" : "argument.resource.not_found")
+                                      .arg(out.text)
+                                      .arg("minecraft:worldgen/structure"));
+                return false;
+            }
+            break;
+        }
+        // ResourceArgument.parse over the registries that a `/reload` reads - those of the packs whose names this reads, which
+        // need not be this thread's yet (server/packs/read/functions.cpp) - and over two of the ground's.
+        case Type::kAdvancement:
+        case Type::kRecipe:
+        case Type::kStructureKey:
+        case Type::kTemplatePool: {
+            if (!read_identifier(r, out.text, err)) return false;
+            const packs::Library* const packs = packs_ ? packs_->get() : nullptr;
+            bool there = false;
+            std::string_view registry;
+            if (n.type == Type::kAdvancement) {
+                registry = "minecraft:advancement";
+                proto::Identifier id;
+                there = proto::parse_identifier(out.text, id) &&
+                        advancement::find(packs && packs->advancements ? packs->advancements->tables : advancement::tables(),
+                                          id) != advancement::kNone;
+            } else if (n.type == Type::kRecipe) {  // (one that nobody can learn is there: getLearnableRecipe says that of it)
+                registry = "minecraft:recipe";
+                const item::Recipes& all = packs && packs->recipes ? *packs->recipes : item::recipes();
+                there = static_cast<RecipeNumber>(item::recipe_names(all).find(all, out.text)) != kNoRecipe;
+            } else if (n.type == Type::kStructureKey) {
+                registry = "minecraft:worldgen/structure";
+                there = worldgen::find_structure(out.text) != ~0u;
+            } else {
+                registry = "minecraft:worldgen/template_pool";
+                there = worldgen::find_pool(out.text) != ~0u;
+            }
+            if (!there) {
+                err = error_at(r, Text::translatable("argument.resource.not_found").arg(out.text).arg(registry));
+                return false;
+            }
             break;
         }
         case Type::kComponent: {  // ComponentArgument: a tag, then ComponentSerialization.CODEC over it
@@ -979,21 +1062,26 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(type);
             break;
         }
-        case Type::kTime: {  // TimeArgument.parse: a float, a unit, and the ticks they come to
+        case Type::kTime: {  // TimeArgument.parse: a double, a unit, and the ticks they come to, as a long
             double value = 0;
-            if (!read_double(r, value, err, true)) return false;
+            if (!read_double(r, value, err)) return false;
             const i32 factor = time_unit(read_unquoted(r));
             if (factor == 0) {  // (createWithContext: the cursor stays behind the unit)
                 err = error_at(r, Text::translatable("argument.time.invalid_unit"));
                 return false;
             }
-            const i32 ticks = java_round(static_cast<float>(value) * static_cast<float>(factor));
-            const i32 minimum = n.bounded_min ? static_cast<i32>(n.min) : 0;
-            if (ticks < minimum) {
-                err = error_at(r, Text::translatable("argument.time.tick_count_too_low").arg(minimum).arg(ticks));
+            const i64 ticks = java_round(value * static_cast<double>(factor));
+            const i32 least = n.bounded_min ? static_cast<i32>(n.min) : 0,
+                      most = n.bounded_max ? static_cast<i32>(n.max) : INT32_MAX;
+            if (ticks < least || ticks > most) {
+                const bool low = ticks < least;
+                err =
+                    error_at(r, Text::translatable(low ? "argument.time.tick_count_too_low" : "argument.time.tick_count_too_high")
+                                    .arg(low ? least : most)
+                                    .arg_long(ticks));
                 return false;
             }
-            out.integer = ticks;
+            out.integer = static_cast<i32>(ticks);
             break;
         }
         case Type::kClock:
@@ -1013,10 +1101,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         case Type::kAttributeModifier:
         case Type::kStopwatch:
         case Type::kBossBar:
-        case Type::kStructureKey:
-        case Type::kTemplatePool:
         case Type::kTemplate:
-        case Type::kRecipe:  // ResourceKeyArgument.parse: "Identifier.read(reader)"
         case Type::kTimeMarker: ok = read_identifier(r, out.text, err); break;
         case Type::kAttribute: {  // ResourceArgument.parse over minecraft:attribute
             if (!read_identifier(r, out.text, err)) return false;
@@ -1038,12 +1123,18 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(id);
             break;
         }
-        case Type::kMobEffect: {  // ResourceArgument.parse over minecraft:mob_effect
+        case Type::kEffectOrTag: {  // ResourceOrTagArgument.parse over minecraft:mob_effect (the cursor: as a biome's)
+            out.flag = r.can_read() && r.peek() == '#';
+            if (out.flag) ++r.at;
             if (!read_identifier(r, out.text, err)) return false;
             u32 id = 0;
-            while (id < proto::gen::effect::kCount && proto::gen::effect::kInfo[id].name != out.text) ++id;
-            if (id == proto::gen::effect::kCount) {
-                err = error_at(r, Text::translatable("argument.resource.not_found").arg(out.text).arg("minecraft:mob_effect"));
+            if (!out.flag)
+                while (id < proto::gen::effect::kCount && proto::gen::effect::kInfo[id].name != out.text) ++id;
+            if (std::vector<u16> members;
+                out.flag ? !tag_members("minecraft:mob_effect", out.text, members) : id == proto::gen::effect::kCount) {
+                err = error_at(r, Text::translatable(out.flag ? "argument.resource_tag.not_found" : "argument.resource.not_found")
+                                      .arg(out.text)
+                                      .arg("minecraft:mob_effect"));
                 return false;
             }
             out.integer = static_cast<i32>(id);
@@ -1074,17 +1165,11 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             }
             break;
         }
-        case Type::kTests: {  // ResourceSelectorArgument.parse: the error stands behind the pattern
+        case Type::kTests: {  // ResourceSelectorArgument.parse: whether there is one is asked when the line runs
             const u32 from = r.at;
             while (r.can_read() && (allowed_identifier(r.peek()) || r.peek() == '*' || r.peek() == '?')) ++r.at;
             out.text = std::string(r.s.substr(from, r.at - from));
             if (out.text.find(':') == std::string::npos) out.text.insert(0, "minecraft:");
-            const std::span<const TestInstance> all = all_tests();
-            if (std::ranges::none_of(all, [&](const TestInstance& t) { return test_matches(t.id, out.text); })) {
-                err = error_at(
-                    r, Text::translatable("argument.resource_selector.not_found").arg(out.text).arg("minecraft:test_instance"));
-                return false;
-            }
             break;
         }
         case Type::kHeightmap: {  // StringRepresentableArgument.parse: the error stands behind the word
@@ -1235,7 +1320,8 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
             at = word_end;  // LiteralCommandNode.parse: the word, then a space or the end
         } else {
             step.has_value = true;
-            ok = parse_argument(n, line, at, level, step.value, err);
+            ok = parse_argument(n, line, at, level, step.value, err) &&
+                 (!so_far.loot || validated(n, step.value, *so_far.loot, err));
         }
         if (ok && at < line.size() && line[at] != ' ') {
             err = {Text::translatable("command.expected.separator"), static_cast<i32>(at)};
@@ -1303,6 +1389,7 @@ void Registry::read_on(std::string_view line, u8 level, Reading& r) const {
             return;
         }
         Reading begin, next;
+        begin.loot = r.loot;
         begin.cursor = r.cursor;
         begin.steps.reserve(4);
         parse_nodes(from, line, r.cursor, level, std::move(begin), next);
@@ -1316,7 +1403,9 @@ void Registry::read_on(std::string_view line, u8 level, Reading& r) const {
 }
 
 void Registry::parse(std::string_view line, u8 level, Parsed& out) const {
+    LootLine loot;
     Reading start, got;
+    start.loot = &loot;
     start.steps.reserve(8);  // (a list that grows moves what it has, and a step is eight hundred bytes)
     parse_nodes(0, line, 0, level, std::move(start), got);
     read_on(line, level, got);
@@ -1518,7 +1607,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kSwizzle: p = put_varint(p, argument::kSwizzle); break;
                 case Type::kHeightmap: p = put_varint(p, argument::kHeightmap); break;
                 case Type::kUuid: p = put_varint(p, argument::kUuid); break;
-                case Type::kMobEffect: p = put_str(put_varint(p, argument::kResource), "minecraft:mob_effect"); break;
+                case Type::kEffectOrTag: p = put_str(put_varint(p, argument::kResourceOrTag), "minecraft:mob_effect"); break;
                 case Type::kStructure:
                     p = put_str(put_varint(p, argument::kResourceOrTag), "minecraft:worldgen/structure");
                     break;
@@ -1688,7 +1777,11 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
         } else if (n.type == Type::kDamageType) {
             entries_of(proto::reg::damage_type::kRegistry);
-        } else if (n.type == Type::kMobEffect) {
+        } else if (n.type == Type::kEffectOrTag) {  // (a client knows them and their tags by itself, and does not ask)
+            if (typed.empty() || typed.starts_with('#'))
+                each_tag("minecraft:mob_effect", [&](std::string_view tag) {
+                    if (suggests_resource(typed.substr(typed.empty() ? 0 : 1), tag)) offer(start, "#" + std::string(tag));
+                });
             for (const proto::gen::effect::Info& info : proto::gen::effect::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
         } else if (n.type == Type::kEnchantment) {

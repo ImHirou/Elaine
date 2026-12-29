@@ -111,15 +111,19 @@ Game::Used Game::use_bucket(u32 pi, const ItemStack& held, u32 hand) {
     if (!taken) return Used::kPass;
     award_stat(pi, stat::used(item));
     // getPickupSound, as Player.playSound: where the player is, to everyone else.
-    play_sound(taken == fluid::kBucket[fluid::kLava]   ? gen::sound::kItemBucketFillLava
-               : taken == gen::item::kPowderSnowBucket ? gen::sound::kItemBucketFillPowderSnow
-                                                       : gen::sound::kItemBucketFill,
-               cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+    play_sound(bucket_filled_sound(taken), cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
     game_event(events::kFluidPickup, pos, pi);
     ItemStack full;
     filled_result(pi, hand, ItemStack(taken, 1), true, &full);
     Criteria::filled_bucket(*this, pi, full);  // ("taken", which is nothing any more where it went into the inventory)
     return Used::kSuccess;
+}
+
+// BucketPickup.getPickupSound, by the bucket that pickup_block has given.
+u32 Game::bucket_filled_sound(u32 taken) {
+    return taken == fluid::kBucket[fluid::kLava]   ? gen::sound::kItemBucketFillLava
+           : taken == gen::item::kPowderSnowBucket ? gen::sound::kItemBucketFillPowderSnow
+                                                   : gen::sound::kItemBucketFill;
 }
 
 // BucketItem.emptyContents: the fluid into the block at `pos` - if that is air, or gives way to
@@ -158,20 +162,21 @@ bool Game::empty_bucket(u32 pi, u32 content, BlockPos pos, const world::ClipHit*
         return true;
     };
     if (water_evaporates(pos) && content == fluid::kWater) {
-        // Where water does not last it is gone with a hiss (and smoke, which nothing here makes).
+        // Where water does not last it is gone with a hiss (and smoke, which nothing here makes) - but not outside the world.
+        if (pos.y < world_.min_y() || pos.y > world_.max_y()) return false;  // Level.isInValidBounds
         play_sound(gen::sound::kBlockFireExtinguish, cb::Sound::kSourceBlocks, x, y, z, 0.5f,
                    2.6f + (random_float() - random_float()) * 0.8f, pi);
         return true;
     }
     if (container && content == fluid::kWater) {
         place_liquid(pos, state,
-                     fluid_rules(fluid::kWaterFamily).source(false));  // (true whether it took any or was wet already)
+                     fluid_rules(fluid::kWaterFamily).source());  // (true whether it took any or was wet already)
         return emptied();
     }
     // What gives way and is no liquid breaks, with its drops (Level.destroyBlock) - then the source.
     if (may_replace && !(facts & st::kIsLiquid)) break_block(pos, true);
     // content.defaultFluidState().createLegacyBlock(): the fluid's block, a source
-    const BlockState source = world::fluid_block(fluid_rules(world::fluid::kFamily[content]).source(false));
+    const BlockState source = world::fluid_block(fluid_rules(world::fluid::kFamily[content]).source());
     if (set_block(pos, source) || world::fluid_source(world::fluid_of(state))) return emptied();
     return false;
 }

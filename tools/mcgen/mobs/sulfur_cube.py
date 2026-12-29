@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+import gen_boots
 from mcgen import die
 from mobs.cubes import CUBEMOB, SHARED_GOALS
 
@@ -60,6 +61,8 @@ CLASSES = {
             # its fuse
             "getFuse": "ported", "setFuse": "ported", "isPrimed": "ported", "canExplode": "ported", "tick": "ported",
             "tickFuse": "ported", "primeWhenOnPoweredPosition": "ported", "primeTime": "ported",
+            # what its block's archetype does by where it is
+            "onChangedBlock": "ported", "getContext": "ported",
             # a hand on it, and a bucket
             "mobInteract": "ported", "playEatingSound": "ported", "canBePickedUpWithBucket": "elsewhere", "getPickupSound": "elsewhere",
             "getBucketItemStack": "elsewhere", "saveToBucketTag": "elsewhere", "loadFromBucketTag": "elsewhere",
@@ -79,37 +82,38 @@ GOALS = {
     "SulfurCube$SulfurCubeTemptGoal": {
         "flags": "LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
         "digest": {CUBE + "$SulfurCubeTemptGoal": "0aad388f3acb", "TemptGoal$ForNonPathfinders": "7c178ded4f53",
-                   "TemptGoal": "bab68a313cec"}},
+                   "TemptGoal": "8b2439438006"}},
     "SulfurCube$SulfurCubeSearchForItemsGoal": {
         "flags": "LOOK", "declares": {"canUse", "tick"},
         "digest": {CUBE + "$SulfurCubeSearchForItemsGoal": "bc6de904822c"}},
 }
 
 HELD = {
-    CUBE: "d34a63476173",
-    CUBE + "$SulfurCubeLookControl": "836485da20e6",
+    CUBE: "8d14fafc19e2",
+    CUBE + "$SulfurCubeLookControl": "a52e5c59a55f",
     CUBE + "$SulfurCubeMobMoveControl": "b28229c17730",
-    ENTITY + "SulfurCubeArchetype": "3c8db38aa9c5",
+    ENTITY + "SulfurCubeArchetype": "14736578e717",
     ENTITY + "SulfurCubeArchetype$AttributeEntry": "494fae83ec0e",
     ENTITY + "SulfurCubeArchetype$ContactDamage": "57a803253b04",
     ENTITY + "SulfurCubeArchetype$ExplosionData": "46ac74ee3944",
     ENTITY + "SulfurCubeArchetype$KnockbackModifiers": "a3765bb4cc21",
-    ENTITY + "SulfurCubeArchetype$SoundSettings": "66fb9bc4362a",
+    ENTITY + "SulfurCubeArchetype$SoundSettings": "cbf0f9c31836",
     "net.minecraft.world.entity.item.PrimedTnt$1": "a63de9cdc96e",      # (USED_PORTAL_DAMAGE_CALCULATOR: world::BlastRule::kSparesPortals)
-    "net.minecraft.core.dispenser.FlintAndSteelDispenseItemBehavior": "8d8f5b55aac2",
-    "net.minecraft.core.dispenser.SulfurCubeBlockDispenseItemBehavior": "f939a15276a1",
+    "net.minecraft.core.dispenser.IgniteDispenseBehavior": "b9f5a5a3ab1d",
+    "net.minecraft.core.dispenser.EquipSulfurCubeDispenseBehavior": "c2519f78a362",
 }
 
 OPERATIONS = {"add_value": 0, "add_multiplied_base": 1, "add_multiplied_total": 2}      # AttributeModifier.Operation
 
 
 def emit(j) -> str:
-    """kArchetypes, kGiven, kTouches and kSwallowed. An item is of one archetype at the most in the jar; what several of them make
+    """kArchetypes, kGiven, kTouches, kPlaces and kSwallowed. An item is of one archetype at the most in the jar; what several of them make
     of one cube (SulfurCube.matchingArchetypes gives all) is a row of its own, which a data pack's reader makes
     (server/packs/read/archetypes.cpp)."""
     names = j.data.entries("sulfur_cube_archetype")
     attributes = {n: e["protocol_id"] for n, e in j.static_regs["minecraft:attribute"]["entries"].items()}
     damage_types = j.data.entries("damage_type")
+    events = {n: e["protocol_id"] for n, e in j.static_regs["minecraft:game_event"]["entries"].items()}
     where = "tools/mcgen/mobs/sulfur_cube.py: "
 
     def sound(name: str) -> int:
@@ -119,8 +123,9 @@ def emit(j) -> str:
 
     given: list[str] = []
     touches: list[str] = []
+    places: list[str] = []
     # (The first is of no block, and of one that is of none: DEFAULT_KNOCKBACK_MODIFIERS, DEFAULT_SOUND_SETTINGS.)
-    rows = [f"    {{0, 0, 0, 0, false, false, 0, 0, {j.cfloat32(0.33)}, {j.cfloat32(0.06)}, "
+    rows = [f"    {{0, 0, 0, 0, 0, 0, false, false, 0, 0, {j.cfloat32(0.33)}, {j.cfloat32(0.06)}, "
             f"{sound('minecraft:entity.sulfur_cube.regular.hit')}, {sound('minecraft:entity.sulfur_cube.regular.push')}, "
             f"{j.cfloat32(0.2)}, {j.cfloat32(0.5)}}},  // nothing\n"]
     of_item: dict[int, int] = {}
@@ -128,7 +133,8 @@ def emit(j) -> str:
         short = name.split(":", 1)[1]
         it = json.loads(j.data.zip.read(f"data/minecraft/sulfur_cube_archetype/{short}.json"))
         if not {"items", "attribute_modifiers", "knockback_modifiers", "sound_settings"} <= set(it) or \
-                set(it) - {"items", "attribute_modifiers", "knockback_modifiers", "sound_settings", "buoyant", "explosion", "contact_damage"}:
+                set(it) - {"items", "attribute_modifiers", "knockback_modifiers", "sound_settings", "buoyant", "explosion", "contact_damage",
+                          "location_based_effects"}:
             die(where + f"{name} says {sorted(it)}")
         first = len(given)
         for m in it["attribute_modifiers"]:
@@ -140,9 +146,18 @@ def emit(j) -> str:
         if touch:
             touches.append(f"    {{{damage_types.index(touch['damage_type'])}, {str(touch['attribute_to_source']).lower()}, "
                            f"kAlways, {{{j.cfloat32(float(touch['amount']))}}}}},  // {short}\n")
+        goes = len(places)
+        for effect in it.get("location_based_effects", []):
+            said = where + f"{name}, location_based_effects"
+            if effect["effect"]["type"] != "minecraft:replace_disk" or not isinstance(effect["effect"]["radius"], (int, float)):
+                die(f"{said}: {effect} - a disk of ice alone, as wide as a number says, has code here (server/mobs/mob_sulfur_cube.cpp)")
+            offset, state, event = gen_boots.ice_disk(effect, said, j.game["blocks"], events)
+            places.append(f"    {{{i - 1}, true, {j.cfloat32(float(effect['effect']['radius']))}, "
+                          f"{{{', '.join(map(str, offset))}}}, {state}, {event}}},  // {short}\n")
         knock, heard = it["knockback_modifiers"], it["sound_settings"]
         rows.append(
-            f"    {{{first if len(given) > first else 0}, {burns if touch else 0}, {len(given) - first}, {int(bool(touch))}, "
+            f"    {{{first if len(given) > first else 0}, {burns if touch else 0}, {goes if len(places) > goes else 0}, "
+            f"{len(given) - first}, {int(bool(touch))}, {len(places) - goes}, "
             f"{str(it.get('buoyant', False)).lower()}, {str(bool(blast and blast['causes_fire'])).lower()}, "
             f"{blast['fuse'] if blast else 0}, {blast['power'] if blast else 0}, "
             f"{j.cfloat32(knock['horizontal_power'])}, {j.cfloat32(knock['vertical_power'])}, "
@@ -176,10 +191,23 @@ struct Touch {{
 }};
 inline constexpr Touch kTouches[] = {{
 {''.join(touches)}}};
+// SulfurCubeArchetype.locationBasedEffects, of all of them: which archetype has any, by the registry's number. Those of the jar's are
+// disks of ice, under one that stands on the ground and rides nothing (gen_boots.ice_disk): how wide, where from its feet, of what,
+// and the GameEvent. What a data pack's do is no row: it is run as what an enchantment does (packs::EnchantmentEffects::cubes).
+struct Place {{
+    unsigned short archetype;
+    bool disk;
+    float radius;
+    signed char offset[3];
+    unsigned short state;
+    unsigned char event;
+}};
+inline constexpr Place kPlaces[] = {{
+{''.join(places)}}};
 // SulfurCubeArchetype: what a block makes of the cube that has swallowed it.
 struct Archetype {{
-    unsigned given, touch;     // of kGiven: attribute_modifiers; of kTouches: contact_damage
-    unsigned short given_count, touch_count;
+    unsigned given, touch, place;  // of kGiven: attribute_modifiers; of kTouches: contact_damage; of kPlaces: location_based_effects
+    unsigned short given_count, touch_count, place_count;
     bool buoyant;
     bool causes_fire;          // explosion: ExplosionData
     int fuse, power;           // ...fuse - 0: it does not go off

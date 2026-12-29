@@ -2,7 +2,7 @@
 // Commands: who may run them, what running one means here, and the server's own - written
 // against the same registration a plugin will use (server/commands/command.hpp).
 //
-// The rules are vanilla's, read from the 26.3 jar; each function names what it follows:
+// The rules are vanilla's, read from the 26.4 jar; each function names what it follows:
 //   Commands (performCommand, finishParsing, sendCommands), CommandSourceStack (sendSuccess,
 //   sendFailure, broadcastToAdmins), ServerGamePacketListenerImpl (handleChatCommand,
 //   tryHandleChat, detectRateSpam), PlayerList (op, deop, sendPlayerPermissionLevel),
@@ -872,8 +872,9 @@ void Game::look_at(u32 row, double x, double y, double z, bool from_eyes, u32 at
     ents_.yaw[row] = yaw;
     set_head_yaw(row, ents_.yaw[row]);
     // LivingEntity.lookAt: "yBodyRot = yHeadRot" - its body with its head, which goes back to where the body is turned
-    // (LookControl): it is what holds a mob to the place. (What only turns it - a rotation - leaves its body.)
-    if (ai::Mind* m = mind_of(ents_.slot[row])) m->body_yaw = ents_.head_yaw[row];
+    // (LookControl): it is what holds a mob to the place. (What only turns it - a rotation - leaves its body.) Its own look has
+    // no say in the tick that comes (LookAt.perform: Mob.disableLookControlThisTick).
+    if (ai::Mind* m = mind_of(ents_.slot[row])) m->body_yaw = ents_.head_yaw[row], m->bits |= ai::kLookHeld;
     if (row >= players_.size()) return;
     if (at_slot == kNone)
         send(row, cb::PlayerLookAt{from_eyes, x, y, z});
@@ -895,6 +896,7 @@ void Game::force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch
         set_head_yaw(row, y);
     }
     ents_.pitch[row] = std::clamp(std::fmod(x, 360.0f), -90.0f, 90.0f);
+    if (ai::Mind* m = mind_of(ents_.slot[row])) m->bits |= ai::kLookHeld;  // Mob.forceSetRotation: disableLookControlThisTick
     if (row < players_.size()) send(row, cb::PlayerRotation{yaw, relative_yaw, pitch, relative_pitch});
 }
 
@@ -1247,9 +1249,10 @@ void Game::remove_entity(u32 slot, bool leaves, bool killed) {
     if (UNLIKELY(!raids_.empty())) raider_gone(ents_.by_slot(slot));  // (what its raid counts it as until it next looks)
     unride(ents_.by_slot(slot), leaves);                              // setRemoved: it gets off, and whoever sits on it does
     if (UNLIKELY(holds_.find(slot) != nullptr)) {
-        // AbstractChestBoat, AbstractMinecartContainer.remove: "if (reason.shouldDestroy()) Containers.dropContents(level(),
-        // this, this)", ahead of anything else of it. (What a horse carries falls when it dies.)
-        if (!leaves && entity::is_hull(ents_.type[ents_.by_slot(slot)])) drop_hold(slot);
+        // AbstractChestBoat, AbstractMinecartContainer.remove, chestVehicleRemoved: "if (reason.shouldDestroy() &&
+        // getGameRules().get(ENTITY_DROPS)) Containers.dropContents(serverLevel, entity, this)", ahead of anything else of it.
+        // (What a horse carries falls when it dies.)
+        if (!leaves && entity_drops_ && entity::is_hull(ents_.type[ents_.by_slot(slot)])) drop_hold(slot);
         hold_gone(slot);
     }
     // AbstractBoat.remove, behind that: "if (reason.shouldDestroy() && isLeashed()) dropLeash()". (A mob has no such thing: its
@@ -1989,13 +1992,8 @@ struct Game::Commands {
         const i32 count = in.integer("count", 1);
         // ItemInput.createItemStack(1): the item with the components that were spelled out.
         const ItemStack& prototype = in.value("item")->item.stack;
-        // ItemStack.validateStrict (validateComponents).
-        if (prototype.damageable_and_stackable())
-            return in.fail(tr("arguments.item.malformed").arg("Item cannot be both damageable and stackable"));
-        if (u32 held, most; !item::contained_sizes_fit(prototype, held, most))
-            return in.fail(tr("arguments.item.malformed")
-                               .arg("Item stack with count of " + std::to_string(held) +
-                                    " was larger than maximum: " + std::to_string(most)));
+        if (std::string why; !prototype.empty() && !item::valid_stack(prototype, &why))
+            return in.fail(tr("arguments.item.malformed").arg(why));
         // An empty stack (air) reports the default size, as ItemStack.getMaxStackSize does.
         const i32 max_stack = prototype.empty() ? 64 : static_cast<i32>(prototype.max_stack());
         if (count > max_stack * kGiveMaxStacks)
@@ -2200,9 +2198,9 @@ struct Game::Commands {
 
     // ---- /effect clear [<targets> [<effect>]]
     // ---- /effect give <targets> <effect> [<seconds> | infinite] [<amplifier>] [<hideParticles>]
-    // EffectCommands. What is told is CommandResponseTracker's count of the targets something
-    // changed for (NON_ZERO): one of them by its name, more by their number, none an error; what
-    // does not live is not counted at all.
+    // EffectCommands, of one effect or of a tag of them. What is told is how many effects came or went, and
+    // CommandResponseTracker's count of the targets that is so of (NON_ZERO): one of them by its name, more by their number.
+    // Of all effects at once (`clear` without one) it is that count alone.
     struct Tracked {
         u32 changed = 0;
         Text only;
@@ -2211,19 +2209,32 @@ struct Game::Commands {
         if (!changed) return;
         if (++t.changed == 1) t.only = g.display_name(row);
     }
-    static i32 effect_feedback(Invocation& in, const Tracked& t, std::string_view key, const Text* effect, const i32* seconds) {
+    // getMobEffect, iterableResult: the one that is named, or those of the tag, in its order - which may be none.
+    static std::vector<u16> effects_named(const cmd::Value& v) {
+        std::vector<u16> out;
+        if (v.flag)
+            cmd::tag_members("minecraft:mob_effect", v.text, out);
+        else
+            out.push_back(static_cast<u16>(v.integer));
+        return out;
+    }
+    // `sum`: how many effects came or went, over all of them; that none did for anybody is an error, which names the one target
+    // there was, whatever it is, or says how many (ANY) - `asked`: how many effects it was about, which `give` says there.
+    static i32 effect_feedback(Invocation& in, const std::vector<u32>& slots, const Tracked& t, i32 sum, std::string_view key,
+                               const i32* asked) {
         const std::string k(key);
-        const auto told = [&](const char* which, auto&& whom) {
-            Text message = tr(k + which);
-            if (effect) message.arg(*effect);
-            message.arg(whom);
-            if (seconds) message.arg(*seconds);
-            return message;
-        };
-        if (!in.heard()) return feedback(in, t.changed, {}, [](u32) { return Text(); }, &kNoEntity);
-        const Text failed = tr(k + ".failed");
-        return feedback(
-            in, t.changed, told(".success.single", t.only), [&](u32 all) { return told(".success.multiple", all); }, &failed);
+        Text first;
+        const u32 all = sum == 0 ? given(in, "targets", slots, &first) : 0;
+        Text failed;
+        if (all != 0) {
+            failed = tr(k + (all == 1 ? ".failed.single" : ".failed.multiple"));
+            if (asked) failed.arg(*asked);
+            all == 1 ? failed.arg(std::move(first)) : failed.arg(all);
+        }
+        feedback(
+            in, t.changed, tr(k + ".success.single").arg(sum).arg(t.only),
+            [&](u32 of, i32 n) { return tr(k + ".success.multiple").arg(n).arg(of); }, &failed, sum);
+        return in.failed ? 0 : sum;
     }
     static i32 effect_clear(Invocation& in) {
         Game& g = in.game;
@@ -2235,38 +2246,53 @@ struct Game::Commands {
             if (!self(in, slots[0])) return 0;
         }
         Tracked t;
-        if (!in.value("effect")) {  // (the argument: the command itself is a literal of that name)
+        const cmd::Value* const named = in.value("effect");  // (the argument: the command itself is a literal of that name)
+        if (!named) {
             for (const u32 slot : slots)
                 if (const u32 row = g.ents_.by_slot(slot); row != kNone && g.living(row)) {
                     const bool changed = g.remove_all_effects(row);
                     track(g, t, g.ents_.by_slot(slot), changed);
                 }
-            return effect_feedback(in, t, "commands.effect.clear.everything", nullptr, nullptr);
+            const std::string k = "commands.effect.clear.everything";
+            if (!in.heard()) return feedback(in, t.changed, {}, [](u32) { return Text(); }, &kNoEntity);
+            const Text failed = tr(k + ".failed");
+            return feedback(
+                in, t.changed, tr(k + ".success.single").arg(t.only),
+                [&](u32 all) { return tr(k + ".success.multiple").arg(all); }, &failed);
         }
-        const u32 effect = static_cast<u32>(in.integer("effect"));
-        for (const u32 slot : slots)
-            if (const u32 row = g.ents_.by_slot(slot); row != kNone && g.living(row)) {
-                const bool changed = g.remove_effect(row, effect);
-                track(g, t, g.ents_.by_slot(slot), changed);
+        const std::vector<u16> effects = effects_named(*named);
+        if (effects.empty()) return in.fail(tr("commands.effect.no_effects"));
+        i32 sum = 0;
+        for (const u32 slot : slots) {
+            i32 removed = 0;
+            for (const u16 effect : effects) {  // (asked for again each time: what one takes away may take somebody along)
+                const u32 row = g.ents_.by_slot(slot);
+                if (row == kNone || !g.living(row)) break;
+                removed += g.remove_effect(row, effect);
             }
-        const Text name = tr(gen::effect::kInfo[effect].description_id);
-        return effect_feedback(in, t, "commands.effect.clear.specific", &name, nullptr);
+            sum = java_add(sum, removed);
+            if (removed != 0) track(g, t, g.ents_.by_slot(slot), true);
+        }
+        if (!in.heard()) {
+            feedback(in, t.changed, {}, [](u32) { return Text(); }, &kNoEntity, sum);
+            return in.failed ? 0 : sum;
+        }
+        return effect_feedback(in, slots, t, sum, "commands.effect.clear.specific", nullptr);
     }
     static i32 effect_give(Invocation& in) {
         Game& g = in.game;
         std::vector<u32> slots;
         if (!entities(in, "targets", slots)) return 0;
-        const u32 effect = static_cast<u32>(in.integer("effect"));
-        const gen::effect::Info& info = gen::effect::kInfo[effect];
+        const std::vector<u16> effects = effects_named(*in.value("effect"));
+        if (effects.empty()) return in.fail(tr("commands.effect.no_effects"));
         // computeDurationInTicks: an instant effect lasts as many ticks as it was given seconds -
         // one, where it was given none - anything else twenty a second, thirty seconds, or for ever.
-        i32 duration;
-        if (in.has("seconds") || in.has("infinite")) {
-            const i32 seconds = in.has("infinite") ? -1 : static_cast<i32>(in.integer("seconds"));
-            duration = info.instantaneous || seconds == -1 ? seconds : seconds * 20;
-        } else {
-            duration = info.instantaneous ? 1 : 600;
-        }
+        const auto duration = [&](u32 effect) {
+            const bool instant = gen::effect::kInfo[effect].instantaneous;
+            if (!in.has("seconds") && !in.has("infinite")) return instant ? 1 : 600;
+            const i32 seconds = in.has("infinite") ? -1 : in.integer("seconds");
+            return instant || seconds == -1 ? seconds : seconds * 20;
+        };
         const u32 amplifier = in.has("amplifier") ? static_cast<u32>(in.integer("amplifier")) : 0;
         const cmd::Value* hide = in.value("hideParticles");
         // "new MobEffectInstance(effect, duration, amplifier, false, particles)": the icon goes with the particles.
@@ -2274,15 +2300,23 @@ struct Game::Commands {
         const u32 source = g.entity_of(in.source);
         const u32 by = source == kNone ? kNone : g.ents_.slot[source];
         Tracked t;
-        for (const u32 slot : slots)
-            if (const u32 row = g.ents_.by_slot(slot); row != kNone && g.living(row)) {
-                const bool changed =
-                    g.add_effect(row, {duration, static_cast<u8>(effect), static_cast<u8>(amplifier), flags}, by);
-                track(g, t, g.ents_.by_slot(slot), changed);
+        i32 sum = 0;
+        for (const u32 slot : slots) {
+            i32 added = 0;
+            for (const u16 effect : effects) {
+                const u32 row = g.ents_.by_slot(slot);
+                if (row == kNone || !g.living(row)) break;
+                added += g.add_effect(row, {duration(effect), static_cast<u8>(effect), static_cast<u8>(amplifier), flags}, by);
             }
-        const Text name = tr(info.description_id);
-        const i32 seconds = duration / 20;
-        return effect_feedback(in, t, "commands.effect.give", &name, &seconds);
+            sum = java_add(sum, added);
+            if (added != 0) track(g, t, g.ents_.by_slot(slot), true);
+        }
+        if (!in.heard()) {
+            feedback(in, t.changed, {}, [](u32) { return Text(); }, &kNoEntity, sum);
+            return in.failed ? 0 : sum;
+        }
+        const i32 asked = static_cast<i32>(effects.size());
+        return effect_feedback(in, slots, t, sum, "commands.effect.give", &asked);
     }
 
     // ---- /damage <target> <amount> [<damageType> [at <location> | by <entity> [from <cause>]]]
@@ -2665,7 +2699,7 @@ struct Game::Commands {
         return 1;
     }
     static i32 tick_sprint_stop(Invocation& in) {
-        if (!in.game.stop_sprinting()) return in.fail(tr("commands.tick.sprint.stop.fail"));
+        if (!in.game.stop_sprinting(in)) return in.fail(tr("commands.tick.sprint.stop.fail"));
         in.success(tr("commands.tick.sprint.stop.success"));
         return 1;
     }
@@ -2673,7 +2707,7 @@ struct Game::Commands {
         Game& g = in.game;
         const bool freeze = in.has("freeze");
         if (freeze) {
-            if (g.rate_.sprinting()) g.stop_sprinting();
+            if (g.rate_.sprinting()) g.stop_sprinting(in);
             if (g.rate_.stepping_forward()) g.stop_stepping();
         }
         g.set_frozen(freeze);
@@ -2730,7 +2764,7 @@ struct Game::Commands {
     // ---- /item (replace|fill|override) (entity <target>|block <target>) <slots> from (entity <source>|block <source>)
     //      <sourceSlots> [<modifier>], ... with <item> [<count>]; /item modify (entity <target>|block <target>) <slots>
     //      <modifier>
-    // ItemCommands, EntityItemAccessor and BlockItemAccessor (26.3): `replace` puts each stack in once, `fill` begins again when
+    // ItemCommands, EntityItemAccessor and BlockItemAccessor (26.4): `replace` puts each stack in once, `fill` begins again when
     // they are used up, `override` empties the slots there are no more stacks for. Whose slots, and what setting one does, is
     // Game::Slots; which slots an argument means is SlotCollection.
     //
@@ -2813,7 +2847,7 @@ struct Game::Commands {
             if (asked.ctx.spent()) return item_spent(in);
             if (Tables::wait_for_maps(in, asked)) return false;
         }
-        if (out.empty())
+        if (out.empty() && !in.has("override"))  // (requireNonEmptySlotSource: `override` puts nothing everywhere, then)
             return in.fail(where.text.empty() ? tr("commands.item.source.no_such_slot.unnamed")
                                               : tr("commands.item.source.no_such_slot").arg(where.text));
         return true;
@@ -2825,12 +2859,8 @@ struct Game::Commands {
         const i32 most = prototype.empty() ? 64 : static_cast<i32>(prototype.max_stack());
         if (count > most)
             return in.fail(tr("arguments.item.overstacked").arg(world::item_name(in.value("item")->item.item)).arg(most));
-        if (prototype.damageable_and_stackable())
-            return in.fail(tr("arguments.item.malformed").arg("Item cannot be both damageable and stackable"));
-        if (u32 held, max; !item::contained_sizes_fit(prototype, held, max))
-            return in.fail(tr("arguments.item.malformed")
-                               .arg("Item stack with count of " + std::to_string(held) +
-                                    " was larger than maximum: " + std::to_string(max)));
+        if (std::string why; !prototype.empty() && !item::valid_stack(prototype, &why))
+            return in.fail(tr("arguments.item.malformed").arg(why));
         out = prototype.with_count(static_cast<u32>(count));
         return true;
     }
@@ -2874,8 +2904,7 @@ struct Game::Commands {
             }
             Tables::Asked dry(g, Tables::kTheLine);
             Tables::source_of(dry, in.source);
-            for (const ItemStack& s : all)
-                if (!s.empty()) modified(*in.value("modifier")->modifier, s, dry.ctx);
+            for (const ItemStack& s : all) modified(*in.value("modifier")->modifier, s, dry.ctx);
             if (dry.ctx.spent()) return item_spent(in);
             if (Tables::wait_for_maps(in, dry)) return 0;
             if (work) work->left += whole - whole / 2;
@@ -3199,8 +3228,9 @@ struct Game::Commands {
         const cmd::Value* const named = in.value("advancement");  // (none: everything)
         const cmd::Value* const of_it = in.value("criterion");
         if (named) {
-            const u32 a = advancement::find(named->text);  // ResourceKeyArgument.getAdvancement
-            if (a == advancement::kNone) return in.fail(tr("advancement.advancementNotFound").arg(named->text));
+            const u32 a = advancement::find(named->text);  // ResourceArgument.getAdvancement
+            if (a == advancement::kNone)                   // (it was there as the line was read)
+                return in.fail(tr("argument.resource.not_found").arg(named->text).arg("minecraft:advancement"));
             if (of_it && (criterion = advancement::criterion(a, of_it->text)) == advancement::kNone)
                 return in.fail(tr("commands.advancement.criterionNotFound").arg(advancement::name(a)).arg(of_it->text));
             const bool through = in.has("through");
@@ -3356,9 +3386,10 @@ struct Game::Commands {
         RecipeNumber one = kNoRecipe;
         std::span<const RecipeNumber> recipes = learnable_recipes();
         if (const cmd::Value* named = in.value("recipe")) {  // (the argument: the command is called so as well)
-            // ResourceKeyArgument.getRecipe: "byKey(key).filter(r -> !r.value().isSpecial()).orElseThrow(...)"
+            // ResourceArgument.getLearnableRecipe: one that is special is none ("ERROR_UNKNOWN_RESOURCE.create(...)": no place)
             one = find_recipe(named->text);
-            if (one == kNoRecipe || recipe_special(one)) return in.fail(tr("recipe.notFound").arg(named->text));
+            if (one == kNoRecipe || recipe_special(one))
+                return in.fail(tr("argument.resource.not_found").arg(named->text).arg("minecraft:recipe"));
             recipes = {&one, 1};
         }
         const bool give = in.has("give");
@@ -3749,7 +3780,7 @@ void Game::fill_commands(cmd::Registry& r) {
     r.add("datapack @4create <id:string> <description:component>", cmd::kGamemasters, &Packs::create);
     r.add("debug start", cmd::kAdmins, &Profiling::debug_start);
     r.add("debug stop", cmd::kAdmins, &Profiling::debug_stop);
-    r.end("debug function <name:function>", cmd::kAdmins, cmd::Stage::kTrace);
+    r.end("debug @3function <name:function>", cmd::kAdmins, cmd::Stage::kTrace);  // (DebugCommand asks once more there)
     r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
     r.add("dialog show <targets:players> <dialog:dialog>", cmd::kGamemasters, &C::show);
     r.add("dialog clear <targets:players>", cmd::kGamemasters, &C::show);
@@ -3758,12 +3789,12 @@ void Game::fill_commands(cmd::Registry& r) {
     r.add("difficulty easy", cmd::kGamemasters, &C::difficulty);
     r.add("difficulty normal", cmd::kGamemasters, &C::difficulty);
     r.add("difficulty hard", cmd::kGamemasters, &C::difficulty);
-    r.add("effect clear [<targets:entities> [<effect:mob_effect>]]", cmd::kGamemasters, &C::effect_clear);
+    r.add("effect clear [<targets:entities> [<effect:effect_or_tag>]]", cmd::kGamemasters, &C::effect_clear);
     r.add(
-        "effect give <targets:entities> <effect:mob_effect> [<seconds:int(1,1000000)> [<amplifier:int(0,255)> "
+        "effect give <targets:entities> <effect:effect_or_tag> [<seconds:int(1,1000000)> [<amplifier:int(0,255)> "
         "[<hideParticles:bool>]]]",
         cmd::kGamemasters, &C::effect_give);
-    r.add("effect give <targets:entities> <effect:mob_effect> infinite [<amplifier:int(0,255)> [<hideParticles:bool>]]",
+    r.add("effect give <targets:entities> <effect:effect_or_tag> infinite [<amplifier:int(0,255)> [<hideParticles:bool>]]",
           cmd::kGamemasters, &C::effect_give);
     r.add("me <action:message>", cmd::kAll, &C::me);
     r.add("enchant <targets:entities> <enchantment:enchantment> [<level:int(0)>]", cmd::kGamemasters, &C::enchant);

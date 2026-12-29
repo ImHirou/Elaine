@@ -19,6 +19,7 @@
 #include <tuple>
 #include <vector>
 
+#include "older_bytes.hpp"
 #include "proto/frame.hpp"
 #include "temp_dir.hpp"
 #include "world/chunk_io.hpp"
@@ -171,19 +172,19 @@ TEST(ScheduledTicks, OnePerPositionAndType) {
 TEST(ScheduledTicks, TwoListsOnOneChunk) {
     LevelTicks blocks(kTypes, kMinY, kHeight), fluids(kFluidTickTypes, kMinY, kHeight, &Chunk::fluid_ticks);
     auto c = chunk_at(0, 0), d = chunk_at(1, 0);
-    const u32 flowing = 1, source = 2;  // flowing_water, water: two types (FluidState.is(Fluid) is exact)
+    const u32 lava = world::fluid::kLava, water = world::fluid::kWater;
     blocks.schedule(*c, 3, 70, 3, 5, 10);
-    fluids.schedule(*c, 3, 70, 3, source, 10);
-    fluids.schedule(*c, 3, 70, 3, source, 4);    // dropped, as a block's second tick is
-    fluids.schedule(*c, 3, 70, 3, flowing, 12);  // the same place, the other fluid
-    fluids.schedule(*d, 19, 70, 3, source, 10);
+    fluids.schedule(*c, 3, 70, 3, water, 10);
+    fluids.schedule(*c, 3, 70, 3, water, 4);  // dropped, as a block's second tick is
+    fluids.schedule(*c, 3, 70, 3, lava, 12);  // the same place, the other fluid
+    fluids.schedule(*d, 19, 70, 3, water, 10);
     fluids.schedule(*c, 3, 70, 3, kFluidTickTypes, 10);  // no such fluid
     EXPECT_EQ(blocks.count(), 1u);
     EXPECT_EQ(fluids.count(), 3u);
     EXPECT_TRUE(blocks.has(*c, 3, 70, 3, 5));
-    EXPECT_FALSE(blocks.has(*c, 3, 70, 3, source));
-    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, source));
-    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, flowing));
+    EXPECT_FALSE(blocks.has(*c, 3, 70, 3, water));
+    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, water));
+    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, lava));
     EXPECT_FALSE(fluids.has(*c, 3, 70, 3, 5));
     ASSERT_NE(c->block_ticks, nullptr);
     ASSERT_NE(c->fluid_ticks, nullptr);
@@ -201,8 +202,8 @@ TEST(ScheduledTicks, TwoListsOnOneChunk) {
     fluids.collect(10);
     while (fluids.next(due)) ran.push_back({due.x, due.type});
     fluids.finish();
-    EXPECT_EQ(ran, (std::vector<std::pair<i32, u32>>{{3, source}, {19, source}}));  // by the order of scheduling, across chunks
-    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, flowing));
+    EXPECT_EQ(ran, (std::vector<std::pair<i32, u32>>{{3, water}, {19, water}}));  // by the order of scheduling, across chunks
+    EXPECT_TRUE(fluids.has(*c, 3, 70, 3, lava));
     // A chunk leaves: each list gives up its own.
     fluids.release(*c);
     EXPECT_EQ(c->fluid_ticks, nullptr);
@@ -500,15 +501,13 @@ TEST(ScheduledTicks, AChunkSavedBeforeThereWereTicksIsStillRead) {
     ASSERT_TRUE(load_chunk({}, 2, 3, layout, gen, made, err));
     base::ByteBuf now;
     encode_chunk(made.chunk, {}, now);
-    ASSERT_EQ(now.data[0], 5);
-    // Version 4 is version 5 without its last part - the entities that are to be made when the chunk first
-    // ticks (store_test.cpp) -, version 3 without what else is left to do then, version 2 without the
-    // fluids' ticks before that, and version 1 without the blocks'.
-    std::vector<u8> old(now.data, now.data + now.len - 16), older(now.data, now.data + now.len - 12),
-        before(now.data, now.data + now.len - 8);
-    old[0] = 1;
-    older[0] = 2;
-    before[0] = 3;
+    ASSERT_EQ(now.data[0], 7);
+    // Version 5 is this one without the data version and with one biome for each section (older_files_test.cpp), and version 4 is
+    // version 5 without its last part - the entities that are to be made when the chunk first ticks (store_test.cpp) -, version 3
+    // without what else is left to do then, version 2 without the fluids' ticks before that, and version 1 without the blocks'.
+    std::vector<u8> old = older_bytes::chunk_of_version(1, {now.data, now.len - 16}),
+                    older = older_bytes::chunk_of_version(2, {now.data, now.len - 12}),
+                    before = older_bytes::chunk_of_version(3, {now.data, now.len - 8});
     LoadedChunk from_old, from_older, from_before, from_new;
     ASSERT_TRUE(load_chunk(before, 2, 3, layout, gen, from_before, err)) << err;
     EXPECT_EQ(from_before.chunk.post_process.len, 0u);
@@ -524,7 +523,7 @@ TEST(ScheduledTicks, AChunkSavedBeforeThereWereTicksIsStillRead) {
     LoadedChunk short_one, later_one;
     EXPECT_FALSE(load_chunk(older, 2, 3, layout, gen, short_one, err));
     std::vector<u8> later(now.data, now.data + now.len);
-    later[0] = 6;
+    later[0] = 8;
     EXPECT_FALSE(load_chunk(later, 2, 3, layout, gen, later_one, err));
     // What generation left to do goes with the chunk - section << 12 | x | y << 4 | z << 8, four
     // bytes a block - and marks in a section the chunk does not have, or half a mark, refuse it.

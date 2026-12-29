@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// /test: TestCommand (26.3), but for `export` and what is like it, which that class has where it runs in an IDE alone.
+// /test: TestCommand (26.4), but for `export` and what is like it, which that class has where it runs in an IDE alone.
 #include "server/commands/test.hpp"
 
 #include <algorithm>
@@ -46,7 +46,7 @@ BlockPos on_from(BlockPos p, u32 rotation, i32 by) {  // relative(rotation.rotat
 void Game::Testing::enter(cmd::Registry& r) {
     constexpr cmd::Level kLevel = cmd::kGamemasters;
     const std::string retries = "[<numberOfTimes:int(0)> [<untilFailed:bool>",
-                      info = " [<rotationSteps:int> [<testsPerRow:int>]]";
+                      info = " [<rotationSteps:int(0,3)> [<testsPerRow:int>]]";
     r.add("test run <tests:tests> " + retries + info + "]]", kLevel, &run);
     r.add("test runmultiple <tests:tests> [<amount:int>]", kLevel, &run);
     for (const char* where : {"runthese", "runclosest", "runthat"})
@@ -71,12 +71,14 @@ i32 Game::Testing::threw(Invocation& in, std::string_view what) {
     return in.fail(tr("command.failed").hover_text(Text::literal(what)));
 }
 
-std::vector<const TestInstance*> Game::Testing::selected(const Invocation& in) {
-    std::vector<const TestInstance*> out;
+// ResourceSelectorArgument.getAndLookupSelectedResources. False: there is none, and that is said.
+bool Game::Testing::selected(Invocation& in, std::vector<const TestInstance*>& out) {
     const std::string_view pattern = in.string("tests");
     for (const TestInstance& t : all_tests())
         if (test_matches(t.id, pattern)) out.push_back(&t);
-    return out;
+    if (!out.empty()) return true;
+    in.fail(tr("argument.resource_selector.not_found").arg(pattern).arg("minecraft:test_instance"));
+    return false;
 }
 
 // "finder.findTests().filter(test -> verifyStructureExists(source, test.structure()))", each `times` over. `most`: how many those
@@ -248,7 +250,7 @@ i32 Game::Testing::run(Invocation& in) {
     const bool by_name = in.has("run") || in.has("runmultiple");
     std::vector<const TestInstance*> tests;
     if (by_name) {
-        tests = selected(in);
+        if (!selected(in, tests)) return 0;
     } else if (in.has("runfailed")) {
         const bool required = in.boolean("onlyRequiredTests", false);
         for (const std::string& id : g.shared_.tests().failed())
@@ -274,8 +276,6 @@ i32 Game::Testing::run(Invocation& in) {
     for (const TestInstance* const t : there) {
         u32 dimension = 0;
         if (!dimension_of(in, *t, dimension)) continue;
-        if (steps < 0 || steps > 3)
-            return threw(in, "rotationSteps must be a value from 0-3. Got value " + std::to_string(steps));
         PlannedTest plan;
         plan.test = t, plan.rotation = static_cast<u32>(steps), plan.retries = retries,
         plan.dimension = static_cast<u8>(dimension);
@@ -285,6 +285,9 @@ i32 Game::Testing::run(Invocation& in) {
         in.success(tr("commands.test.no_tests"), false);
         return 0;
     }
+    // What is manual (TestData.manualOnly) is run where nothing else is meant.
+    const auto manual = [](const PlannedTest& p) { return p.test->manual_only; };
+    if (!std::ranges::all_of(all, manual)) std::erase_if(all, manual);
     if (all.size() > kMostTests)
         return in.fail(Text::literal("Those are more tests than one command may run here: " + std::to_string(kMostTests)));
     g.shared_.tests().forget_failed();
@@ -296,7 +299,8 @@ i32 Game::Testing::run(Invocation& in) {
 
 i32 Game::Testing::verify(Invocation& in) {
     Game& g = in.game;
-    const std::vector<const TestInstance*> tests = selected(in);
+    std::vector<const TestInstance*> tests;
+    if (!selected(in, tests)) return 0;
     TestRunner::stop(g);
     const auto run = std::make_shared<TestRun>();
     std::vector<const TestInstance*> there;
@@ -370,12 +374,13 @@ i32 Game::Testing::clear(Invocation& in) {
 
 i32 Game::Testing::locate(Invocation& in) {
     Game& g = in.game;
-    g.command_message(in.source, tr("commands.test.locate.started"));
     struct Asked {
         std::vector<const TestInstance*> tests;
         BlockPos center;
         std::vector<std::pair<BlockPos, u32>> found;  // and which way each faces
-    } ask{selected(in), Land::source_block(in), {}};
+    } ask{{}, Land::source_block(in), {}};
+    if (!selected(in, ask.tests)) return 0;
+    g.command_message(in.source, tr("commands.test.locate.started"));
     std::vector<u32> dimensions;
     i32 count = 0;
     for (const u32 dimension : g.there_) {  // findSelectedTestPositionsAcrossDimensions

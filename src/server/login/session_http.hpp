@@ -7,6 +7,8 @@
 #include <atomic>
 #include <string>
 
+#include "proto/gen/current.hpp"
+
 namespace server::http {
 
 void start();   // once, before any client is opened
@@ -16,6 +18,10 @@ void finish();  // once, after every client is closed
 struct Client;
 Client* open();
 void close(Client* c);
+
+// What goes with every request, as with vanilla's: which version of the game asks (authlib's MinecraftClient.prepareRequest;
+// server.Main hands it "SharedConstants.getCurrentVersion().id()"). Of who asks, and on what machine, nothing is said.
+inline std::string version_header() { return "X-Client-Version: " + std::string(proto::gen::kVersionName); }
 
 // `text` as it stands in a URL's query.
 std::string escape(Client* c, const std::string& text);

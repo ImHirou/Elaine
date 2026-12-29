@@ -5,7 +5,7 @@
 //
 //   Item.use -> Consumable.startConsuming, canConsume, Player.canEat      ->  use_consumable()
 //     (of use_item; and of use_item_on, by BlockItem.useOn where no block is placed: Game::on_use_item_on)
-//   Consumable.onConsume, FoodProperties.onConsume                         ->  consume_it()
+//   Consumable.onConsume, FoodProperties.onConsume                         ->  consume_it(), ate_sound()
 //   ItemStack.applyAfterUseComponentSideEffects (UseRemainder, UseCooldown) ->  after_use(), of whatever was used
 //   LivingEntity.startUsingItem, stopUsingItem, releaseUsingItem           ->  start_using(), stop_using()
 //   LivingEntity.updatingUsingItem, updateUsingItem, ItemStack.onUseTick,
@@ -16,9 +16,9 @@
 //
 // What a client is told is little: who sees the eater its hand state (LivingEntity's flags:
 // using, and which hand) and what it holds once more as it begins; the others the munching,
-// every fourth tick once it is under way; at the end the eater entity event 9, and everyone
-// the last bite and the burp. The crumbs are the clients' own (Level.addParticle does nothing
-// on a server).
+// every fourth tick once it is under way; at the end the eater entity event 9, and the others
+// the last bite and the burp - the eater's own client does all of it by itself. The crumbs are
+// the clients' own (Level.addParticle does nothing on a server).
 //
 // The effects it gives are given when it is eaten (consume_it): what its listeners say - a
 // potion's contents, a stew's effects, an ominous bottle's strength, read off the stack - and then
@@ -197,20 +197,31 @@ void Game::stop_used_before(u32 pi, const Player::Use& used) {
     stop_using(pi);
 }
 
-// Consumable.emitParticlesAndSounds: Entity.playSound - which of a player nobody hears from the
-// server but the others, and of a mob whoever is near, unless it is silent. A bite is loud or not and of a pitch about one, a
-// gulp half as loud. (Consumable.OverrideConsumeSound: a class of mob with a sound of its own for it - ClassHooks::consumes.)
-void Game::use_sound(u32 row, const item::Edible& e, const ItemStack& stack) {
-    const float eat_volume = (random() >> 63) ? 0.5f : 1.0f;                  // "random.nextBoolean() ? 0.5f : 1.0f"
-    const float eat_pitch = 1.0f + 0.2f * (random_float() - random_float());  // random.triangle(1.0f, 0.2f)
-    const float drink_pitch = random_float() * (1.0f - 0.9f) + 0.9f;          // Mth.randomBetween(random, 0.9f, 1.0f)
+// Entity.playSound, of who uses something: of a player nobody hears it from the server but the others (Player.playSound), of a
+// mob whoever is near, unless it is silent. (`sound`: perhaps none.)
+void Game::user_sound(u32 row, const item::Sound& sound, float volume, float pitch) {
     const bool player = row < players_.size();
-    if (!player && silent(row)) return;
+    if (!sound || (!player && silent(row))) return;
+    play_sound(sound, row, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], volume, pitch, player ? row : kNone);
+}
+
+// Consumable.emitParticlesAndSounds: what is used is heard if it says how. A bite is loud or not and of a pitch about one, a gulp
+// half as loud. (LivingEntity.getConsumeSoundOverride: a class of mob with a sound of its own for it - ClassHooks::consumes.)
+void Game::use_sound(u32 row, const item::Edible& e, const ItemStack& stack) {
     item::Sound sound = e.sound;
-    if (!player)
+    if (row >= players_.size())
         if (const auto fn = hooks_of(ents_.type[row]).consumes) sound = item::Sound::of(fn(*this, row, stack));
-    play_sound(sound, row, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], e.drink ? 0.5f : eat_volume,
-               e.drink ? drink_pitch : eat_pitch, player ? row : kNone);
+    if (!sound) return;
+    if (e.drink)
+        return user_sound(row, sound, 0.5f, random_float() * (1.0f - 0.9f) + 0.9f);   // Mth.randomBetween(random, 0.9f, 1.0f)
+    const float volume = (random() >> 63) ? 0.5f : 1.0f;                              // "random.nextBoolean() ? 0.5f : 1.0f"
+    user_sound(row, sound, volume, 1.0f + 0.2f * (random_float() - random_float()));  // random.triangle(1.0f, 0.2f)
+}
+
+// FoodProperties.onConsume, what is heard of it: the bite once more, by the sound the consumable says itself (nobody's own is
+// asked for here).
+void Game::ate_sound(u32 row, const item::Edible& e) {
+    if (e.sound) user_sound(row, e.sound, 1.0f, 1.0f + 0.4f * (random_float() - random_float()));  // random.triangle(1.0f, 0.4f)
 }
 
 // A player's own tick, of what it is using (LivingEntity.updatingUsingItem): behind its base tick, before its body travels.
@@ -319,13 +330,11 @@ void Game::consume_it(u32 pi, const item::Edible& e, const ItemStack& used, u32 
     // nothing of them: empty, but for a bottle of no strength).
     namespace component = gen::component;
     const auto listeners = [&](bool of_the_patch) {
-        // FoodProperties.onConsume: the bite once more, for everyone, and the burp
+        // FoodProperties.onConsume: the bite once more, and the burp
         if (e.food && item::patch_sets(used, component::kFood) == of_the_patch) {
-            const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
-            play_sound(e.sound, pi, cb::Sound::kSourceNeutral, x, y, z, 1.0f, 1.0f + 0.4f * (random_float() - random_float()));
+            ate_sound(pi, e);
             if (LIKELY(has_.hunger)) food_add(p.food, e.nutrition, e.saturation);
-            play_sound(gen::sound::kEntityPlayerBurp, cb::Sound::kSourcePlayers, x, y, z, 0.5f,
-                       random_float() * (1.0f - 0.9f) + 0.9f);
+            user_sound(pi, item::Sound::of(gen::sound::kEntityPlayerBurp), 0.5f, random_float() * (1.0f - 0.9f) + 0.9f);
         }
         if (UNLIKELY(e.potion) && item::patch_sets(used, component::kPotionContents) == of_the_patch) drink_potion(pi, used);
         if (UNLIKELY(e.stew) && item::patch_sets(used, component::kSuspiciousStewEffects) == of_the_patch) {
@@ -414,9 +423,7 @@ void Game::mob_consumed(u32 slot, const ItemStack& used) {
     const item::Edible e = item::edible_of(used);
     namespace component = gen::component;
     const auto listeners = [&](bool of_the_patch) {
-        if (e.food && item::patch_sets(used, component::kFood) == of_the_patch)  // the bite once more, for everyone
-            play_sound(e.sound, row, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
-                       1.0f + 0.4f * (random_float() - random_float()));
+        if (e.food && item::patch_sets(used, component::kFood) == of_the_patch) ate_sound(row, e);  // the bite once more
         if (UNLIKELY(e.potion) && item::patch_sets(used, component::kPotionContents) == of_the_patch) drink_potion(row, used);
         if (UNLIKELY(e.potion) && (row = ents_.by_slot(slot)) == kNone) return;  // (which may have been its end)
         if (UNLIKELY(e.stew) && item::patch_sets(used, component::kSuspiciousStewEffects) == of_the_patch) {
@@ -462,8 +469,9 @@ bool Game::mob_teleports_randomly(u32 slot, float diameter, bool trail) {
         game_event(events::kTeleport, x0, y0, z0, row);
         // "if (user instanceof Fox) { FOX_TELEPORT, NEUTRAL } else { CHORUS_FRUIT_TELEPORT, PLAYERS }"
         const bool fox = ents_.type[row] == gen::entity_type::kFox;
-        play_sound(fox ? gen::sound::kEntityFoxTeleport : gen::sound::kItemChorusFruitTeleport,
-                   fox ? cb::Sound::kSourceNeutral : cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
+        if (!silent(row))
+            play_sound(fox ? gen::sound::kEntityFoxTeleport : gen::sound::kItemChorusFruitTeleport,
+                       fox ? cb::Sound::kSourceNeutral : cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
         if (trail)
             teleport_trail(kLevelEventTeleport, {floor_int(x0), floor_int(y0), floor_int(z0)},
                            {floor_int(xx), floor_int(y), floor_int(zz)});
@@ -487,7 +495,8 @@ bool Game::lands_at(double& x, double& y, double& z, float width, float height) 
         // checkPositionAndTeleport: this one, or none of this try.
         if (UNLIKELY(item::keeps_consumers_off(onto))) return false;
         const world::Aabb box = world::entity_box(x, y, z, width, height);
-        if (!no_collision(box)) return false;
+        if (!no_collision(box) || world::border_meets(world_.border(), x, z, box))
+            return false;                                                        // "level.noCollision(x, z, aabb)"
         for (i32 cy = floor_int(box.min[1]); cy <= floor_int(box.max[1]); ++cy)  // containsAnyLiquid
             for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]); ++cz)
                 for (i32 cx = floor_int(box.min[0]); cx <= floor_int(box.max[0]); ++cx)

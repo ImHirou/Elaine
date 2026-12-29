@@ -61,7 +61,6 @@ struct Work {
     Beard beard;            // ...as a density
     BiomeGrid grid;
     CarvingMask mask;
-    std::vector<u16> biome;  // of the chunk's cells
 
     explicit Work(const NoiseWorld& w)
         : world(w.number()),
@@ -70,8 +69,7 @@ struct Work {
           uncached(w.noises(), false),
           starts(w.noises()),
           column(w.noises()),
-          rings(w.noises()),
-          biome(usize{w.level_sections()} * 64) {}
+          rings(w.noises()) {}
 };
 
 Work& work_for(const NoiseWorld& world) {
@@ -88,18 +86,16 @@ void begin_area(Work& w, const NoiseWorld& world, i32 cx, i32 cz, i32 chunks) {
     if (world.height() > 0) w.carvers.begin(world, w.uncached, cx, cz, chunks);
 }
 
-// A chunk as the `biomes` and `terrain` statuses leave it: its cells' biomes in w.biome, and the
-// terrain.
+// A chunk as the `noise_biomes` and `terrain` statuses leave it: its cells and those around it in w.grid, and the terrain.
 Terrain& make_terrain(Work& w, const NoiseWorld& world, i32 cx, i32 cz, const Beard* beard) {
-    w.columns.grid(w.biomes, cx, cz, w.grid, w.biome.data());
+    w.columns.grid(w.biomes, cx, cz, w.grid, nullptr);
     Terrain& t = w.terrain;
     t.begin(world, cx, cz);
     if (UNLIKELY(world.height() <= 0)) return t;  // ("if (noiseSettings.height() <= 0) return completedFuture(chunk)")
     NoiseChunk chunk(world, w.terrain_sampler, cx, cz, beard, &w.area);
-    fill_from_noise(chunk, t);
-    build_surface(world, chunk, w.grid, t);
-    CarverBiomes carver_biomes{w.uncached, world.generation(), kNoLeaf, world.one_climate() ? &w.grid : nullptr};
-    carve(world, chunk, w.carvers, carver_biomes, w.mask, t);
+    w.mask.begin(world);
+    w.carvers.mark(cx, cz, w.mask);
+    build_terrain(world, chunk, w.grid, &w.mask, t);
     return t;
 }
 
@@ -144,7 +140,7 @@ std::unique_ptr<const NoiseGenerator::Plain> NoiseGenerator::make_plain(const No
                 if (counts >> type & 1) out->height[type] = static_cast<i16>(y + 1);
         }
     }
-    out->ground = {out->column, world.sea_level(), layers ? world.level_min_y() : 0};
+    out->ground = {out->column, world.sea_level()};
     return out;
 }
 
@@ -154,9 +150,8 @@ void NoiseGenerator::plain_base(i32 cx, i32 cz, world::GenChunk& out) const {
     out.sections_count = static_cast<u8>(world_.level_sections());
     out.version = 0, out.decorated = false;
     world::fill_layers({&out.sections[0], out.sections_count}, out.alloc, plain_->column);
-    std::fill_n(out.cells, u32{out.sections_count} * 64, plain_->biome);
     out.biomes_present.clear(std::size(proto::gen::worldgen::kBiomeTemperature));
-    out.biomes_present.set(plain_->biome);
+    out.one_biome(plain_->biome);
     for (u32 type = 0; type < world::heightmap::kCount; ++type) std::fill_n(out.height[type], 256, plain_->height[type]);
     out.marks.clear(), out.block_ticks.clear(), out.fluid_ticks.clear();
     out.block_entities.clear(), out.tags.clear(), out.notes.clear();
@@ -173,7 +168,7 @@ u16 every_state_at(i32 x, i32 z) {
     static const i32 kLong = static_cast<i32>(std::ceil(static_cast<float>(kAll) / static_cast<float>(kWide)));
     if (x <= 0 || z <= 0 || x % 2 == 0 || z % 2 == 0) return world::kAir;
     x /= 2, z /= 2;
-    if (x > kWide || z > kLong) return world::kAir;
+    if (x >= kWide || z >= kLong) return world::kAir;
     const i32 index = x * kWide + z;
     return index < kAll ? static_cast<u16>(index) : u16{world::kAir};
 }
@@ -463,6 +458,21 @@ void NoiseGenerator::locate_biome(BiomeSearch& search) {
     }
 }
 
+void NoiseGenerator::upscale_cells(const u16* cells, i32 min_y, const world::CellsAround* kept, world::Chunk& c,
+                                   world::ChunkArena& arena) {
+    Work& w = work_for(world_);
+    if (kept && kept->known == world::CellsAround::kRing) {
+        // (Nothing of it is asked: a climate is what takes the time here.)
+    } else if (plain_) {
+        w.grid.height = c.sections_count * 4;
+        std::fill_n(w.grid.cells, BiomeGrid::kWidth * BiomeGrid::kWidth * w.grid.height, plain_->biome);
+    } else {
+        w.biomes.reset();
+        fill_biome_grid(w.biomes, world_.generation(), c.x, c.z, min_y, c.sections_count, w.grid, nullptr);
+    }
+    world::blocks_of_cells(cells, min_y, world_.zoom_seed(), kept, &w.grid, -1, c, arena);
+}
+
 u16 NoiseGenerator::biome(i32 qx, i32 qy, i32 qz) const {
     i32 last = kNoLeaf;
     return biome_by_value(work_for(world_).uncached, world_.generation(), qx, qy, qz, last);
@@ -511,14 +521,11 @@ void base_of(Work& w, const NoiseWorld& world, bool structures, i32 cx, i32 cz, 
     out.version = 0;
     out.decorated = false;
     for (u32 si = 0; si < sections; ++si) out.sections[si].assign(out.alloc, &t.blocks[si * 4096]);
-    std::copy_n(w.biome.data(), sections * 64, out.cells);
     out.biomes_present.clear(std::size(wg::kBiomeTemperature));
-    u64* const present = out.biomes_present.words();
-    for (u32 i = 0; i < sections * 64; ++i) present[w.biome[i] >> 6] |= u64{1} << (w.biome[i] & 63);
+    upscale_biomes(w.grid, world.zoom_seed(), sections, out.arena, out.biome, out.several, &out.biomes_present);
 
-    // The two heightmaps the terrain was made by stay as they are; the four a chunk keeps are
-    // counted now, each column from the top down to the first block that counts for it.
-    const i32 top = (t.highest_filled_section() + 1) * 16 + min_y;
+    // The two heightmaps that features and structures go by are the terrain's (Terrain::finish); the four a chunk keeps are
+    // counted now, each column from its highest block down to the first that counts for it.
     for (u32 i = 0; i < 256; ++i) {
         const i32 x = static_cast<i32>(i & 15), z = static_cast<i32>(i >> 4);
         out.height[hm::kWorldSurfaceWg][i] = static_cast<i16>(t.world_surface_wg[i] - min_y);
@@ -526,7 +533,7 @@ void base_of(Work& w, const NoiseWorld& world, bool structures, i32 cx, i32 cz, 
         u32 open = wg::kWorldSurface | wg::kOceanFloor | wg::kMotionBlocking | wg::kMotionBlockingNoLeaves;
         for (const u32 type : {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves})
             out.height[type][i] = 0;
-        for (i32 y = top - 1; y >= min_y && open; --y) {
+        for (i32 y = t.world_surface_wg[i] - 1; y >= min_y && open; --y) {
             const u32 found = wg::kHeightmaps[t.block(x, y, z)] & open;
             if (!found) continue;
             for (const u32 type : {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves})

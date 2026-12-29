@@ -113,8 +113,8 @@ int main(int argc, char** argv) {
 
     // ---------------------------------------------------------------- AES-CFB8
     {
-        u8 key[16];
-        for (auto& b : key) b = static_cast<u8>(rng());
+        crypto::StreamKey key;
+        for (auto& b : key.key) b = static_cast<u8>(rng());
         constexpr usize kLen = 16 * 1024;
         std::vector<std::vector<u8>> bufs(64, std::vector<u8>(kLen));
         std::vector<crypto::Cfb8> st(64);

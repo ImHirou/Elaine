@@ -70,12 +70,12 @@ GOALS = {
     # A MoveToBlockGoal: carrots that are ripe, and a bite of them.
     "Rabbit$RaidGardenGoal": {"flags": "MOVE JUMP", "every_tick": True,
                               "declares": {"canUse", "canContinueToUse", "start", "requiresUpdateEveryTick", "tick"},
-                              "digest": {RABBIT + "Rabbit$RaidGardenGoal": "012fa9bf767d", "MoveToBlockGoal": "82c14b21f458"}},
+                              "digest": {RABBIT + "Rabbit$RaidGardenGoal": "b866f3998a6d", "MoveToBlockGoal": "82c14b21f458"}},
 }
 
 HELD = {
     RABBIT + "Rabbit": "330454349942",
-    RABBIT + "Rabbit$Variant": "1c2caf2573d1",
+    RABBIT + "Rabbit$Variant": "dd5f8b8ef206",
     RABBIT + "Rabbit$RabbitGroupData": "653666abdd58",
     RABBIT + "Rabbit$RabbitJumpControl": "a8e6626b1fda",
     RABBIT + "Rabbit$RabbitMoveControl": "618db70592ea",

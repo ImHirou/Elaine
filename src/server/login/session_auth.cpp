@@ -14,13 +14,13 @@
 
 namespace server {
 
-bool parse_profile_json(const std::string& body, AuthResult& out) {
+bool parse_profile_json(const std::string& body, bool named, AuthResult& out) {
     yyjson_doc* doc = yyjson_read(body.data(), body.size(), 0);
     if (!doc) return false;
     bool ok = false;
     yyjson_val* root = yyjson_doc_get_root(doc);
     const char* id = yyjson_get_str(yyjson_obj_get(root, "id"));
-    const char* name = yyjson_get_str(yyjson_obj_get(root, "name"));
+    const char* name = named ? yyjson_get_str(yyjson_obj_get(root, "name")) : "";
     if (id && name && crypto::uuid_from_string(id, out.uuid)) {
         out.name = name;
         yyjson_val* props = yyjson_obj_get(root, "properties");
@@ -32,7 +32,7 @@ bool parse_profile_json(const std::string& body, AuthResult& out) {
             const char* ps = yyjson_get_str(yyjson_obj_get(p, "signature"));
             if (pn && pv) out.props.push_back({pn, pv, ps ? ps : ""});
         }
-        ok = !out.name.empty() && out.name.size() <= 16;
+        ok = !named || (!out.name.empty() && out.name.size() <= 16);
     }
     yyjson_doc_free(doc);
     return ok;
@@ -41,7 +41,7 @@ bool parse_profile_json(const std::string& body, AuthResult& out) {
 struct SessionAuth::Pool {
     struct Job {
         u64 number;
-        std::string username, hash;  // (no hash: who has that name)
+        std::string username, server_id;  // (none: who has that name)
         std::function<void(AuthResult&&)> done;
         bool by_id = false;  // `username` is a UUID's thirty-two digits: whose that is
     };
@@ -85,8 +85,8 @@ u64 SessionAuth::Pool::push(Job job) {
     return number;
 }
 
-u64 SessionAuth::verify(std::string username, std::string server_hash, std::function<void(AuthResult&&)> done) {
-    return pool_->push({0, std::move(username), std::move(server_hash), std::move(done)});
+u64 SessionAuth::verify(std::string username, std::string server_id, std::function<void(AuthResult&&)> done) {
+    return pool_->push({0, std::move(username), std::move(server_id), std::move(done)});
 }
 
 u64 SessionAuth::find_profile(std::string username, std::function<void(AuthResult&&)> done) {
@@ -117,12 +117,13 @@ void SessionAuth::Pool::worker() {
         }
         AuthResult res;
         std::string body;
-        const bool lookup = job.hash.empty();
+        const bool lookup = job.server_id.empty();
         const std::string name = http::escape(client, job.username);
         // (Where Mojang's directory of services has it: discovery.minecraftservices.com, session/getProfileById.)
         const std::string url = job.by_id ? base_url + "/session/minecraft/profile/" + name + "?unsigned=false"
-                                : lookup  ? base_url + "/users/profiles/minecraft/" + name
-                                          : base_url + "/session/minecraft/hasJoined?username=" + name + "&serverId=" + job.hash;
+                                : lookup
+                                    ? base_url + "/users/profiles/minecraft/" + name
+                                    : base_url + "/session/minecraft/hasJoined?username=" + name + "&serverId=" + job.server_id;
         int status = 0;
         std::string why;
         if (!http::get(client, url, body, status, why, stop)) {
@@ -134,7 +135,7 @@ void SessionAuth::Pool::worker() {
                         std::to_string(status) + ")";
             // (authlib, MinecraftClientHttpException.toAuthenticationException. Of a name: nobody has it is an answer.)
             res.unavailable = lookup ? status != 404 && status != 204 : status >= 500;
-        } else if (!parse_profile_json(body, res)) {
+        } else if (!parse_profile_json(body, lookup, res)) {
             res.error = lookup ? "malformed profile server response" : "malformed session server response";
         } else {
             res.ok = true;

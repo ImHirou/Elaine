@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/cells.hpp"
+#include "worldgen/upscale.hpp"
 
 #include <immintrin.h>
 
@@ -296,6 +297,11 @@ ALWAYS_INLINE u64 whole_vectors(u64 mask) {
 }
 constexpr u64 low_bits(i32 count) { return count >= 64 ? ~u64{0} : (u64{1} << count) - 1; }
 
+// Whether a function is upscaled the way that is gone here: along straight lines, in cells as deep as they are wide.
+bool by_lines(const Node& n) {
+    const auto line = [&](u32 axis) { return upscale_of(n.list, axis) == Upscale::kLinear; };
+    return n.i0 == n.i2 && line(0) && line(1) && line(2);
+}
 // Whether a function says the same at every height, by its own operation; and whether it says the same wherever its height is.
 bool is_flat(const Node& n) {
     const bool gradient = n.op == Op::kGradient || n.op == Op::kGradientRepeat || n.op == Op::kGradientMirror;
@@ -374,7 +380,9 @@ CellPlans::CellPlans(const wg::Preset& preset, const Noises& noises)
         const bool own =
             n.op == Op::kMin || n.op == Op::kMax || std::fabs(n.f0) < kWild;  // (of those two it is a figure of vanilla's)
         bool tame = own, noisy = n.op == Op::kNoise || !at_corners(n.op), bent = false;
-        i64 floors = n.op == Op::kInterpolated ? n.i1 : 1;
+        // (An upscale is what its cells make of it wherever it is sampled from - but of one layer alone, Bounds::layered: at the
+        // corners of others it is sampled from a floor of its own on, and more than one layer of it.)
+        i64 floors = n.op == Op::kUpscale && bounds.layered(i) ? n.i1 : 1;
         u64 walk = 1, noises_in = layers_of(n);
         each_part(program, i, [&](u32 part) {
             if (part >= i) return;
@@ -419,8 +427,8 @@ void CellPlans::find_cells(u32 node, std::vector<bool>& seen) {
     if (seen[node]) return;
     seen[node] = true;
     const Node& n = wg::kNodes[node];
-    if (n.op == Op::kInterpolated) {
-        if ((n.i0 != 4 && n.i0 != 8) || (n.i1 != 4 && n.i1 != 8) || least_[node] == most_[node]) return;
+    if (n.op == Op::kUpscale) {
+        if (!by_lines(n) || (n.i0 != 4 && n.i0 != 8) || (n.i1 != 4 && n.i1 != 8) || least_[node] == most_[node]) return;
         cell_xz = cell_xz == 0 ? n.i0 : std::min(cell_xz, n.i0), cell_y = cell_y == 0 ? n.i1 : std::min(cell_y, n.i1);
     } else if (!is_flat(n) && !is_height(n)) {
         each_part(Program::in_place(), node, [&](u32 part) { find_cells(part, seen); });
@@ -445,8 +453,8 @@ u32 CellPlans::enough_of(u32 node) const {
     const auto takes = [&](i32 wide, i32 high) {
         const auto corners = [](i32 blocks, i32 cell) { return static_cast<double>((blocks + cell - 1) / cell + 1); };
         const double blocks = static_cast<double>(wide) * wide * high, noise = kLayer * layers_[node] + 1;
-        if (n.op != Op::kInterpolated) return kAsked + blocks * noise;
-        return kAsked + corners(wide, n.i0) * corners(wide, n.i0) * corners(high, n.i1) * noise + blocks * kMixed;
+        if (n.op != Op::kUpscale) return kAsked + blocks * noise;
+        return kAsked + corners(wide, n.i0) * corners(wide, n.i2) * corners(high, n.i1) * noise + blocks * kMixed;
     };
     return static_cast<u32>(takes(16, std::min(cells, kSlab) * cell_y) / takes(cell_xz, cell_y)) + 1;
 }
@@ -502,8 +510,8 @@ u16 CellPlans::step_of(u32 node) {
             }
         return leaf(Leaf::kHeight, node, table);
     }
-    if (n.op == Op::kInterpolated && (n.i0 == cell_xz || n.i0 == 2 * cell_xz) && (n.i1 == cell_y || n.i1 == 2 * cell_y) &&
-        n.i0 <= 8 && n.i1 <= 8) {
+    if (n.op == Op::kUpscale && by_lines(n) && (n.i0 == cell_xz || n.i0 == 2 * cell_xz) &&
+        (n.i1 == cell_y || n.i1 == 2 * cell_y) && n.i0 <= 8 && n.i1 <= 8) {
         const Size size{static_cast<u8>(n.i0 / cell_xz), static_cast<u8>(n.i1 / cell_y)};
         std::vector<bool> seen(std::size(wg::kNodes));
         find_flats(n.a, seen, size.high);
@@ -699,13 +707,14 @@ ALWAYS_INLINE __m256 taken(u64 mask, u32 which) {
 }  // namespace
 
 // What there is no other way for: a volume of the corners, as vanilla has it, from the lowest that is asked for to the highest.
-// (From the floor of the piece, where something in it is interpolated in cells of its own.)
+// (All of the piece, where something in it is interpolated in cells of its own: a layer alone it would say otherwise.)
 void CornerGrid::sample(u32 node, const u64* need, float* out, const Batch& b) {
     u64 some = 0;
     for (i32 c = 0; c < b.columns; ++c) some |= need[c];
     if (some == 0) return;
-    const i32 low = plans_->floors(node) == 1 ? std::countr_zero(some) : 0,
-              high = std::min(63 - std::countl_zero(some), b.at.size_y - 1), around = b.at.size_x;
+    const bool anywhere = plans_->floors(node) == 1;
+    const i32 low = anywhere ? std::countr_zero(some) : 0,
+              high = anywhere ? std::min(63 - std::countl_zero(some), b.at.size_y - 1) : b.at.size_y - 1, around = b.at.size_x;
     const Volume v{around,     high - low + 1, around,      b.at.min_x, min_y_ + low * b.at.step_y,
                    b.at.min_z, b.at.step_x,    b.at.step_y, b.at.step_z};
     const Scratch::Mark mark = scratch_.mark();
@@ -1140,7 +1149,7 @@ ALWAYS_INLINE void write(ChunkCells::Bounds& to, i32 i, const Span& span, u64 mi
                           : grid_->column(input, chunk_x_, chunk_z_, x, z);
     };
     // The least and the most of the eight corners - and what rounding on the way between them can add, which is a few
-    // units in the last place: three times `p0 + alpha * (p1 - p0)`, then a step added up to seven times.
+    // units in the last place: twice `(1 - alpha) * p0 + alpha * p1`, then so many steps on top.
     for (i32 c = 0; c < columns_; ++c)
         for (u32 v = vectors_of(missing[c]); v; v &= v - 1) {
             const i32 i = std::countr_zero(v) * 8, x = c % across_ / size.wide, z = c / across_ / size.wide;
@@ -1545,8 +1554,8 @@ void ChunkCells::sample(const Step& s, i32 column, i32 cell, float* out) {
     scratch.release(mark);
 }
 
-// InterpolatedFunction.Sampler.fillCell: from the eight corners along z, along x, and up each column in equal steps, each
-// the one before plus the step. (A cell of the plan's may be a part of the input's: then it is that part of what fills it.)
+// PolymorphicUpscaler.fillCell, of three lines: from the eight corners along x, along z, by what they weigh, and up each column
+// so many steps from its foot. (A cell of the plan's may be a part of the input's: then it is that part of what fills it.)
 void ChunkCells::interpolate(u32 input, i32 column, i32 cell, float* out) const {
     const CellPlans::Size size = plans_->sizes[input];
     const i32 xz = plans_->cell_xz, ys = plans_->cell_y, wide = size.wide, high = size.high;
@@ -1569,23 +1578,19 @@ void ChunkCells::interpolate(u32 input, i32 column, i32 cell, float* out) const 
         const __m256i at_z = _mm256_add_epi32(_mm256_srlv_epi32(lane, shift), in_z);
         const __m256 alpha_x = _mm256_mul_ps(_mm256_cvtepi32_ps(at_x), xz_inv),
                      alpha_z = _mm256_mul_ps(_mm256_cvtepi32_ps(at_z), xz_inv);
-        const auto mix = [](__m256 alpha, __m256 a, __m256 b) {
-            return _mm256_add_ps(a, _mm256_mul_ps(alpha, _mm256_sub_ps(b, a)));
+        const __m256 rest_x = _mm256_sub_ps(all(1.0f), alpha_x), rest_z = _mm256_sub_ps(all(1.0f), alpha_z);
+        const auto mix = [](__m256 rest, __m256 alpha, __m256 a, __m256 b) {
+            return _mm256_add_ps(_mm256_mul_ps(rest, a), _mm256_mul_ps(alpha, b));
         };
         const auto level = [&](i32 up) {
-            return mix(alpha_x, mix(alpha_z, all(p00[up]), all(p01[up])), mix(alpha_z, all(p10[up]), all(p11[up])));
+            return mix(rest_z, alpha_z, mix(rest_x, alpha_x, all(p00[up]), all(p10[up])),
+                       mix(rest_x, alpha_x, all(p01[up]), all(p11[up])));
         };
         const __m256 foot = level(0), head = level(1);
         const __m256 step = _mm256_mul_ps(_mm256_sub_ps(head, foot), y_inv);
-        __m256 v = foot;
-        for (i32 i = 0; i < under; ++i) v = _mm256_add_ps(v, step);
         float* to = out + strip;
-        for (i32 i = 0; i < ys; i += 4, to += 4 * layer) {  // (a cell is four high, or eight)
-            store(to, v), v = _mm256_add_ps(v, step);
-            store(to + layer, v), v = _mm256_add_ps(v, step);
-            store(to + 2 * layer, v), v = _mm256_add_ps(v, step);
-            store(to + 3 * layer, v), v = _mm256_add_ps(v, step);
-        }
+        for (i32 i = 0; i < ys; ++i, to += layer)
+            store(to, _mm256_add_ps(foot, _mm256_mul_ps(step, all(static_cast<float>(under + i)))));
     }
 }
 

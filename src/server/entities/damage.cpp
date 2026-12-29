@@ -47,11 +47,13 @@
 #include "server/items/loot.hpp"
 #include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/sulfur_cube.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
 #include "server/records/tracks.hpp"
 #include "world/block.hpp"
+#include "world/block_sounds.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_MOBS_HPP
@@ -126,6 +128,8 @@ void Game::send_new_entity_events() {
 u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     const u32 type = ents_.type[row];
     const dmg::Entity& e = dmg::kEntity[type];
+    // LivingEntity.getHurtSoundForDamage: "source.is(DamageTypeTags.NO_HURT_SOUND) ? null : getHurtSound(source)"
+    if (UNLIKELY(!death && source.is(dmg::kTagNoHurtSound))) return gen::mobs::kNoSound;
     if (row < players_.size()) return death ? e.death : dmg::kEffectSound[source.kind().effects];
     // A cow's, a pig's, a chicken's: its sound variant's (AbstractCow.getHurtSound: "getSoundSet().hurtSound()").
     // (...or what its class has for it: a wolf's armor.)
@@ -172,6 +176,7 @@ u32 Game::sound_source(u32 row) const {
 // class that plays its sound itself multiplies the two by (ZombifiedPiglin.playAngerSound: "getSoundVolume() * 2,
 // getVoicePitch() * 1.8f").
 void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
+    if (UNLIKELY(sound == gen::mobs::kNoSound)) return;  // "if (sound != null)"
     const u32 type = ents_.type[row];
     const dmg::Entity& e = dmg::kEntity[type];
     float pitch = 1.0f;
@@ -510,10 +515,11 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
         if ((p.abilities().flags & Abilities::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) return false;
         if (dead_or_dying(row)) return false;
         if (UNLIKELY(p.shouldered)) empty_shoulders(row);  // (whatever comes of the hit; its row and `p` stay where they are)
-        // "if (source.scalesWithDifficulty()) {...}", then "if (damage == 0.0f) return false": in peace it ends here -
-        // it wakes nobody, wears no shield, is neither seen nor heard, and whoever dealt it is told that it hurt nobody.
+        // "if (source.scalesWithDifficulty()) {...}", then "if (damage == 0.0f && (item == null || !item.is(
+        // KNOCKS_BACK_PLAYERS_EVEN_WITH_ZERO_DAMAGE))) return false": in peace it ends here - it wakes nobody, wears no shield,
+        // is neither seen nor heard, and whoever dealt it is told that it hurt nobody. But a snowball throws them back.
         if (scales_with_difficulty(source)) damage = hit::by_difficulty(damage, difficulty_);
-        if (damage == 0.0f) return false;
+        if (damage == 0.0f && !throws_back_at_nought(source)) return false;
     }
     // LivingEntity.hurtServer
     if (dead_or_dying(row)) return false;
@@ -529,19 +535,20 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     const float original = damage;  // originalDamage
     // applyItemBlocking: what it holds up takes of the hit what it can.
     ItemStack held_up;
-    float kept_off = 0.0f;
+    std::optional<float>
+        kept;  // damageBlocked: none, where it blocks nothing - of a snowball it blocks all there is, which is nought
     if (UNLIKELY(player ? players_[row].use.remaining > 0 : mob_uses(row))) {
         const u32 hand = ents_.living_flags[row] & entity::living_flag::kOffHand ? item::equip::kOffhand : item::equip::kMainhand;
         held_up = equipment(row, hand);
         if (item::blocks_attacks(held_up)) {
-            kept_off = apply_item_blocking(row, source, damage);
+            kept = apply_item_blocking(row, source, damage);
             // ("itemInUse" is the stack itself, and one that broke by it is nothing any more: then the hit is told, and no block
             // is heard.)
-            if (kept_off > 0.0f && equipment(row, hand).empty()) held_up = {};
+            if (kept && equipment(row, hand).empty()) held_up = {};
         }
     }
-    damage = damage - kept_off;
-    const bool blocked = kept_off > 0.0f;
+    const bool blocked = kept.has_value();
+    if (blocked) damage = damage - *kept;
     if (source.is(dmg::kTagIsFreezing) && (dmg::kEntity[type].flags & dmg::kFreezeHurtsExtra)) damage *= 5.0f;
     // What comes down on a head (an anvil, a stalactite) wears what is on it, and takes a quarter less.
     if (UNLIKELY(source.is(dmg::kTagDamagesHelmet)) && !equipment(row, item::equip::kHead).empty()) {
@@ -617,14 +624,14 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
         if (ai::Mind* const mind = mind_of(slot)) reset_ambient_sound(row, *mind);
         make_sound(row, hurt_sound(row, source, false));
     }
-    // playSecondaryHurtSound: what thorns did is heard beside the cry - by its victim too.
-    if (UNLIKELY(full && source.type == dmg::kThorns) && (row = ents_.by_slot(slot)) != kNone)
+    // playSecondaryHurtSound: what thorns did is heard beside the cry - by its victim too -, but of who is silent.
+    if (UNLIKELY(full && source.type == dmg::kThorns) && (row = ents_.by_slot(slot)) != kNone && !silent(row))
         play_sound(gen::sound::kEnchantThornsHit, player ? cb::Sound::kSourcePlayers : cb::Sound::kSourceHostile, ents_.x[row],
                    ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     const bool success = !blocked || damage > 0.0f;  // (a hit that was kept off whole is none to whoever dealt it)
     // "for (MobEffectInstance effect : getActiveEffects()) effect.onMobHurt(level, this, source, damage)"
     if (UNLIKELY(success && ents_.effects.any(slot)) && (row = ents_.by_slot(slot)) != kNone) on_mob_hurt(row);
-    tell_of_hit(slot, source, original, damage, kept_off);
+    tell_of_hit(slot, source, original, damage, kept);
     // Zoglin.hurtServer, behind LivingEntity's: of a hit that came through, who dealt it.
     if (UNLIKELY(success && type == entity_type::kZoglin) && (row = ents_.by_slot(slot)) != kNone) zoglin_hurt(row, source);
     // Hoglin.hurtServer: likewise (HoglinAi.wasHurtBy).
@@ -634,16 +641,17 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
 
 // LivingEntity.hurtServer, the end of it, of every hit that its cooldown let through - kept off whole or not, and the end of its
 // victim or not: "if (this instanceof ServerPlayer serverPlayer) { ENTITY_HURT_PLAYER.trigger(serverPlayer, source,
-// originalDamage, damage, blocked); if (damageBlocked > 0.0f && damageBlocked < 3.4028235E37f)
-// serverPlayer.awardStat(Stats.DAMAGE_BLOCKED_BY_SHIELD, Math.round(damageBlocked * 10.0f)); } if (source.getEntity() instanceof
-// ServerPlayer sourcePlayer) PLAYER_HURT_ENTITY.trigger(sourcePlayer, this, source, originalDamage, damage, blocked)".
-void Game::tell_of_hit(u32 slot, const DamageSource& source, float original, float damage, float kept_off) {
+// originalDamage, damage, blocked); if (damageBlocked.isPresent() && damageBlocked.get() < 3.4028235E37f)
+// serverPlayer.awardStat(Stats.DAMAGE_BLOCKED_BY_SHIELD, Math.round(damageBlocked.get() * 10.0f)); } if (source.getEntity()
+// instanceof ServerPlayer sourcePlayer) PLAYER_HURT_ENTITY.trigger(sourcePlayer, this, source, originalDamage, damage, blocked)".
+void Game::tell_of_hit(u32 slot, const DamageSource& source, float original, float damage, const std::optional<float>& kept) {
     const u32 np = static_cast<u32>(players_.size());
     const u32 row = ents_.by_slot(slot);  // (kNone: what it was is another by now - a villager that a zombie killed)
-    const bool blocked = kept_off > 0.0f;
+    const bool blocked = kept.has_value();
     if (row < np) {
         Criteria::entity_hurt_player(*this, row, source, original, damage, blocked);
-        if (blocked && kept_off < kMostCounted) award_stat(row, stat::gen::kDamageBlockedByShield, tenths(kept_off));
+        // (Nought of a snowball, too: an objective of it has a score of this player from then on.)
+        if (blocked && *kept < kMostCounted) award_stat(row, stat::gen::kDamageBlockedByShield, tenths(*kept));
     }
     if (const u32 by = player_behind_hit(source); UNLIKELY(by != kNone))
         Criteria::player_hurt_entity(*this, by, row, source, original, damage, blocked);
@@ -679,24 +687,24 @@ void Game::hurt_by_player(u32 row, const DamageSource& source) {
 // reductions, measured on the ground from where the head looks to where the hit came from - and
 // wears for it. A blow by something alive that is not kept off whole throws the holder (blockedByItem),
 // and a weapon that disables blocking - an axe - puts a player's shield down for its seconds (BlocksAttacks.disable). A mob's
-// does not wear, nor is it put down (hurtBlockingItem: "user instanceof Player"; Player.blockUsingItem).
-float Game::apply_item_blocking(u32 row, const DamageSource& source, float damage) {
-    if (!(damage > 0.0f)) return 0.0f;
+// does not wear, nor is it put down (hurtBlockingItem: "user instanceof Player"; Player.blockUsingItem). None: it takes nothing;
+// and of a snowball, which does no damage and yet throws a player back, nought: that is blocked, and wears nothing.
+std::optional<float> Game::apply_item_blocking(u32 row, const DamageSource& source, float damage) {
     const bool player = row < players_.size();
     const ai::Mind* const mind = player ? nullptr : mind_of(ents_.slot[row]);
-    if (player ? players_[row].use.remaining <= 0 : !mind || !mob_uses(row)) return 0.0f;  // isUsingItem
+    if (player ? players_[row].use.remaining <= 0 : !mind || !mob_uses(row)) return {};  // isUsingItem
     const u32 slot = ents_.living_flags[row] & entity::living_flag::kOffHand ? item::equip::kOffhand : item::equip::kMainhand;
     const ItemStack held = equipment(row, slot);  // (a copy: what follows may be the end of the one in the hand)
     const i32 left = player ? players_[row].use.remaining : mind->use_remaining;
     item::Blocks b;
     // getItemBlockingWith: "getUseDuration() - useItemRemaining >= blocksAttacks.blockDelayTicks()"
     if (!item::blocks_of(held, b) || item::use_duration(held) - left < proto::java_round(b.block_delay_seconds * 20.0f))
-        return 0.0f;
-    if (b.bypassed(source.type)) return 0.0f;
+        return {};
+    if (b.bypassed(source.type)) return {};
     // "source.getDirectEntity() instanceof AbstractArrow arrow && arrow.getPierceLevel() > 0": no shield stops that one.
     if (UNLIKELY(source.direct != entity::kNoEntity && is_shot(source.direct)) && arrow_kind(shots_[source.direct].kind) &&
         ents_.arrow_pierce(ents_.by_slot(source.direct)) > 0)
-        return 0.0f;
+        return {};
     // DamageSource.getSourcePosition: the place it names, or where what hit is.
     const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
     double angle = 3.1415927410125732;  // (double) (float) Math.PI: from nowhere is from behind
@@ -714,6 +722,11 @@ float Game::apply_item_blocking(u32 row, const DamageSource& source, float damag
         else
             tx /= length, tz /= length;
         angle = std::acos(tx * vx + tz * vz);
+    }
+    if (!(damage > 0.0f)) {
+        // "return blocksAttacks.resolveBlockedDamage(source, 1.0f, angle).map(blocked -> 0.0f)"
+        if (!throws_back_at_nought(source) || !(b.keeps_off(source.type, 1.0f, angle) > 0.0f)) return {};
+        return 0.0f;
     }
     const float kept_off = b.keeps_off(source.type, damage, angle);
     // hurtBlockingItem: counted as used, whatever it kept off; then ItemDamageFunction.apply - nothing for less than its
@@ -750,7 +763,15 @@ float Game::apply_item_blocking(u32 row, const DamageSource& source, float damag
             }
         }
     }
-    return kept_off;
+    return kept_off > 0.0f ? std::optional<float>(kept_off) : std::nullopt;
+}
+
+// "source.getWeaponItem() ... .is(ItemTags.KNOCKS_BACK_PLAYERS_EVEN_WITH_ZERO_DAMAGE)": what hit throws a player back though it
+// does no damage - a snowball.
+bool Game::throws_back_at_nought(const DamageSource& source) const {
+    const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
+    if (direct == kNone || weapon_of(direct).empty()) return false;
+    return item::tag_holds("minecraft:item", "minecraft:knocks_back_players_even_with_zero_damage", weapon_of(direct).item());
 }
 
 // LivingEntity.getSecondsToDisableBlocking: "weapon != null && weaponItem == getActiveItem() ? weapon.disableBlockingForSeconds()
@@ -1068,7 +1089,7 @@ bool Game::tick_vitals(u32 row) {
 
 // ---------------------------------------------------------------------------- what a tick does to it
 
-// FallLocation, as Player::CombatEntry::location and Player::climbed keep it (0: none).
+// FellFromLocation, as Player::CombatEntry::location and Player::climbed keep it (0: none).
 constexpr u8 kFallWater = 1, kFallLadder = 2, kFallVines = 3, kFallWeepingVines = 4, kFallTwistingVines = 5, kFallScaffolding = 6,
              kFallOtherClimbable = 7;
 
@@ -1127,9 +1148,8 @@ void Game::play_block_fall_sound(u32 row, u32 but) {
     const world::BlockState under =
         world_.block(floor_int(ents_.x[row]), floor_int(ents_.y[row] - 0.20000000298023224), floor_int(ents_.z[row]));
     if (world::is_air(under)) return;
-    const world::BlockInfo& on = world::block_info_of(under);
-    play_sound(on.fall_sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], on.sound_volume * 0.5f,
-               on.sound_pitch * 0.75f, but);
+    const world::BlockSounds& on = world::sounds_of(under);
+    play_sound(on.fall, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], on.volume * 0.5f, on.pitch * 0.75f, but);
 }
 
 // Block.fallOn, of the block `state` and what lives: what the block makes of the fall.
@@ -1150,10 +1170,9 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             break;
         }
         case gp::kFallTurtleEgg: {  // TurtleEggBlock.fallOn: an egg may break under what is no zombie, then Block's
-            const u32 type = ents_.type[row];
-            const bool zombie = type == entity_type::kZombie || type == entity_type::kHusk || type == entity_type::kDrowned ||
-                                type == entity_type::kZombieVillager || type == entity_type::kZombifiedPiglin;
-            if (!zombie) trample_egg(row, at, 3);
+            // ("if (!(entity instanceof Zombie))")
+            if (!std::binary_search(std::begin(gen::mobs::kZombies), std::end(gen::mobs::kZombies), ents_.type[row]))
+                trample_egg(row, at, 3);
             cause_fall_damage(row, distance * static_cast<double>(1.0f - on.fall_reduction), 1.0f, dmg::kFall);
             break;
         }
@@ -1290,14 +1309,15 @@ bool Game::tick_base_health(u32 row, u8 hurts, bool burned, double eye_y) {
     return (row = ents_.resolve(self)) != kNone && gasp(row, air_before, (hurts & phys::kDry) != 0);
 }
 
-// ...and then aiStep's: the fall, the block it stands on, the blocks it is in, lava. `based`: the base tick's part has been
-// taken already.
+// ...and then aiStep's, applyEffectsFromBlocks: the block it stands on, the blocks it is in, lava, and then the fall. `based`:
+// the base tick's part has been taken already.
 bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully, bool based) {
     const u8 hurts = body.hurts;
     const bool landed = body.landed;
     const world::BlockState landed_on = body.landed_on;
     const BlockPos landed_at{body.landed_at[0], body.landed_at[1], body.landed_at[2]};
-    const double landed_distance = body.landed_distance;
+    // (Twice, of one that a piston set down before its own tick: phys::Body::landed_before.)
+    const double landings[2] = {std::exchange(body.landed_before, 0.0), body.landed_distance};
     const u32 freezes = body.freezes;
     const bool in_powder_snow = body.in_powder_snow, ignited = body.ignited;
     const bool stepped = body.stepped;
@@ -1324,15 +1344,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         if (!tick_base_health(row, hurts, burnt.burned, eye_y)) return false;
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
-    if (landed) {
-        if (UNLIKELY(movers_[ents_.slot[row]].boots)) {  // LivingEntity.checkFallDamage: "onChangedBlock(level, pos)"
-            run_boots(row);
-            if ((row = ents_.resolve(self)) == kNone) return false;
-        }
-        fall_on(row, landed_on, landed_at, landed_distance, carefully);
-        if ((row = ents_.resolve(self)) == kNone) return false;
-    }
-    // Entity.move ends with its step (applyMovementEmissionAndPlaySound): behind the fall, before the blocks' effects.
+    // Entity.move ends with its step (applyMovementEmissionAndPlaySound): before anything the blocks do.
     if (phys::Body& now = movers_[ents_.slot[row]].body; now.heard) play_step(row, now);
     if (UNLIKELY(stepped)) stepped_on(row, stepped_at, carefully || steps_carefully(row));
     if ((hurts & phys::kHurtHotFloor) && !strike(dmg::kHotFloor, 1.0f)) return false;
@@ -1361,8 +1373,24 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
             play_sound(gen::sound::kEntityGenericBurn, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 0.4f,
                        2.0f + random_float() * 0.4f);
     }
-    // ...which end with the hiss of a fire that one of them put out, or of a frost that one of them ended: "wasFreezing &&
-    // !isFreezing()" - once, be it both (Entity.applyEffectsFromBlocks).
+    // Then the fall that its way of this tick ended (updateFallDistanceAndCheckFallDamage).
+    if (landed) {
+        if (UNLIKELY(movers_[ents_.slot[row]].boots)) {  // LivingEntity.checkFallDamage: "onChangedBlock(level, pos)"
+            run_boots(row);
+            if ((row = ents_.resolve(self)) == kNone) return false;
+        }
+        if (UNLIKELY(ents_.type[row] == entity_type::kSulfurCube)) {  // (...as SulfurCube has it)
+            SulfurCubeCode::lands(*this, row);
+            if ((row = ents_.resolve(self)) == kNone) return false;
+        }
+        for (const double fell : landings) {
+            if (!(fell > 0.0)) continue;
+            fall_on(row, landed_on, landed_at, fell, carefully);
+            if ((row = ents_.resolve(self)) == kNone) return false;
+        }
+    }
+    // ...and at the end the hiss of a fire that a block or the rain put out, or of a frost that one of them ended: "wasFreezing
+    // && !isFreezing()" - once, be it both.
     if (phys::Body& now = movers_[ents_.slot[row]].body; UNLIKELY(now.extinguished || (ignited && ents_.frozen(row) > 0)))
         hiss(row, now);
     if (UNLIKELY(freezes || ignited || ents_.frozen(row) != 0)) {  // (below nought by a tag: "Math.max(0, ticksFrozen - 2)" too)
@@ -1372,8 +1400,9 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     return true;
 }
 
-// LivingEntity.canFreeze: not what its type keeps warm (Entity.canFreeze: #freeze_immune_entity_types,
-// and the classes that say so), not a spectator, not in anything of #freeze_immune_wearables.
+// LivingEntity.canFreeze: not what its type keeps warm (Entity.canFreeze: #immune_to_freezing,
+// and the classes that say so), not a spectator, not in anything of #freeze_immune_wearables. (Nor what is on fire: Entity's too.
+// Who asks this asks that beside it.)
 bool Game::can_freeze(u32 row) const {
     if (dmg::kEntity[ents_.type[row]].flags & dmg::kFreezeImmune) return false;
     if (const auto fn = hooks_of(ents_.type[row]).freezes; UNLIKELY(fn != nullptr) && !fn(*this, row)) return false;
@@ -1393,23 +1422,33 @@ bool Game::can_freeze(u32 row) const {
                    warm(c->worn[eq::kFeet]) || warm(c->worn[eq::kBody])));
 }
 
+// Entity.freezeForTicks: "if (canFreeze()) setTicksFrozen(Math.min(getTicksRequiredToFreeze(), getTicksFrozen() +
+// numberOfTicks))" - of the effect `freezing`, a tick each tick, in Entity.baseTick.
+void Game::freeze_for_ticks(u32 row, i32 ticks) {
+    if (on_fire(row) || !can_freeze(row)) return;
+    ents_.set_frozen(row, std::min(kTicksToFreeze, java_add(ents_.frozen(row), ticks)));
+}
+
 // Frost (LivingEntity.aiStep, behind applyEffectsFromBlocks): every step of this tick's way that
 // was in powder snow froze it a tick more (InsideBlockEffectType.FREEZE), up to the hundred and
-// forty it takes; out of the snow - or kept warm - two ticks thaw; a fire that is lit ends it
+// forty it takes, but for one that it found on fire (phys::flush); out of the snow and not under the effect
+// `freezing` - or kept warm, or on fire - two ticks thaw; a fire that is lit ends it
 // (Entity.igniteForTicks: clearFreeze). It is slowed by how frozen it is, and once it is frozen
-// through it is hurt every fortieth tick of its life. (Only the snow holds it to a hundred and forty: what a
-// tag says beyond that thaws from there.)
+// through it is hurt every fortieth tick of its life, the more under that effect. (Only the snow holds it to a hundred and
+// forty: what a tag says beyond that thaws from there.)
 void Game::tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited) {
-    constexpr i32 kTicksToFreeze = 140;  // Entity.getTicksRequiredToFreeze
-    const bool can = can_freeze(row);
+    bool can = can_freeze(row);
     i32 frozen = ents_.frozen(row);
-    if (can)  // "setTicksFrozen(Math.min(getTicksRequiredToFreeze(), getTicksFrozen() + 1))", once a step
+    if (can)  // freezeForTicks(1), once a step
         for (u32 i = 0; i < freezes; ++i) frozen = std::min(kTicksToFreeze, java_add(frozen, 1));
     if (ignited) frozen = 0;
-    if (!in_powder_snow || !can) frozen = std::max(0, java_sub(frozen, 2));
+    can = can && !on_fire(row);
+    const bool effect = ents_.effects.has(ents_.slot[row], fx::kFreezing);
+    if (!can || !(in_powder_snow || effect)) frozen = std::max(0, java_sub(frozen, 2));
     ents_.set_frozen(row, frozen);
     frost_speed(row);
-    if (tick_count(row) % 40 == 0 && frozen >= kTicksToFreeze && can) hurt(row, entity::damage_of(dmg::kFreeze), 1.0f);
+    if (tick_count(row) % 40 == 0 && frozen >= kTicksToFreeze && can)
+        hurt(row, entity::damage_of(dmg::kFreeze), effect ? 1.5f : 1.0f);  // (FreezingMobEffect.DAMAGE_VALUE)
 }
 
 // The same for what lives and has no tick here: looked at when the entities tick, for as long
@@ -1947,16 +1986,16 @@ void Game::tick_player_body(u32 pi) {
         Tracks::reset_fall_distance(*this, pi);  // Player.aiStep: "if (abilities.flying) resetFallDistance()"
     } else if (UNLIKELY(body.climbs) && !body.in_water && !(body.lava_height > 0)) {  // (asked by travelInAir alone)
         Tracks::reset_fall_distance(*this, pi);
-        const auto is = [block = world::block_of(in)](u32 state) {  // FallLocation.blockToFallLocation
+        const auto is = [block = world::block_of(in)](u32 state) {  // BlockBehaviour.getFellFromLocation, by its class
             return block == world::block_of(static_cast<world::BlockState>(state));
         };
         namespace gb = gen::block;
-        p.climbed = is(gb::kLadder) || world::is(in, world::tag::block::kTrapdoors) ? kFallLadder
-                    : is(gb::kVine)                                                 ? kFallVines
-                    : is(gb::kWeepingVines) || is(gb::kWeepingVinesPlant)           ? kFallWeepingVines
-                    : is(gb::kTwistingVines) || is(gb::kTwistingVinesPlant)         ? kFallTwistingVines
-                    : is(gb::kScaffolding)                                          ? kFallScaffolding
-                                                                                    : kFallOtherClimbable;
+        p.climbed = is(gb::kLadder) || world::block_info_of(in).kind == gen::block_kind::kTrapdoor ? kFallLadder
+                    : is(gb::kVine)                                                                ? kFallVines
+                    : is(gb::kWeepingVines) || is(gb::kWeepingVinesPlant)                          ? kFallWeepingVines
+                    : is(gb::kTwistingVines) || is(gb::kTwistingVinesPlant)                        ? kFallTwistingVines
+                    : is(gb::kScaffolding)                                                         ? kFallScaffolding
+                                                                                                   : kFallOtherClimbable;
     }
     // BlockBehaviour.entityInside of the blocks that do something about it (a plate, string) - once nothing here
     // holds on to the body any more: what a block does about it may make entities.

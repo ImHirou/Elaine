@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/live.hpp"
+#include "world/biomes.hpp"
 #include "worldgen/region.hpp"
 
 using namespace worldgen;
@@ -38,8 +39,7 @@ std::unique_ptr<world::GenChunk> chunk_at(i32 cx, i32 cz, i32 ground) {
         }
         c->sections[si].assign(c->alloc, states.data());
     }
-    std::fill_n(c->cells, world::kMaxSections * 64, u16{3});
-    c->biomes_present.set(3);
+    c->one_biome(3);
     prime_heightmaps(*c, (1u << hm::kCount) - 1);
     return c;
 }
@@ -284,7 +284,7 @@ TEST(WorldgenRegion, AChunkIsDecoratedTheSameInAnyRectangle) {
 // world is: bone meal asks for it, and so does what freezes.
 TEST(WorldgenRegion, ABiomeIsFoundAtEveryHeight) {
     for (const u32 sections : {24u, 25u, 62u, 63u, world::kMostSections}) {
-        const i32 lowest = sections == 24 ? -64 : -static_cast<i32>(sections / 2) * 16, cells = static_cast<i32>(sections) * 4;
+        const i32 lowest = sections == 24 ? -64 : -static_cast<i32>(sections / 2) * 16;
         std::vector<wg::Preset> rows(wg::kPresets.begin(), wg::kPresets.end());
         rows.push_back(rows[settings::preset::kOverworld]);
         rows.back().level_min_y = lowest, rows.back().level_height = static_cast<i32>(sections) * 16;
@@ -297,19 +297,28 @@ TEST(WorldgenRegion, ABiomeIsFoundAtEveryHeight) {
         std::mt19937 rng(sections);
         std::vector<std::unique_ptr<world::GenChunk>> owned;
         world::GenChunk* chunks[9];
+        std::vector<u16> is[9];  // the biome of every block
         for (u32 i = 0; i < 9; ++i) {
             owned.emplace_back(world::GenChunk::make(sections));
             world::GenChunk& c = *(chunks[i] = owned.back().get());
             c.x = static_cast<i32>(i % 3), c.z = static_cast<i32>(i / 3), c.sections_count = static_cast<u8>(sections);
-            for (u32 cell = 0; cell < sections * 64; ++cell) c.cells[cell] = static_cast<u16>(1 + rng() % 40);
+            // (Every fourth section of one biome; the others of forty, and one of more than a palette holds.)
+            for (u32 si = 0; si < sections; ++si) {
+                const u32 kinds = si % 4 == 0 ? 1 : si == 1 ? 400 : 40;
+                for (u32 at = 0; at < 4096; ++at) is[i].push_back(static_cast<u16>(1 + si % 7 + rng() % kinds));
+                const world::BiomeSection packed =
+                    world::pack_biomes(&is[i][si * 4096], c.biome[si], [&](usize bytes) { return c.arena.alloc(bytes); });
+                if (packed.bits == 0) continue;
+                if (!c.several) c.several = world::biome_row_in(c.arena, sections);
+                c.several[si] = packed;
+            }
             prime_heightmaps(c, (1u << hm::kCount) - 1);
         }
         Region r(*work, world, chunks, 0, 0, 3, 3);
         r.begin(1, 1);
         const auto expected = [&](i32 x, i32 y, i32 z) {
-            const QuartCell q = zoom_cell(world.zoom_seed(), x, y, z);
-            const i32 up = std::clamp(q.y - (lowest >> 2), 0, cells - 1);
-            return chunks[(q.x >> 2) + (q.z >> 2) * 3]->cells[up * 16 + (q.z & 3) * 4 + (q.x & 3)];
+            const i32 up = std::clamp(y - lowest, 0, static_cast<i32>(sections) * 16 - 1);
+            return is[(x >> 4) + (z >> 4) * 3][static_cast<usize>(up << 8 | (z & 15) << 4 | (x & 15))];
         };
         for (i32 up = 0; up <= static_cast<i32>(sections) * 16; ++up)  // (a block above the world is asked for too)
             for (u32 n = 0; n < 24; ++n) {
@@ -346,9 +355,8 @@ TEST(WorldgenRegion, AWorldMayBeAsTallAsThereAre) {
             c.x = static_cast<i32>(i % 4), c.z = static_cast<i32>(i / 4), c.sections_count = static_cast<u8>(kAll);
             // Every third section is of stone.
             for (u32 si = 0; si < kAll; ++si) c.sections[si].fill(c.alloc, si % 3 == 0 ? u16{block::kStone} : world::kAir);
-            std::fill_n(c.cells, kAll * 64, u16{3});
-            c.cells[kAll * 64 - 1] = 5;
-            c.biomes_present.set(3);
+            c.one_biome(3);
+            c.biome[kAll - 1] = 5;
             prime_heightmaps(c, (1u << hm::kCount) - 1);
             chunks[i] = &c;
         }
@@ -386,7 +394,8 @@ TEST(WorldgenRegion, AWorldMayBeAsTallAsThereAre) {
                               of(x, y, z))
                         << x << ", " << y << ", " << z;
                 }
-        EXPECT_EQ(chunks[0]->cells[kAll * 64 - 1], 5);
+        EXPECT_EQ(chunks[0]->biome[kAll - 1], 5);
+        EXPECT_EQ(chunks[0]->biome[kAll - 2], 3);
     }
     tables.undo();
     const NoiseWorld world(1);

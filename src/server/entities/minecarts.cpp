@@ -69,18 +69,6 @@ u8 hold_size(u32 type) {  // getContainerSize; 0: it holds nothing
     return type == entity_type::kChestMinecart ? 27 : type == entity_type::kHopperMinecart ? 5 : 0;
 }
 
-// MinecartItem.type: the item's cart. (There is no item of a spawner's.)
-u32 cart_of_item(u32 item) {
-    switch (item) {
-        case gen::item::kChestMinecart: return entity_type::kChestMinecart;
-        case gen::item::kFurnaceMinecart: return entity_type::kFurnaceMinecart;
-        case gen::item::kTntMinecart: return entity_type::kTntMinecart;
-        case gen::item::kHopperMinecart: return entity_type::kHopperMinecart;
-        case gen::item::kCommandBlockMinecart: return entity_type::kCommandBlockMinecart;
-        default: return entity_type::kMinecart;
-    }
-}
-
 // Mth.clamp(value, 0.0F, 128.0F): "value < min ? min : Math.min(value, max)" - which leaves no number what it is, and that no
 // blast is made of here.
 float power_of(float v) { return !(v >= 0.0f) ? 0.0f : std::min(v, kMostPower); }
@@ -164,9 +152,17 @@ void Game::tick_minecart(u32 slot, u32 row) {
     // (What follows may hurt it, move it, remove it, and move the rows and the records: everything is asked for anew.)
     const auto here = [&] { return (row = ents_.resolve(self)) != kNone; };
     if (phys::Body& body = movers_[slot].body; UNLIKELY(body.landed)) {
-        body.landed = false;
+        // (As a rule twice: from as high as it had fallen before this tick, and from as high as this tick took it - phys::Body::
+        // landed_before.)
+        const world::BlockState on = body.landed_on;
         const BlockPos at{body.landed_at[0], body.landed_at[1], body.landed_at[2]};
-        fall_on(row, body.landed_on, at, body.landed_distance, false);
+        const double fell = body.landed_distance, before = std::exchange(body.landed_before, 0.0);
+        body.landed = false;
+        if (before > 0.0) {
+            fall_on(row, on, at, before, false);
+            if (!here()) return;
+        }
+        fall_on(row, on, at, fell, false);
         if (!here()) return;
     }
     bool acted = false;  // an activator rail did something to it, or may at any time
@@ -584,23 +580,20 @@ u32 Game::cart_on_rail(BlockPos pos, CartKind kind) const {
 
 // ---------------------------------------------------------------------------- put down
 
-// AbstractMinecart.createMinecart (setInitialPos, EntityType.createDefaultStackConfig) and addFreshEntity: what the stack is
-// called is its, and what its ENTITY_DATA says of a cart of its type - of one that runs commands, by an operator alone
-// (onlyOpCanSetNbt; `by`: whose hand it is, kNone: a dispenser's). False: that asks for what this server cannot do.
+// AbstractMinecart.createMinecart (setInitialPos, EntityType.createDefaultStackConfig) and addFreshEntity: of the type that the
+// stack's ENTITY_DATA says (TypedEntityData.getType), if that is a cart's, whatever its item is called. What the stack is called
+// is its, and what that data says besides - of one that runs commands, by an operator alone (onlyOpCanSetNbt; `by`: whose hand it
+// is, kNone: a dispenser's). False: it is no cart, or asks for what this server cannot do.
 bool Game::put_cart(double x, double y, double z, const ItemStack& stack, u32 by) {
-    if (ents_.full()) return false;
-    const u32 type = cart_of_item(stack.item());
-    const u32 slot = summon(type, x, y, z, 0.0f);
+    const EggType its = egg_type(stack);
+    if (ents_.full() || !its.ok || !entity::is_cart(its.type)) return false;
+    const u32 slot = summon(its.type, x, y, z, 0.0f);
     if (slot == kNone) return false;
     take_stack_components(ents_.by_slot(slot), stack);
-    const item::Patches::Found data = item::effective(stack, item::component::kEntityData);
-    if (data.state != item::Patches::State::kSet) return true;
-    Reader r(data.value);
-    const u32 of = r.varint();
-    const std::span<const u8> rest = r.bytes(r.remaining());
-    if (!r.ok || of != type || (entity_type::kInfo[type].op_only_data && !(by != kNone && players_[by].level > 0))) return true;
+    if (LIKELY(!its.says()) || (entity_type::kInfo[its.type].op_only_data && !(by != kNone && players_[by].level > 0)))
+        return true;
     nbt::Doc doc;
-    if (doc.parse(rest, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound)
+    if (doc.parse(its.rest, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound)
         return true;
     std::string why;
     if (load_over(slot, doc.root(), why)) return true;

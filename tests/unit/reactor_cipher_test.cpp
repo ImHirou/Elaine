@@ -20,11 +20,12 @@ namespace {
 
 using net::OutboundRig;
 using net::OutKind;
-using Key = std::array<u8, 16>;
+using Key = crypto::StreamKey;
 
 Key key_of(std::mt19937& rng) {
     Key key;
-    for (u8& b : key) b = static_cast<u8>(rng());
+    for (u8& b : key.key) b = static_cast<u8>(rng());
+    for (u8& b : key.iv) b = static_cast<u8>(rng());
     return key;
 }
 
@@ -72,7 +73,7 @@ TEST(ReactorCipher, EveryByteGoesOnceAndInOrder) {
             e.key = key_of(rng);
             e.enciphered = rng() % 6 != 0;
             e.owner = rng() % kOwners;
-            const net::Conn& c = rig.play(e.owner, e.enciphered ? e.key.data() : nullptr);
+            const net::Conn& c = rig.play(e.owner, e.enciphered ? &e.key : nullptr);
             e.slot = c.slot, e.gen = c.gen;
             at[c.slot] = static_cast<i32>(ends.size());
             ends.push_back(std::move(e));
@@ -175,7 +176,7 @@ TEST(ReactorCipher, EveryByteGoesOnceAndInOrder) {
         usize whole = 0;
         for (End& e : ends) {
             if (e.enciphered) {
-                Cfb8Ref ref(e.key.data(), false);
+                Cfb8Ref ref(e.key, false);
                 ref.run(e.came.data(), e.came.size());
             }
             if (e.broken) {
@@ -203,7 +204,7 @@ TEST(ReactorCipher, TheFirstAreSentBeforeTheLastAreBegun) {
     std::vector<base::ByteBuf*> bufs;
     for (u32 i = 0; i < kConns; ++i) {
         const Key key = key_of(rng);
-        const net::Conn& c = rig.play(1, key.data());
+        const net::Conn& c = rig.play(1, key);
         bufs.push_back(buffer(kBytes, 1));
         ASSERT_TRUE(rig.r.post(1, {c.slot, c.gen, OutKind::Send, 0, bufs.back()}));
     }
@@ -241,7 +242,7 @@ TEST(ReactorCipher, WhoIsToldLittleDoesNotWaitForWhoIsSentMuch) {
     std::vector<bool> little(kMuch + kLittle);
     for (u32 i = 0; i < kMuch + kLittle; ++i) {
         const Key key = key_of(rng);
-        const net::Conn& c = rig.play(1, key.data());
+        const net::Conn& c = rig.play(1, key);
         little[c.slot] = i >= kMuch;
         ASSERT_TRUE(rig.r.post(1, {c.slot, c.gen, OutKind::Send, 0, buffer(i < kMuch ? 256u << 10 : 4000, 1)}));
     }
@@ -277,7 +278,7 @@ TEST(ReactorCipher, AnOwnerThatRingsIsHeard) {
     OutboundRig rig(OutboundRig::config(1));
     std::mt19937 rng(3);
     const Key key = key_of(rng);
-    const net::Conn& c = rig.play(1, key.data());
+    const net::Conn& c = rig.play(1, key);
     const auto passes = [&](bool rung) {
         EXPECT_TRUE(rig.r.post(1, {c.slot, c.gen, OutKind::Send, 0, buffer(net::kCipherPass, 1)}));
         u32 n = 0;
@@ -305,9 +306,9 @@ TEST(ReactorCipher, APlaceInTheLineIsNobodyElses) {
     const auto say = [&](const net::Conn& c, u32 n, u8 of) {
         ASSERT_TRUE(rig.r.post(1, {c.slot, c.gen, OutKind::Send, 0, buffer(n, 1, of)}));
     };
-    for (u32 i = 0; i < kBig; ++i) say(rig.play(1, key_of(rng).data()), net::kCipherPiece, 'b');
+    for (u32 i = 0; i < kBig; ++i) say(rig.play(1, key_of(rng)), net::kCipherPiece, 'b');
     rig.pass();  // (all lanes are taken, for some passes yet)
-    const net::Conn& gone = rig.play(1, key_of(rng).data());
+    const net::Conn& gone = rig.play(1, key_of(rng));
     const u32 slot = gone.slot, gen = gone.gen;
     say(gone, 100, 'g');
     rig.pass();
@@ -318,7 +319,7 @@ TEST(ReactorCipher, APlaceInTheLineIsNobodyElses) {
     ASSERT_EQ(rig.free_slots(), 1u);
 
     const Key key = key_of(rng);
-    const net::Conn& here = rig.play(1, key.data());
+    const net::Conn& here = rig.play(1, key);
     ASSERT_EQ(here.slot, slot);
     ASSERT_NE(here.gen, gen);
     say(here, 100, 'h');
@@ -336,7 +337,7 @@ TEST(ReactorCipher, APlaceInTheLineIsNobodyElses) {
     }
     std::vector<u8> said(100, 'h');
     said.insert(said.end(), 3000, 'i');
-    Cfb8Ref ref(key.data(), false);
+    Cfb8Ref ref(key, false);
     ref.run(came.data(), came.size());
     EXPECT_TRUE(came == said) << came.size() << " bytes came";
     EXPECT_EQ(free_returned(rig, 1), kBig + 3);
@@ -350,13 +351,13 @@ TEST(ReactorCipher, ToGoWithNothingToSay) {
         OutboundRig rig(OutboundRig::config(crypto::Cfb8Lanes::kLanes + 1));
         std::mt19937 rng(6);
         const Key key = key_of(rng);
-        const net::Conn& c = rig.play(1, key.data());
+        const net::Conn& c = rig.play(1, key);
         const auto post = [&](const net::Conn& to, OutKind kind, base::ByteBuf* b) {
             ASSERT_TRUE(rig.r.post(1, {to.slot, to.gen, kind, 0, b}));
         };
         if (state == kInLine) {
             for (u32 i = 0; i < crypto::Cfb8Lanes::kLanes; ++i)
-                post(rig.play(1, key_of(rng).data()), OutKind::Send, buffer(net::kCipherPiece, 1));
+                post(rig.play(1, key_of(rng)), OutKind::Send, buffer(net::kCipherPiece, 1));
             rig.pass();
         }
         if (state != kNothing) {
@@ -399,7 +400,7 @@ TEST(ReactorCipher, HowFastItGoesIsTheSameInAnyPieces) {
     for (const u32 pieces : {15u, 16u}) {
         OutboundRig rig(rc);
         std::mt19937 rng(7);
-        net::Conn& c = rig.play(1, key_of(rng).data());
+        net::Conn& c = rig.play(1, key_of(rng));
         const auto say = [&](u32 n) { ASSERT_TRUE(rig.r.post(1, {c.slot, c.gen, OutKind::Send, 0, buffer(n, 1)})); };
         // (The time that passes is taken off the last that is known of it.)
         const auto wait = [&](u64 ns) { c.took_ns -= ns; };
@@ -440,7 +441,7 @@ TEST(ReactorCipher, WhatWasQueuedBeforeTheKeyGoesPlain) {
     rig.pass();
     take(4);  // (the rest of it is still out as the key comes)
     stage("and what is the key? ");
-    rig.r.enable_encryption(c, key.data());
+    rig.r.enable_encryption(c, {}, key);
     stage("welcome");
     rig.pass();
     for (u32 i = 0; i < 4 && !rig.out.empty(); ++i) {
@@ -448,7 +449,7 @@ TEST(ReactorCipher, WhatWasQueuedBeforeTheKeyGoesPlain) {
         rig.pass();
     }
     ASSERT_EQ(came.size(), 41u);
-    Cfb8Ref ref(key.data(), false);
+    Cfb8Ref ref(key, false);
     ref.run(came.data() + 34, 7);
     EXPECT_EQ(std::string(came.begin(), came.end()), "who are you, and what is the key? welcome");
 }

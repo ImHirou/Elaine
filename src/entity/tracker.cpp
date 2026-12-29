@@ -73,7 +73,7 @@ ALWAYS_INLINE bool is_arrow(u32 type) {
 ALWAYS_INLINE bool is_thrown_item(u32 type) {
     return type == entity_type::kSnowball || type == entity_type::kEgg || type == entity_type::kEnderPearl ||
            type == entity_type::kSplashPotion || type == entity_type::kLingeringPotion ||
-           type == entity_type::kExperienceBottle || type == entity_type::kEyeOfEnder;
+           type == entity_type::kExperienceBottle || type == entity_type::kEyeOfEnder || type == entity_type::kIceBall;
 }
 // AbstractHurtingProjectile, of those that fly here: told with what it speeds up by.
 ALWAYS_INLINE bool is_hurting(u32 type) {
@@ -199,6 +199,7 @@ u32 Tracker::spawn(u32 type, bool player, Uuid uuid, double x, double y, double 
     t.to_next = info.update_interval ? 0 : kNever;  // tickCount 0 is a multiple of every interval
     DCHECK(equip_[e] == kNone && owing_[e] == kNone);
     by_[e] = acting_;
+    if (!player) fresh_.push_back(s_.handle(e));
     if (player) {
         purses_.open(s_.slot[e]);
         std::fill_n(row(e), words_, 0);
@@ -380,6 +381,7 @@ u32 monster_data(u32 type, u16 monster) {
     if (classes & mobs::kClassZombie) {
         if (monster & cold::kBabyZombie) mask |= bit_of(ed::zombie::kBaby);
         if (monster & cold::kConverting) mask |= bit_of(ed::zombie::kDrownedConversion);
+        if (monster & cold::kFreezing) mask |= bit_of(ed::zombie::kFrostbiteConversion);
     } else if (classes & mobs::kClassCreeper) {
         if (monster & cold::kSwelling) mask |= bit_of(ed::creeper::kSwellDir);
         if (monster & cold::kPowered) mask |= bit_of(ed::creeper::kIsPowered);
@@ -749,6 +751,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
                     if (mask & bit_of(ed::zombie::kDrownedConversion))
                         p = cb::put_entity_bool(p, ed::zombie::kDrownedConversion, (c->monster & cold::kConverting) != 0);
+                    if (mask & bit_of(ed::zombie::kFrostbiteConversion))
+                        p = cb::put_entity_bool(p, ed::zombie::kFrostbiteConversion, (c->monster & cold::kFreezing) != 0);
                 } else if (classes & mobs::kClassCreeper) {
                     if (mask & bit_of(ed::creeper::kSwellDir))
                         p = cb::put_entity_varint(p, ed::creeper::kSwellDir, ed::serializer::kInt,
@@ -1768,9 +1772,10 @@ HOT void Tracker::fan_out(const u64* bits, u32 n, base::ByteBuf& out) {
 
 // ---------------------------------------------------------------------------- tick
 
-void Tracker::tick(base::ByteBuf* const* outs) {
+void Tracker::look(base::ByteBuf* const* outs) {
     const u32 n = s_.size(), np = s_.players();
     stats_ = {};
+    fresh_.clear();  // (each of them is marked as moved)
 
     // A. Which pairs have to be looked at: ChunkMap.tick re-evaluates an entity when its section
     // changed, ChunkMap.move when a player sent a movement packet; both are in kMoved or found here.
@@ -1794,6 +1799,28 @@ void Tracker::tick(base::ByteBuf* const* outs) {
         for (const u32 e : changed_) s_.flags[e] &= static_cast<u16>(~flag::kMoved);
         drop_bundles();
     }
+}
+
+void Tracker::show_new(base::ByteBuf* const* outs) {
+    if (LIKELY(fresh_.empty())) return;
+    const u32 np = s_.players();
+    find_hiding();
+    for (const Handle h : fresh_) {
+        const u32 e = s_.resolve(h);
+        if (e == kNone) continue;  // (it came and went)
+        if (const u64 sec = section_of(s_.x[e], s_.y[e], s_.z[e]); sec != section_[e])
+            regrid(e, section_[e], sec), section_[e] = sec;
+        for (u32 w = 0; w < np; ++w)
+            if (!sees(w, e) && in_range(w, e)) pair(w, e, *outs[w]);
+        s_.flags[e] &= static_cast<u16>(~flag::kMoved);
+    }
+    fresh_.clear();
+    drop_bundles();
+}
+
+void Tracker::tell(base::ByteBuf* const* outs) {
+    show_new(outs);
+    const u32 n = s_.size(), np = s_.players();
 
     // B. Every entity says what changed, once.
     arena_.clear();

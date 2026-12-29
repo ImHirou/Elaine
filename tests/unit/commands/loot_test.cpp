@@ -17,6 +17,7 @@
 #include "server/commands/command.hpp"
 #include "server/items/jar_loot.hpp"
 #include "server/items/loot_table.hpp"
+#include "server/items/loot_validation.hpp"
 #include "server/items/slot_source.hpp"
 #include "world/block.hpp"
 
@@ -341,6 +342,69 @@ TEST(LootWork, NamesThatFanOutComeToAnEnd) {
     EXPECT_EQ(problems.size(), 5u);  // (one of each kind: what names what is too much is not said to be so again)
 }
 
+// VanillaRegistries.validateLootData (26.4): a table may ask for what its type gives, and the packs are not taken where one asks
+// for more - by itself, by what it names, or as one of the jar's that names what a pack has another of. A condition that asks for
+// more is only never so.
+TEST(LootWork, WhatATableAsksForItsTypeHasToGive) {
+    const auto problems_of = [](std::initializer_list<std::pair<const char*, const char*>> tables, const char* number = nullptr) {
+        const auto all = loot_of_packs();
+        const auto read_table = [](auto t, auto& o, auto& w) { return read_loot_table(t, o, w); };
+        for (const auto& [id, text] : tables) put(all->tables, id, file<LootTable>(text, read_table));
+        if (number)
+            put(all->modifiers, "a:more",
+                file<ItemModifier>(number, [](auto t, auto& o, auto& w) { return read_item_modifier(t, o, w); }));
+        all->tables_changed = tables_changed_by(*all);
+        packs::Library library;
+        library.loot = all;
+        std::vector<std::string> problems;
+        EXPECT_EQ(loot_problems(library, problems), problems.empty());
+        return problems;
+    };
+    const auto says = [](const std::vector<std::string>& all, std::string_view who, std::string_view what) {
+        return all.size() == 1 && all[0].starts_with(who) && all[0].find(what) != std::string::npos;
+    };
+#define FORTUNE "{type:apply_bonus,enchantment:fortune,formula:ore_drops}"
+#define COAL "pools:[{rolls:1,entries:[{type:item,name:coal,modifier:" FORTUNE "}]}]"
+    EXPECT_TRUE(problems_of({{"a:block", "{type:block," COAL "}"}, {"a:any", "{" COAL "}"}, {"a:all", "{type:generic," COAL "}"}})
+                    .empty());
+    EXPECT_TRUE(problems_of({{"a:none", "{type:'x:none'," COAL "}"}}).empty());  // (lenientOptionalFieldOf: as good as no type)
+    EXPECT_TRUE(says(problems_of({{"a:chest", "{type:chest," COAL "}"}}), "a:chest (minecraft:loot_table)", "minecraft:tool"));
+    // By a name: a table of a chest that gives what a block does; a modifier, which by itself may ask for anything.
+    EXPECT_TRUE(says(problems_of({{"a:block", "{type:block," COAL "}"},
+                                  {"a:chest", "{type:chest,pools:[{rolls:1,entries:[{type:loot_table,value:'a:block'}]}]}"}}),
+                     "a:chest", "a:block"));
+    EXPECT_TRUE(
+        says(problems_of({{"a:chest", "{type:chest,pools:[{rolls:1,entries:[{type:item,name:coal,modifier:'a:more'}]}]}"},
+                          {"a:block", "{type:block,pools:[{rolls:1,entries:[{type:item,name:coal,modifier:'a:more'}]}]}"}},
+                         FORTUNE),
+             "a:chest", "a:more"));
+    // One of the jar's, by another in the place of what it names: nobody has killed anything where one fishes. (A guardian's
+    // names it, too, and there somebody has.)
+    const std::vector<std::string> jars =
+        problems_of({{"minecraft:gameplay/fishing/fish",
+                      "{type:entity,pools:[{rolls:1,entries:[{type:item,"
+                      "name:cod,modifier:{type:enchanted_count_increase,enchantment:looting,count:1}}]}]}"}});
+    EXPECT_TRUE(says(jars, "minecraft:gameplay/fishing (", "minecraft:attacking_entity")) << testing::PrintToString(jars);
+    // What is never so is no mistake, nor what hangs on it.
+    EXPECT_TRUE(problems_of({{"a:chest",
+                              "{type:chest,pools:[{condition:{type:match_tool},rolls:1,entries:[{type:item,name:coal,"
+                              "modifier:" FORTUNE "}]},{rolls:1,entries:[{type:item,name:coal,modifier:{type:apply_bonus,"
+                              "enchantment:fortune,formula:ore_drops,condition:{type:killed_by_player}}}]}]}"}})
+                    .empty());
+#undef COAL
+#undef FORTUNE
+    // As the jar has them all of its tables are right.
+    for (u32 i = 0; i < jar_table_count(); ++i) {
+        const LootTable* const table = jar_table(i);
+        ASSERT_NE(table, nullptr) << jar_table_name(i);
+        const u32 allowed = loot_key::allowed(plain_loot_name(table->type));
+        EXPECT_NE(allowed, ~0u) << jar_table_name(i) << " is of the type " << table->type;
+        LootValidation asks(allowed, nullptr);
+        asks(*table);
+        EXPECT_TRUE(asks.good()) << jar_table_name(i) << ": " << asks.why();
+    }
+}
+
 // A pack may have a quarter of a million files, and each may name the next: that is gone through on no stack of ours.
 TEST(LootWork, AChainOfNamesIsAsLongAsItLikes) {
     packs::Library all;
@@ -579,6 +643,17 @@ TEST(LootConditions, OfTheLevel) {
     c.level.blocks[0] = proto::gen::block::kStone;
     EXPECT_TRUE(c.holds("{type:location_check,predicate:{block:{blocks:stone}}}"));
     EXPECT_FALSE(c.holds("{type:location_check,predicate:{block:{blocks:['dirt','sand']}}}"));
+    // FluidPredicate: a fluid is its source and its flow both, and says which by its properties; none has no properties.
+    const auto fluid = [&](const std::string& predicate) {
+        return c.holds("{type:location_check,predicate:{fluid:" + predicate + "}}");
+    };
+    EXPECT_TRUE(fluid("{}") && fluid("{fluids:empty}") && !fluid("{fluids:water}") && !fluid("{state:{source:'false'}}"));
+    c.level.blocks[0] = proto::gen::block::kWater;
+    EXPECT_TRUE(fluid("{fluids:water}") && fluid("{fluids:water,state:{source:'true',level:'8'}}"));
+    EXPECT_FALSE(fluid("{fluids:lava}") || fluid("{state:{source:'false'}}") || fluid("{state:{falling:'false'}}"));
+    c.level.blocks[0] = static_cast<world::BlockState>(proto::gen::block::kWater + 6);  // two of eight, and it flows
+    EXPECT_TRUE(fluid("{fluids:water}") && fluid("{state:{source:'false',level:{min:'2',max:'2'}}}"));
+    EXPECT_FALSE(fluid("{fluids:water,state:{source:'true'}}") || fluid("{state:{level:{min:'3'}}}"));
     EXPECT_TRUE(c.holds("{type:int_value_check,value:4,test:{min:3}}"));
     EXPECT_FALSE(c.holds("{type:int_value_check,value:4,test:5}"));
     EXPECT_TRUE(c.holds("{type:float_value_check,value:0.5,test:{min:0.5,max:0.5}}"));

@@ -192,13 +192,15 @@ void Game::tick_falling(u32 slot, u32 row) {
     const bool concrete = info.kind == block_kind::kConcretePowder;
     bool in_water = concrete && world::holds_water(state_for_client(pos));
     // Fallable.onBrokenAfterFall: a stalactite and an anvil are heard to break; suspicious sand is seen to, where
-    // the middle of the entity is ("BlockPos.containing(entity.getBoundingBox().getCenter())").
+    // the middle of the entity is ("BlockPos.containing(entity.getBoundingBox().getCenter())") - and heard, unless the entity is
+    // silent (LevelEvent.playParticlesAndSoundDestroyBlock).
     const auto broken_after_fall = [&] {
         if (info.kind == block_kind::kSpeleothem) level_event(info.alt[2], pos, 0);
         if (info.kind == block_kind::kAnvil && !silent) level_event(1029, pos, 0);
         if (info.kind == block_kind::kBrushable) {
             const double middle = m.pos[1] + static_cast<double>(phys::kFallingBlock.height) / 2.0;
-            level_event(2001, {floor_int(m.pos[0]), floor_int(middle), floor_int(m.pos[2])}, static_cast<i32>(state));
+            level_event(silent ? kLevelEventBlockBits : kLevelEventDestroyBlock,
+                        {floor_int(m.pos[0]), floor_int(middle), floor_int(m.pos[2])}, static_cast<i32>(state));
             game_event(events::kBlockDestroy, m.pos[0], middle, m.pos[2]);  // (by the entity, which is no more)
         }
     };

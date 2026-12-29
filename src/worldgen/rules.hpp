@@ -44,4 +44,20 @@ ALWAYS_INLINE bool rule_holds(Region& region, const ft::Rule& rule, u32 state, i
     return other_rule_holds(region, rule, state, y, random);
 }
 
+// AbstractOreFeature: what becomes of a block - the first target that takes it says -, or less than nothing. An ore that shuns
+// the open draws (checkAirExposure), and failing that has to have no air on any of its six sides.
+template <class Block>
+i32 ore_of(Region& region, const ft::Ore& ore, u16 state, FeatureRandom& random, Region::Pos at, Block&& block) {
+    for (u32 t = ore.first; t < static_cast<u32>(ore.first) + ore.targets; ++t) {
+        if (!rule_holds(region, ft::kRules[ft::kOreTargets[t].rule], state, at.y, random)) continue;
+        const float discard = ore.discard_chance_on_air_exposure;
+        if (discard > 0.0f && (discard >= 1.0f || random.next_float() < discard))
+            for (u32 d = 0; d < 6; ++d)
+                if (world::is_air(block(Region::Pos{at.x + world::kStepX[d], at.y + world::kStepY[d], at.z + world::kStepZ[d]})))
+                    return -1;
+        return ft::kOreTargets[t].state;
+    }
+    return -1;
+}
+
 }  // namespace worldgen

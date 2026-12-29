@@ -429,8 +429,8 @@ TEST(TimeCommandArguments, WhatTheServerSuggests) {
 }
 
 TEST(TickCommandArguments, ItsSuggestionsAreItsOwn) {
-    // TickCommand gives its rate and its times suggestions of its own (`.suggests`): a fixed
-    // list each, which the server is asked for - in place of what the type would offer.
+    // TickCommand gives its rate and its times suggestions of its own (SuggestLiteralString): a fixed list each, which the
+    // client is told and offers by itself - in place of what the type would offer.
     cmd::Registry r;
     r.add("tick rate <rate:float(1,10000)=20>", cmd::kAll, &nothing);
     r.add("tick step", cmd::kAll, &nothing);

@@ -32,7 +32,7 @@ def _worlds_biomes(c: Client, joined: dict, chunk: tuple, sections: int = 24) ->
     """The biomes of a chunk the client holds, by their names."""
     names = joined["config"]["registries"]["minecraft:worldgen/biome"]
     parsed = mc.parse_chunk(mc.Reader(c.chunks.raw(chunk)), sections=sections)
-    return {names[mc.paletted_get(s["biomes"], i)] for s in parsed["sections"] for i in range(64)}
+    return {names[mc.paletted_get(s["biomes"], i)] for s in parsed["sections"] for i in range(0, 4096, 61)}
 
 
 def _worlds_waits(c: Client, done, what: str) -> list:

@@ -106,10 +106,15 @@ void look_at_blocks(World& w, const Kind& k, Motion& m, Body& b, CartRun& run) {
         for (u32 a = 0; a < 3; ++a) b.told_at[b.told][a] = met[i][a];
 }
 
-// AbstractMinecart.move, of the old behaviour: "super.move(moverType, delta); applyEffectsFromBlocks()".
+// AbstractMinecart.move, of the old behaviour: "super.move(moverType, delta); applyEffectsFromBlocks()" - which counts a fall of
+// no way at all, where it is by now: on the ground it comes down there from as high as it fell before this move - and then
+// "updateFallDistanceAndCheckFallDamage(position().y - oldPosition.y, onGround(), ...)", by which it does once more, from as high
+// as the move alone took it down.
 void cart_move(World& w, const Kind& k, Motion& m, Body& b, CartRun& run, double dx, double dy, double dz) {
+    const double from = m.pos[1];
     move(w, k, m, b, dx, dy, dz);
     look_at_blocks(w, k, m, b, run);
+    fell(w, k, m, b, m.pos[1] - from);
 }
 
 // applyNaturalSlowdown, of its class.

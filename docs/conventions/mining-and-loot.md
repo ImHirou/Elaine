@@ -1,8 +1,8 @@
 # Mining and loot
 
 `server/blocks/mining.cpp` is `ServerPlayerGameMode`, and it is right when a client that counts by itself
-agrees: keep vanilla's fields, its order and its float expressions (`server/blocks/mining.hpp`), its oddities too (the delayed
-destroy counts with the tick a block began at). How fast and with what is asked of `item/tool.*` - a block's destroy
+agrees: keep vanilla's fields, its order and its float expressions (`server/blocks/mining.hpp`). A block that its client said
+was done too early is counted on by itself (`delayed_start`) for the ticks since it was begun, and breaks when they are enough. How fast and with what is asked of `item/tool.*` - a block's destroy
 time, the stack's TOOL rules - never of a list of blocks or items in code; what a block gives is `Game::block_drops` and
 nothing else: the jar's table, compiled by `gen_mining.LootCompiler` (a condition, a function or an entry it has no word
 for stops the generator - give it a row and a case in `server/items/loot.cpp`, written from its class, with a table of the jar
@@ -65,7 +65,7 @@ There are two evaluators of loot, and which of them runs is decided in one place
 - **The evaluator of what is written** (`server/items/loot_context.hpp`, `loot_table.hpp`, `item_modifier.hpp`, `predicates.hpp`) runs a tree a codec
   has read: out of a line, out of a data pack - and out of the jar, where a line or a pack names one of its tables
   (`jar_loot.hpp`: the jar's own files are in the program, `packs/own.hpp`, each read when somebody first asks). It has every entry, function,
-  condition and number of 26.3, and draws what vanilla draws, in vanilla's order: `ChestLoot` holds both
+  condition and number of 26.4, and draws what vanilla draws, in vanilla's order: `ChestLoot` holds both
   evaluators to the same golden file. Nothing it has read is a thread's own: a stack's components are bytes (never an `item::PatchId`), a name
   stays a name until it is asked for.
 
@@ -120,7 +120,7 @@ unit that counts it (`LootWork.*`), never a clock.
   line or out of one. What is behind the end is not made, and nobody is told. The dearest table of the jar's costs 1 205 units (`chests/ancient_city`,
   of two hundred rolls of each).
 - A table that comes back to itself ends there (`visited`), as in vanilla. Of a pack `loot_problems` tells what names what there is not, what goes
-  round in a circle, and what costs more, each name as often as it is named, than a line has: such packs are not taken.
+  round in a circle, what asks for a key that its table's type does not give, and what costs more, each name as often as it is named, than a line has: such packs are not taken.
 
 **Nothing is held while a table runs.** Its sequence is taken out of `Shared` and put back when it is done (`take_out`, `put_back`); who asks for the
 same one meanwhile is of another dimension, and draws from a fork of it. With one dimension asking at a time that is vanilla's sequence to the bit;

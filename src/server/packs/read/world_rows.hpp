@@ -8,6 +8,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <memory>
 #include <span>
@@ -82,6 +83,9 @@ class WorldRows {
     // himself.
     ft::Height height(Record& in, Record::Both at, u32 deep = 0);
     u16 keep(Record& in, const ft::Height& height);
+
+    // IntProvider.minInclusive, maxInclusive: of a row of ft::kInts.
+    std::array<i32, 2> ends(u32 row) const;
 
     // RuleTest.CODEC: a row of ft::kRules.
     u16 rule(Record& in, std::string_view key);

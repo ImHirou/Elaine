@@ -223,8 +223,6 @@ void Game::tick_fishing_hook(u32 slot, u32 row) {
         send_note(note, {});
         return remove_shot(slot);
     }
-    // "syncronizedRandom.setSeed(getUUID().getLeastSignificantBits() ^ level().getGameTime())"
-    worldgen::LegacyRandom together(static_cast<i64>(ents_.uuid[row].lo ^ time_));
     phys::Motion m = motion_of(row);
     phys::World w = phys_world(slot);
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
@@ -265,7 +263,7 @@ void Game::tick_fishing_hook(u32 slot, u32 row) {
         }
         // checkCollision
         phys::Flight f;
-        phys::hook_look(w, m, f);
+        phys::hook_look(w, m, movers_[slot].body, f);
         double where[3];
         const u32 met = hook_meets(slot, row, f, m.vel, owner, where);
         if (met != kNone || f.block.hit) {
@@ -313,7 +311,11 @@ void Game::tick_fishing_hook(u32 slot, u32 row) {
         if (in_water) {
             h->out_of_water = std::max(0, h->out_of_water - 1);
             if (ents_.biting(row)) {
-                // "add(0.0, -0.1 * (double) syncronizedRandom.nextFloat() * (double) syncronizedRandom.nextFloat(), 0.0)"
+                // setSynchronizedRandomSeed: "random.setSeed(getUUID().getLeastSignificantBits() ^ level().getGameTime())"; and
+                // "addDeltaMovement(0.0, -0.1 * (double) synchronizedRandom.nextFloat() * (double)
+                // synchronizedRandom.nextFloat(), 0.0)"
+                worldgen::LegacyRandom& together = h->together;
+                together.set_seed(static_cast<i64>(ents_.uuid[row].lo ^ static_cast<u64>(time_)));
                 const double down = -0.1 * static_cast<double>(together.next_float());
                 m.vel[0] = m.vel[0] + 0.0, m.vel[2] = m.vel[2] + 0.0;
                 m.vel[1] = m.vel[1] + down * static_cast<double>(together.next_float());
@@ -331,8 +333,8 @@ void Game::tick_fishing_hook(u32 slot, u32 row) {
                 bool rains() const { return game.raining_at(over); }
                 bool sees_sky() const { return game.sees_sky(over); }
                 bool is_water(double x, double y, double z) const {
-                    return world::block_of(game.world_.block(floor_int(x), floor_int(y), floor_int(z))) ==
-                           world::block_of(static_cast<BlockState>(gen::block::kWater));
+                    return world::fluid_type(world::fluid_of(game.world_.block(floor_int(x), floor_int(y), floor_int(z)))) ==
+                           world::fluid::kWater;
                 }
                 void bubble(double x, double y, double z, i32 count, double xd, double yd, double zd, double speed) {
                     game.send_particles(gen::particle::kBubble, x, y, z, count, xd, yd, zd, speed);
@@ -348,12 +350,12 @@ void Game::tick_fishing_hook(u32 slot, u32 row) {
                                     at.pos[0], at.pos[1], at.pos[2], 0.25f, pitch);
                 }
                 // onSyncedDataUpdated(DATA_BITING): one that something bites goes down with it - "(double) (-0.4f *
-                // Mth.nextFloat(syncronizedRandom, 0.6f, 1.0f))".
+                // Mth.nextFloat(synchronizedRandom, 0.6f, 1.0f))" - of what the last bite left, or as it was made.
                 void bites(bool on) {
                     game.ents_.set_biting(row, on);
                     if (on) down = static_cast<double>(-0.4f * (together.next_float() * (1.0f - 0.6f) + 0.6f));
                 }
-            } level{*this, row, {at.x, at.y + 1, at.z}, m, together, m.vel[1]};
+            } level{*this, row, {at.x, at.y + 1, at.z}, m, h->together, m.vel[1]};
             catch_fish(*h, m.pos, level);
         } else {
             h->out_of_water = std::min(10, h->out_of_water + 1);

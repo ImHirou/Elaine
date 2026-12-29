@@ -47,7 +47,7 @@ bool smoke_source(BlockState below) { return world::block_of(below) == world::bl
 // over a bale of hay.
 BlockState Game::campfire_for_placement(u32 pi, const BlockInfo& block, BlockPos at) const {
     const bool water = world::holds_water_source(state_for_client(at));
-    const u32 facing = horizontal_direction(ents_.yaw[pi]) - world::kNorth;
+    const u32 facing = placer_looks(pi) - world::kNorth;
     return static_cast<BlockState>(block.first_state + facing * fire::kFacingStride + (water ? fire::kLitStride : 0) +
                                    (smoke_source(state_for_client({at.x, at.y - 1, at.z})) ? 0 : fire::kSignalFireStride) +
                                    (water ? 0 : fire::kWaterloggedStride));
@@ -170,8 +170,8 @@ void Game::tick_campfire(u32 chest) {
             i32& progress = c.num[Chest::kCookProgress + slot];
             if (LIKELY(progress <= 0)) continue;
             changed = true;
-            // "Mth.clamp(cookingProgress - 2, 0, cookingTime)" (BURN_COOL_SPEED), of a time that may be below nought
-            progress = std::min(std::max(progress - 2, 0), c.num[Chest::kCookTotal + slot]);
+            // "Math.clamp(cookingProgress - 2, 0, Math.max(0, cookingTime))" (BURN_COOL_SPEED)
+            progress = std::clamp(progress - 2, 0, std::max(0, c.num[Chest::kCookTotal + slot]));
         }
     }
     if (changed) world_.mark_dirty(pos.x, pos.z);
@@ -190,10 +190,10 @@ void Game::tick_tickers(u32 before) {
         }
         const Chest& c = chests_[id];
         if (c.made >= before) return;
-        // One with nothing to do costs this test: a jukebox that is silent, a campfire nothing lies on and
-        // nothing has cooked on.
+        // One with nothing to do costs this test: a jukebox that is silent (and under no container: a look at its block), a
+        // campfire nothing lies on and nothing has cooked on.
         if (c.ticker == Chest::kJukeboxTicker) {
-            if (LIKELY(c.num[Chest::kSong] == 0)) continue;
+            if (LIKELY(c.num[Chest::kSong] == 0) && LIKELY(!jukebox_waits(c))) continue;
         } else if (c.ticker == Chest::kBrewingTicker) {
             // (A stand that neither brews nor could begin to, has fuel or none to take, and whose bottles are
             // the ones its block shows.)

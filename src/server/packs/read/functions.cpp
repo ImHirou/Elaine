@@ -25,6 +25,7 @@ bool good_line(void* ctx, std::string_view line, std::string& why) {
     registry.parse(line, level, parsed);
     if (parsed.run) return true;
     why = parsed.error.message.plain();
+    if (parsed.error.kind == cmd::Error::kNotValid) why += " (" + parsed.error.detail + ")";
     if (parsed.error.cursor < 0) return false;
     const usize at = std::min(static_cast<usize>(parsed.error.cursor), line.size());
     why += " at position " + std::to_string(at) + ": ";
@@ -44,7 +45,7 @@ void read_lines(const Reading& r, const Library& out, Functions& made) {
     all.each("function", ".mcfunction", [&](std::string id, Stack stack) {
         if (r.lines.commands && !check.good) {  // (the first there is: a server without any makes none)
             r.lines.commands(commands.first);
-            commands.first.names_of(&names);
+            commands.first.names_of(&names, &all.may());
             check = {&good_line, &commands};
         }
         Function function;

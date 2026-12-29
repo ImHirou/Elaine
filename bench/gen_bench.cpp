@@ -166,9 +166,9 @@ void terrain_steps() {
     CarverArea carvers;
     std::vector<u16> own(world.level_sections() * 64);
     const std::vector<At> at = places(10);
-    Cost biomes, context, fill, surface, mark, apply;
+    Cost biomes, context, fill, solid, mark, whole;
     for (u32 round = 0; round < 3; ++round) {
-        Cost b, c, f, s, m, a;
+        Cost b, c, f, s, m, w;
         for (usize i = 0; i < at.size(); ++i) {
             const At& p = at[i];
             if (i % 16 == 0) {
@@ -183,29 +183,32 @@ void terrain_steps() {
             b.of([&] { columns->grid(climate, p.x, p.z, *grid, own.data()); });
             alignas(NoiseChunk) unsigned char room[sizeof(NoiseChunk)];
             NoiseChunk* chunk = nullptr;
-            c.of([&] { chunk = new (room) NoiseChunk(world, sampler, p.x, p.z, nullptr, area.get()); });
-            f.of([&] { fill_from_noise(*chunk, *terrain); });
-            s.of([&] { build_surface(world, *chunk, *grid, *terrain); });
             m.of([&] {
                 mask->begin(world);
                 carvers.mark(p.x, p.z, *mask);
             });
-            CarverBiomes carver_biomes{uncached, world.generation(), kNoLeaf, world.one_climate() ? grid.get() : nullptr};
-            a.of([&] {
-                if (!mask->empty()) apply_carving_mask(world, *chunk, carver_biomes, *mask, *terrain);
-            });
+            // (The noise alone, then all of the ground with nothing carved, then as it is: each from the start, but that the
+            // first finds the corners of the cells for all three.)
+            c.of([&] { chunk = new (room) NoiseChunk(world, sampler, p.x, p.z, nullptr, area.get()); });
+            f.of([&] { fill_from_noise(*chunk, *terrain); });
+            for (const bool carved : {false, true}) {
+                chunk->~NoiseChunk();
+                chunk = new (room) NoiseChunk(world, sampler, p.x, p.z, nullptr, area.get());
+                terrain->begin(world, p.x, p.z);
+                (carved ? w : s).of([&] { build_terrain(world, *chunk, *grid, carved ? mask.get() : nullptr, *terrain); });
+            }
             chunk->~NoiseChunk();
             g_sink = terrain->blocks[12345];
         }
-        biomes.least(b), context.least(c), fill.least(f), surface.least(s), mark.least(m), apply.least(a);
+        biomes.least(b), context.least(c), fill.least(f), solid.least(s), mark.least(m), whole.least(w);
     }
     const double n = static_cast<double>(at.size());
     biomes.print("gen stages: biomes", n, "chunk");
     context.print("gen stages: aquifer's surface", n, "chunk");
     fill.print("gen stages: density and aquifers", n, "chunk");
-    surface.print("gen stages: surface, ore veins", n, "chunk");
+    solid.print("gen stages: ...and surface, ore veins", n, "chunk");
+    whole.print("gen stages: ...and what is carved", n, "chunk");
     mark.print("gen stages: carvers, their marks", n, "chunk");
-    apply.print("gen stages: carvers, applied", n, "chunk");
 }
 
 // The squares of starts around whatever is asked for, made as they are first needed.
@@ -249,7 +252,7 @@ void terrain_of_presets() {
                 GenChunk made;
                 const GenAround around = squares.around(p.x, p.z, 1);
                 c.of([&] { gen.make_base(p.x, p.z, around, made); });
-                g_sink = made.cells[0];
+                g_sink = made.biome[0];
             }
             all.least(c);
         }
@@ -262,7 +265,7 @@ void terrain_of_presets() {
                 for (u32 k = 0; k < 16; ++k) area[k] = &made[k];
                 const GenAround around = squares.around(at[i].x, at[i].z, 4);
                 c.of([&] { gen.make_bases(at[i].x, at[i].z, around, area); });
-                g_sink = made[5].cells[0];
+                g_sink = made[5].biome[0];
             }
             areas.least(c);
         }
@@ -654,7 +657,7 @@ u64 hash_of(const GenChunk& g) {
         g.sections[si].unpack(states);
         h.add(states, sizeof states);
     }
-    h.add(g.cells, g.sections_count * 64 * sizeof(u16));
+    for (u32 i = 0; i < g.sections_count * 4096u; ++i) h.add(g.biome_at(i));
     h.add(g.height, sizeof g.height);
     h.add(g.marks.data(), g.marks.size() * 4);
     for (const std::vector<SavedTick>* ticks : {&g.block_ticks, &g.fluid_ticks})

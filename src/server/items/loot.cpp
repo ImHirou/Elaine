@@ -1141,6 +1141,8 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
     for (u32 i = 0; i < n; ++i) {
         if (drops[i].count <= 0) continue;
         const ItemStack stack = loot::stack_of(drops[i]);
+        if (UNLIKELY(item::broken(stack)))
+            continue;  // Entity.spawnAtLocation: "if (itemStack.isEmpty() || itemStack.isBroken())"
         // LootTable.createStackSplitter, and Entity.spawnAtLocation of each: setDefaultPickUpDelay.
         const i32 most = static_cast<i32>(stack.max_stack());
         for (i32 left = drops[i].count; left > 0; left -= most, ++made)

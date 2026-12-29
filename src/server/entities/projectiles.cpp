@@ -25,6 +25,7 @@
 
 #include "item/ammo.hpp"
 #include "item/codec.hpp"
+#include "server/entities/combat.hpp"
 #include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"
@@ -88,6 +89,7 @@ u8 Game::shot_kind(u32 type) {
         case entity_type::kLlamaSpit: return kShotSpit;
         case entity_type::kFireball: return kShotLargeFireball;
         case entity_type::kWitherSkull: return kShotWitherSkull;
+        case entity_type::kIceBall: return kShotIceBall;
         default: return kNoShot;
     }
 }
@@ -115,10 +117,11 @@ ItemStack Game::default_shot_item(u8 kind) {
                                      0,
                                      gen::item::kFireCharge,
                                      0,
-                                     0};
+                                     0,
+                                     gen::item::kIceBall};
     static_assert(std::size(kItems) == kShotKinds && kShotBullet == 6 && kShotDragonFireball == 11 && kShotRocket == 12 &&
                   kShotTrident == 13 && kShotEye == 16 && kShotHook == 17 && kShotLargeFireball == 18 && kShotSpit == 19 &&
-                  kShotWitherSkull == 20);
+                  kShotWitherSkull == 20 && kShotIceBall == 21);
     // (a ShulkerBullet is no item's, nor is a DragonFireball, a wind charge, a hook, spit, a WitherSkull)
     if (!has_item(kind)) return {};
     return ItemStack(kItems[kind], 1);
@@ -285,7 +288,7 @@ u32 Game::shoot_towards(u32 type, const double at[3], const double towards[3], I
     return slot;
 }
 
-// SnowballItem / EggItem / EnderpearlItem.use: heard by everybody about, thrown the way its holder looks at a
+// SnowballItem / EggItem / EnderpearlItem / IceBallItem.use: heard by everybody about, thrown the way its holder looks at a
 // block and a half a tick, one less in the hand - and of a pearl, a second before the next (its use_cooldown: Game::after_use,
 // of whoever asked for this). SplashPotionItem / LingeringPotionItem / ExperienceBottleItem.use: the
 // same, but twenty degrees over that way ("-20.0f") and slower.
@@ -299,6 +302,7 @@ Game::Used Game::throw_item(u32 pi, const ItemStack& held, u32 hand) {
         constexpr u32 kNeutral = cb::Sound::kSourceNeutral, kPlayers = cb::Sound::kSourcePlayers;
         switch (held.info().kind) {
             case gen::item_kind::kEgg: return {entity_type::kEgg, gen::sound::kEntityEggThrow, kPlayers, 0.0f, 1.5f};
+            case gen::item_kind::kIceBall: return {entity_type::kIceBall, gen::sound::kEntityIceBallThrow, kPlayers, 0.0f, 1.5f};
             case gen::item_kind::kEnderPearl:
                 return {entity_type::kEnderPearl, gen::sound::kEntityEnderPearlThrow, kNeutral, 0.0f, 1.5f};
             case gen::item_kind::kSplashPotion:
@@ -310,6 +314,7 @@ Game::Used Game::throw_item(u32 pi, const ItemStack& held, u32 hand) {
             default: return {entity_type::kSnowball, gen::sound::kEntitySnowballThrow, kNeutral, 0.0f, 1.5f};
         }
     }();
+    if (UNLIKELY(shot_kind(how.type) == kNoShot)) return Used::kFail;  // (a type that this server does not move)
     play_sound(how.sound, how.source, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.5f, 0.4f / (random_float() * 0.4f + 0.8f));
     const u32 item = held.item();
     spawned_of(shoot_from(how.type, pi, held.with_count(1), how.y_offset, how.power, 1.0f), held);
@@ -506,10 +511,7 @@ void Game::forget_pierced(Shot& s) {
 bool Game::shot_outside_owner(u32, u32 row, u32 owner, const double velocity[3]) {
     if (owner == kNone) return true;
     const world::Aabb way = reach_of(box_of(row), velocity);
-    const auto touches = [&](u32 who) {
-        const bool pickable = who < players_.size() ? !players_[who].spectator() : entity_type::pickable(ents_.type[who]);
-        return pickable && world::intersects(way, box_of(who));
-    };
+    const auto touches = [&](u32 who) { return world::intersects(way, box_of(who)); };
     if (LIKELY(!ents_.mounted(owner))) return !touches(owner);
     // "getOwner().getRootVehicle().getSelfAndPassengers()"
     aboard_.assign(1, ents_.riding.root(ents_.slot[owner]));
@@ -551,9 +553,13 @@ u32 Game::shot_meets(u32 slot, u32 row, const double from[3], const double to[3]
         if (!shot_can_hit(slot, target, owner)) continue;
         look(target, box_of(target), kNone);
     }
-    // A dragon is hit where its parts are (EnderDragon.isPickable: no; EnderDragonPart's: yes) - by what it shot itself, too,
-    // from the first tick on: a part is nobody's vehicle (Projectile.canHitEntity). And a part lives as long as it is there.
-    parts_in(area, [&](u32 dragon, u32 part) { look(dragon, dragon_part_box(dragon, part), part); });
+    // A dragon is hit where its parts are (EnderDragon.isPickable: no; EnderDragonPart's: yes) - by what it shot itself not
+    // before that is clear of it (Projectile.canHitEntity: "owner.isPartOfSameEntityGraph(entity)", and a part is of its
+    // dragon's: EnderDragonPart.getGraphRoot). And a part lives as long as it is there.
+    parts_in(area, [&](u32 dragon, u32 part) {
+        if (shot_spares_parts(s, owner, dragon)) return;
+        look(dragon, dragon_part_box(dragon, part), part);
+    });
     return found;
 }
 
@@ -602,6 +608,7 @@ void Game::arrow_meets(u32 slot, u32 row, const double from[3], const double to[
     // ...and a dragon's parts, as shot_meets has them - each an entity of its own, whom an arrow goes through once.
     parts_in(area, [&](u32 dragon, u32 part) {
         if (UNLIKELY(s.pierced_count != 0) && has_pierced(s, ents_.handle(dragon), part)) return;
+        if (shot_spares_parts(s, owner, dragon)) return;
         look(dragon, dragon_part_box(dragon, part), dragon_of(dragon).body.part[part], part);
     });
 }
@@ -973,23 +980,32 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
     if (kind == kShotDragonFireball || potion_kind(kind) || kind == kShotExperienceBottle) {
         shot_landed(slot, itself, at[0], at[1], at[2]);
         if (kind == kShotDragonFireball)
-            dragon_fireball_hit(slot, target);  // (server/entities/clouds.cpp)
+            dragon_fireball_hit(slot);  // (server/entities/clouds.cpp)
         else if (potion_kind(kind))
             potion_hit(slot, target, at, nullptr);  // (server/entities/potions.cpp)
         else
             experience_bottle_hit(slot, at, nullptr);
         return false;
     }
-    // Snowball / ThrownEgg / ThrownEnderpearl.onHitEntity: "entity.hurt(damageSources().thrown(this, getOwner()), 0)"
-    // - a snowball three points to a blaze.
+    // ThrownEgg / ThrownEnderpearl.onHitEntity: "entity.hurt(damageSources().thrown(this, getOwner()), 0)"; and
+    // ThrowableBallProjectile's: "wasHurt = entity.hurtServer(serverLevel, source, (float) damage); if (wasHurt && damage > 0 &&
+    // entity instanceof LivingEntity mob) EnchantmentHelper.doPostAttackEffectsWithItemSource(serverLevel, mob, source,
+    // getWeaponItem())" - the stack it is shown as -, where getDamage is 3 of a snowball to a blaze, and of a ball of ice
+    // "Mth.ceil(Math.clamp(pow * 1.3f, 0.0f, 2.1474836E9f))", by how fast it is.
     const u32 owner = shot_owner(slot);
     entity::DamageSource source;
     source.type = dmg::kThrown;
     source.direct = slot;
     source.cause = owner == kNone ? entity::kNoEntity : ents_.slot[owner];
-    hurt_part(row, shots_[slot].met_part, source, kind == kShotSnowball && ents_.type[row] == entity_type::kBlaze ? 3.0f : 0.0f);
+    float damage = kind == kShotSnowball && ents_.type[row] == entity_type::kBlaze ? 3.0f : 0.0f;
+    const u32 self = ents_.by_slot(slot);
+    if (kind == kShotIceBall) damage = hit::ice_ball_damage(ents_.vx[self], ents_.vy[self], ents_.vz[self]);
+    const u32 part = shots_[slot].met_part;
+    const ItemStack thrown = damage > 0.0f ? ents_.item[self] : ItemStack();
+    if (hurt_part(row, part, source, damage) && damage > 0.0f && part == kNone)
+        post_attack_effects(target, source, &thrown, Enchants::kShotItem);
     shot_landed(slot, itself, at[0], at[1], at[2]);
-    if (is_shot(slot)) thrown_hit(slot);
+    if (is_shot(slot)) thrown_hit(slot, {at[0], at[1], at[2]});
     return false;
 }
 
@@ -1125,10 +1141,10 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     // (A potion's onHitBlock puts out what burns there before the event of it is posted: potion_hit does both.)
     if (potion_kind(kind)) return potion_hit(slot, 0, hit.at, &hit);
     shot_landed_in(slot, {hit.x, hit.y, hit.z});
-    if (kind == kShotDragonFireball) return dragon_fireball_hit(slot, 0);
+    if (kind == kShotDragonFireball) return dragon_fireball_hit(slot);
     if (kind == kShotSpit) return remove_shot(slot);  // LlamaSpit.onHitBlock
     if (kind == kShotExperienceBottle) return experience_bottle_hit(slot, hit.at, &hit);
-    thrown_hit(slot);
+    thrown_hit(slot, hit.at);
 }
 
 // Projectile.mayInteract: a player's where that one may (Level.mayInteract: within the world border), and nobody's, always; of
@@ -1143,18 +1159,19 @@ bool Game::shot_may_interact(u32 slot, BlockPos pos) {
 
 // Projectile.mayBreak: what is in the type tag #impact_projectiles - an arrow, a trident, a snowball, an egg, a fireball, a wind
 // charge, a rocket; no pearl, no bottle, and no shulker's bullet -, by the rule projectiles_can_break_blocks,
-// and by canBreakBlockInAdventureMode: a player's who is no adventurer, or nobody's where a player that is new would be none
-// ("level.getServer().getDefaultGameType()": /defaultgamemode's). Anybody else's breaks what the CAN_BREAK of its stack names: an
-// arrow's, which has it from there (AbstractArrow's applyComponentsFromItemStack), and no other's.
+// and by ownerCanBreakBlock: anybody's what the CAN_BREAK of its stack names - an arrow's, which has it from there
+// (AbstractArrow's applyComponentsFromItemStack), and no other's -; else nobody's where a player that is new would be no
+// adventurer
+// ("level.getServer().getDefaultGameType()": /defaultgamemode's), a player's who is none, and a mob's by the rule mob_griefing.
 bool Game::shot_may_break(u32 slot, BlockPos pos) {
     if (!projectiles_can_break_blocks_) return false;
     const u8 kind = shots_[slot].kind;
     if (!gen::tag::has(gen::tag::entity_type::kImpactProjectiles, ents_.type[ents_.by_slot(slot)])) return false;
-    const u32 owner = shot_owner(slot);
-    if (owner == kNone ? default_mode_ != GameType::kAdventure
-                       : owner < players_.size() && players_[owner].mode != GameType::kAdventure)
+    if (arrow_kind(kind) && Tables::names_block(*this, ents_.item[ents_.by_slot(slot)], item::component::kCanBreak, pos))
         return true;
-    return arrow_kind(kind) && Tables::names_block(*this, ents_.item[ents_.by_slot(slot)], item::component::kCanBreak, pos);
+    const u32 owner = shot_owner(slot);
+    if (owner == kNone) return default_mode_ != GameType::kAdventure;
+    return owner < players_.size() ? players_[owner].mode != GameType::kAdventure : mob_griefing_;
 }
 
 // BlockState.onProjectileHit, of the classes that have one and are ported: a target gives a signal - the nearer
@@ -1254,15 +1271,18 @@ void Game::amethyst_chimes(BlockPos pos) {
                0.5f + random_float() * 1.2f);
 }
 
-// Snowball.onHit, and what an egg and a pearl share with it: it breaks - seen by whoever sees it, entity event 3
-// (a pearl's burst is its client's own) - and is gone.
-void Game::thrown_hit(u32 slot) {
+// ThrowableBallProjectile.onHit, and what an egg and a pearl share with it: it breaks - seen by whoever sees it, entity event 3
+// (a pearl's burst is its client's own), and heard of a ball of ice that is not silent (getHitSound), where it hit - and is gone.
+void Game::thrown_hit(u32 slot, const double (&at)[3]) {
     const u8 kind = shots_[slot].kind;
     if (kind == kShotEgg) egg_hit(slot);
     if (kind == kShotPearl) pearl_hit(slot);
     // (A chick, an endermite, a hit: entities were made, and rows moved.)
     if (!is_shot(slot)) return;
     if (kind != kShotPearl) entity_event(ents_.by_slot(slot), kEventHit);
+    if (kind == kShotIceBall && !silent(ents_.by_slot(slot)))
+        play_sound(gen::sound::kEntityIceBallBreak, cb::Sound::kSourceNeutral, at[0], at[1], at[2], 0.5f,
+                   0.4f / (random_float() * 0.4f + 0.8f));
     remove_shot(slot);
 }
 

@@ -63,9 +63,11 @@ u8 own_numbers_changed_by(const packs::Loot& loot);
 using LootNames = std::unordered_set<std::string_view>;
 std::string_view says_one(std::string_view json, const LootNames& names);
 
-// What of these packs' tables, conditions, modifiers, slot sources and numbers names what there is not, or comes back to itself
-// ("Found loot table element validation problem in {}: {}": the second is fatal there, and the packs are not taken). Each in
-// words of our own, "minecraft:blocks/stone: ..."; true: none is fatal.
+// What of these packs' tables, conditions, modifiers, slot sources and numbers names what there is not, or comes back to itself,
+// and which table asks for what its `type` does not give - how much coal there is, of a chest's, for the tool
+// (VanillaRegistries.validateLootData, 26.4: "Found validation problems in loot data: {}", and for each of these the packs are
+// not taken: "Failed to validate loot data, see logs". What it only warns of is not looked for: LootValidation). Each in words of
+// our own, "minecraft:blocks/stone: ..."; true: there is none. (`packs.loot` has worked out its tables_changed.)
 bool loot_problems(const packs::Library& packs, std::vector<std::string>& out);
 
 }  // namespace server

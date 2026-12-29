@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What is ridden and is no horse with a mind of its own (26.3), each function named for the method it follows:
-//   Pig, Strider: mobInteract, as far as it is of getting on; tickRidden; ItemBasedSteering (boost, tickBoost)
+// What is ridden and is no horse with a mind of its own (26.4), each function named for the method it follows:
+//   Pig, Strider: mobInteract, as far as it is of getting on; tickRidden; ItemBasedSteering (boost, tickBoost,
+//     save, load)
 //   FoodOnAStickItem.use                       a carrot, or a warped fungus, on a stick: the one it is for runs, and it wears
 //   Camel, CamelHusk: tickRidden, getRiddenRotation, canJump, handleStartJump, setDashing, tick's dash and its cooldown,
 //     onSyncedDataUpdated(DASH), getDashingSound, getDashReadySound
@@ -21,6 +22,7 @@
 #include "item/components.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/save/tag_values.hpp"
 #include "world/fluid.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -64,8 +66,42 @@ void Game::mount_ridden(u32 row, u32 driver) {
     Steering* s = steering_.find(slot);
     if (LIKELY(!s)) return;
     const entity::Cold* c = ents_.cold(row);
-    if (!s->tick(c ? c->boost_time : 0)) steering_.drop(slot);
+    if (s->tick(c ? c->boost_time : 0)) ents_.set_boost_time(row, 0);
 }
+
+// Pig and Strider.addAdditionalSaveData, readAdditionalSaveData: "steering.save(output)", "steering.load(input)" - a compound of
+// its own, `item_based_steering`, which is always written (`all`), and of a chunk's bytes where it says anything.
+struct ItemBasedSteering;
+template <>
+struct ClassCode<ItemBasedSteering> {
+    static constexpr const char* kTag = "item_based_steering";
+    static void write(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w, bool all) {
+        const Steering* const s = g.steering_.find(m.slot);
+        const Steering now = s ? *s : Steering{};
+        if (!all && !now.boosting && now.boost_ticks == 0) return;
+        const entity::Cold* const c = g.ents_.cold(row);
+        w.begin_compound(kTag);
+        w.put_byte("boosting", now.boosting);
+        w.put_int("boost_time", now.boost_ticks);
+        w.put_int("boost_time_total", c ? c->boost_time : 0);
+        w.end_compound();
+    }
+    // load: "setBoostTimeTotal(boosting ? data.getIntOr("boost_time_total", 0) : 0)"
+    static void loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
+        const nbt::Tag data = tag.get(kTag);
+        Steering now;
+        if (data.type == nbt::kCompound) now = {bool_or(data, "boosting", false), int_or(data, "boost_time", 0)};
+        if (now.boosting || now.boost_ticks != 0)
+            g.steering_.make(m.slot) = now;
+        else
+            g.steering_.drop(m.slot);
+        g.ents_.set_boost_time(row, now.boosting ? int_or(data, "boost_time_total", 0) : 0);
+    }
+};
+constinit const ClassHooks kHooksPig = {.loaded = ClassCode<ItemBasedSteering>::loaded,
+                                        .write = ClassCode<ItemBasedSteering>::write};
+constinit const ClassHooks kHooksStrider = {.loaded = ClassCode<ItemBasedSteering>::loaded,
+                                            .write = ClassCode<ItemBasedSteering>::write};
 
 void Game::mount_gone(u32 slot) { steering_.drop(slot), dashes_.drop(slot); }
 
@@ -104,7 +140,7 @@ Game::Used Game::use_food_on_stick(u32 pi, const ItemStack& held, u32 hand) {
         return Used::kPass;
     }
     steering_.make(ents_.slot[vehicle]) = {true, 0};
-    ents_.set_boost_time(vehicle, static_cast<i32>(random_int(Steering::kDrawn)) + Steering::kLeast);
+    ents_.set_boost_time(vehicle, Steering::kLeast + static_cast<i32>(random_int(Steering::kMost - Steering::kLeast + 1)));
 
     const ItemStack before = held;  // (`held` may be the hand itself)
     hurt_and_break(pi, hand, carrot ? 7 : 1);
@@ -155,17 +191,16 @@ bool Game::mount_step(u32 slot, u32 row) {
     const bool dashing = ents_.mount_bit(row, mount::kDash);
     if (LIKELY(!d && !dashing)) return false;
     const phys::Body& body = movers_[slot].body;
-    if (dashing && (!d || d->may_end()) &&
-        (body.on_ground || body.in_water || (!body.first_tick && body.lava_height > 0) || is_passenger(row))) {
+    if (dashing && (!d || d->may_end()) && (body.on_ground || body.in_water || phys::is_in_lava(body) || is_passenger(row))) {
         set_dashing(row, false);
         d = dashes_.find(slot);
     }
     if (!d) return true;
-    if (d->tick())
-        play_sound(ents_.type[row] == entity_type::kCamelHusk ? gen::sound::kEntityCamelHuskDashReady
-                                                              : gen::sound::kEntityCamelDashReady,
-                   cb::Sound::kSourceNeutral, floor_int(ents_.x[row]) + 0.5, floor_int(ents_.y[row]) + 0.5,
-                   floor_int(ents_.z[row]) + 0.5, 1.0f, 1.0f);
+    if (d->tick())  // "playSound(getDashReadySound())"
+        mob_play_sound(row,
+                       ents_.type[row] == entity_type::kCamelHusk ? gen::sound::kEntityCamelHuskDashReady
+                                                                  : gen::sound::kEntityCamelDashReady,
+                       1.0f, 1.0f);
     if (d->cooldown == 0 && !ents_.mount_bit(row, mount::kDash)) dashes_.drop(slot);
     return true;
 }

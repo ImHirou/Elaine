@@ -288,10 +288,11 @@ struct ClassCode<Phantom> {
         const world::Aabb box =
             world::inflated(world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height), kReach, kReach, kReach);
         if (world::intersects(box, g.box_of(target))) {
+            o.swoops = false;
+            if (!g.sees(t, target)) return;  // "if (hasLineOfSight(target))": not through a wall it is beside
             const BlockPos at = block_position(g.ents_, t.row);
             g.mob_attack(t, target);
             if (t.row == kNone) return;
-            o.swoops = false;
             if (!silent(g, t.row)) g.level_event(kLevelEventPhantomBite, at, 0);
         } else if (g.movers_[t.slot].body.horizontal_collision || g.vitals_of(t.row).hurt_time > 1) {
             // (wasHurtRecently, "hurtTime > 0": LivingEntity.baseTick has counted this tick off by then, and here that comes

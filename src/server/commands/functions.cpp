@@ -122,7 +122,6 @@ void Game::Run::arguments_there(Game& g, ArgumentsThere& ask) {
 // CommandFunction.instantiate, and what either of its callers says of one that cannot be.
 KeptLines::Body Game::Run::function(u32 i, const cmd::Source& source, bool forked) {
     Text why;
-    std::string thrown;
     const std::string& id = called_of_->functions->all[called_[i]].id;
     u32 at = called_[i];
     if (UNLIKELY(called_of_ != g.library_)) {  // (read anew while it was waited for: the one of that name there is now)
@@ -130,8 +129,7 @@ KeptLines::Body Game::Run::function(u32 i, const cmd::Source& source, bool forke
         at = now ? static_cast<u32>(now - g.library_->functions->all.data()) : ~0u;
         if (!now) why = tr("arguments.function.unknown").arg(id);
     }
-    KeptLines::Body body = at != ~0u ? lines.function(at, arguments_, why, thrown) : KeptLines::Body();
-    if (UNLIKELY(!thrown.empty())) return broke(thrown), KeptLines::Body();
+    KeptLines::Body body = at != ~0u ? lines.function(at, arguments_, why) : KeptLines::Body();
     if (UNLIKELY(!body) && (!forked || traced()))
         wrong(source,
               tr(called_by_line_ ? "commands.function.instantiationFailure" : "commands.execute.function.instantiationFailure")
@@ -170,8 +168,7 @@ void Game::Run::call(u32 function, const cmd::Source& source) {
     if (UNLIKELY(begun != nullptr)) return begun->push_back({source, g.library_->functions->all[function].id, true});
     if (UNLIKELY(stopping())) return;
     Text why;
-    std::string thrown;
-    KeptLines::Body body = lines.function(function, {}, why, thrown);
+    KeptLines::Body body = lines.function(function, {}, why);
     if (!body) return;
     queue.begin(std::move(body), source);
     if (running) return;

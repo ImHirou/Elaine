@@ -240,11 +240,20 @@ TEST(SlotCollections, AreFilteredLimitedAndPutTogether) {
     h = four();
     EXPECT_EQ(put(h, "{type:limit_slots,limit:2,slot_source:" + all + "}", ItemProvider::kCycle, {of("apple")}),
               "2/2: apple*1 apple*1 stone*5 dirt*7");
-    // A group's terms go one after another, a slot as often as it is named; what has been selected counts towards a limit.
+    // ...so many as come to it, whatever is asked of them behind that (LimitingSelector); of a filter before it, those it lets
+    // by.
+    h = four();
+    EXPECT_EQ(put(h, "{type:filtered,item_filter:{items:stone},slot_source:{type:limit_slots,limit:2,slot_source:" + all + "}}",
+                  ItemProvider::kCycle, {of("apple")}),
+              "0/0: dirt*1 - stone*5 dirt*7");
+    EXPECT_EQ(put(h, "{type:limit_slots,limit:1,slot_source:{type:filtered,item_filter:{items:stone},slot_source:" + all + "}}",
+                  ItemProvider::kCycle, {of("apple")}),
+              "1/1: dirt*1 - apple*1 dirt*7");
+    // A group's terms go one after another, a slot as often as it is named; a limit counts what comes to it and nothing else.
     h = four();
     EXPECT_EQ(put(h, R"([{type:slot_range,slots:"container.3"},{type:limit_slots,limit:2,slot_source:)" + all + "}]",
                   ItemProvider::kOnce, {of("apple"), of("stone"), of("stone")}),
-              "2/2: stone*1 - stone*5 apple*1");
+              "3/3: stone*1 stone*1 stone*5 apple*1");
     // The slots of whoever runs the line, where nobody does: none. (Nor are there any of an attacker's.)
     EXPECT_EQ(put(h, R"({type:slot_range,source:this,slots:"container.0"})", ItemProvider::kOnce, {of("apple")}).substr(0, 3),
               "0/0");
@@ -305,11 +314,12 @@ TEST(SlotCollections, AreModifiedWhereTheyLie) {
     Holder h({of("dirt"), {}, of("stone", 5)});
     h.stiff = 0;
     i32 selected = 0;
-    // An empty slot is not asked; one that does not take what was made of its stack is meant, and not counted.
+    // An empty slot is asked as well, and takes the nothing that is made of nothing; one that does not take what was made of its
+    // stack is meant, and not counted.
     const i32 n =
         SlotCollection(*all, h, nullptr).modify([](const ItemStack& s) { return ItemStack(it::kApple, s.count()); }, selected);
-    EXPECT_EQ(n, 1);
-    EXPECT_EQ(selected, 2);
+    EXPECT_EQ(n, 2);
+    EXPECT_EQ(selected, 3);
     EXPECT_EQ(told(h.held), "dirt*1 - apple*5");
 }
 
@@ -327,7 +337,8 @@ TEST(ItemModifiers, CountAndGoOnFromThere) {
     EXPECT_EQ(made("[{type:set_count,count:-4},{type:set_count,count:5,add:true}]", stone), "stone*5");
     EXPECT_EQ(made("{type:limit_count,limit:{min:2,max:4}}", stone), "stone*4");
     EXPECT_EQ(made("{type:limit_count,limit:{min:12}}", stone), "stone*12");
-    EXPECT_EQ(made("{type:limit_count,limit:{min:10,max:3}}", of("stone", 5)), "stone*3");  // ends that cross: the upper one
+    EXPECT_EQ(made("{type:limit_count,limit:{min:10,max:3}}", of("stone", 5)),
+              "stone*10");  // ends that cross: the lower one (IntLimit)
     EXPECT_EQ(made("{type:set_count,count:{type:constant,value:7}}", stone), "stone*7");
     EXPECT_EQ(made("{type:set_count,count:{type:uniform,min:2,max:5}}", stone, {{3}, {}}), "stone*5");
     EXPECT_EQ(made("{type:set_count,count:{type:binomial,n:4,p:0.5f}}", stone, {{}, {0.1f, 0.6f, 0.2f, 0.9f}}), "stone*2");

@@ -11,6 +11,7 @@
 #include "phys/mth.hpp"
 #include "proto/entity_codec.hpp"
 #include "world/block.hpp"
+#include "worldgen/random.hpp"
 
 namespace server {
 
@@ -28,6 +29,9 @@ struct FishingHook {
     i32 until_hooked = 0;    // timeUntilHooked: ...and until that bites
     float fish_angle = 0;    // fishAngle: which way it comes from, in degrees
     i32 luck = 0, lure = 0;  // what the rod it was cast with gives it (lureSpeed: ticks)
+    // synchronizedRandom: what its clients draw as well - by the tick, while something bites it in the water, and from there on
+    // by what that left ("RandomSource.create(0)").
+    worldgen::LegacyRandom together{0};
 };
 
 // FishingHook.OpenWaterType, of a block about it.
@@ -55,7 +59,7 @@ bool in_open_water(At&& at) {
 // FishingHook.catchingFish, a tick of a hook that is in water, at `pos`. `level` has
 //   next_float(), next_double(), next_int(bound)     the hook's RandomSource
 //   rains(), sees_sky()                              Level.isRainingAt and canSeeSky of the block over the hook's
-//   is_water(x, y, z)                                "getBlockState(BlockPos.containing(x, y, z)).is(Blocks.WATER)"
+//   is_water(x, y, z)                                "getFluidState(BlockPos.containing(x, y, z)).is(Fluids.WATER)"
 //   bubble / wake / splash(x, y, z, count, xd, yd, zd, speed)
 //                                                    sendParticles of BUBBLE, FISHING and SPLASH
 //   heard(pitch)                                     FISHING_BOBBER_SPLASH, a quarter as loud as can be

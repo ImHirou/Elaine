@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Handshake / status / login / configuration, i.e. everything a connection does before it
-// becomes a player. Runs on reactor threads; one shared instance, immutable after construction
-// (per-connection state hangs off net::Conn::pre).
+// becomes a player. Runs on reactor threads; one shared instance, immutable after construction but for the key pair that
+// logins are shown, which has a lock of its own (per-connection state hangs off net::Conn::pre).
 #pragma once
 
 #include <atomic>
@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "crypto/auth.hpp"
+#include "crypto/session_keys.hpp"
 #include "net/reactor.hpp"
 #include "proto/wire.hpp"
 #include "server/access.hpp"
@@ -79,8 +80,8 @@ class Prelogin final : public net::PreSink {
     const packs::ConfigBurst& burst_;
     Proxy proxy_;
     Uuid session_id_;
-    std::unique_ptr<crypto::ServerKey> key_;  // online mode only
-    std::unique_ptr<SessionAuth> auth_;       // online mode only
+    crypto::ServerKeyPair key_;
+    std::unique_ptr<SessionAuth> auth_;  // online mode only
 };
 
 }  // namespace server

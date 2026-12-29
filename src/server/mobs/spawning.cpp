@@ -94,10 +94,10 @@ u32 natural_categories(const world::Chunk& c) {
     const u16* const biomes = c.biome_row();
     for (u32 s = 0; s < c.sections_count; ++s) {
         const world::BiomeSection* many = c.biomes ? &c.biomes[s] : nullptr;
-        if (LIKELY(!many || many->count == 0))
+        if (LIKELY(!many || many->bits == 0))
             add(biomes[s]);
         else
-            for (u32 i = 0; i < many->count; ++i) add(many->palette[i]);
+            many->each(add);
     }
     for (const world::StructureBox& b : world::boxes_of(c))
         if (const u16 row = sp::kOverrideOf[b.structure()]; row != sp::kNoOverride)
@@ -514,8 +514,7 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
     const u32 rows = UNLIKELY(places_ != nullptr) ? places_->spawn_rows_as_made() : 0;
     const sp::List* list = spawns_of(rows + biome, sp::kCreature);
     if (!list || !list->total) return;
-    const u32 chance_biome = rows + noise_biome_at(xo, world_.max_y(), zo);
-    const float chance = chance_biome < std::size(sp::kCreatureChance) ? sp::kCreatureChance[chance_biome] : 0.1f;
+    const float chance = rows + biome < std::size(sp::kCreatureChance) ? sp::kCreatureChance[rows + biome] : 0.1f;
     worldgen::WorldgenRandom<worldgen::LegacyRandom> random{worldgen::LegacyRandom(0)};
     random.set_decoration_seed(info_.seed, xo, zo);
     using Random = decltype(random);

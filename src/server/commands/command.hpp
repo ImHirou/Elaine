@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Commands: the tree every "/..." line is read against, and how one is added to it.
 //
-// The tree and its reading are Brigadier's (com.mojang.brigadier 1.3.11, as vanilla 26.3 ships
+// The tree and its reading are Brigadier's (com.mojang.brigadier 1.3.11, as vanilla 26.4 ships
 // it) - literal and argument nodes, children tried in the order they were added, a literal
 // that matches shutting out its argument siblings, the same errors at the same cursor - because
 // a client holds a copy of the tree (the `commands` packet) and reads the line against it while
@@ -73,10 +73,13 @@ class Game;
 struct SlotSource;     // server/items/slot_source.hpp
 struct ItemModifier;   // server/items/item_modifier.hpp
 struct LootTable;      // server/items/loot_table.hpp
+class KnownLoot;       // server/items/loot_validation.hpp
+struct LootLine;       // ...
 struct LootCondition;  // server/items/loot_context.hpp
 struct LootNumber;     // ...
 namespace packs {
-struct Library;  // server/packs/library.hpp
+struct Library;   // server/packs/library.hpp
+class Allowance;  // server/packs/allowance.hpp
 }
 namespace chat {  // server/chat_session.hpp
 struct Signed;
@@ -106,7 +109,7 @@ enum class Type : u8 {
     kProfile,            // profile: players by name, online or not (GameProfileArgument)
     kBlockPos,           // block_pos: "1 2 3", "~ ~1 ~", "^ ^ ^2"
     kVec3,               // vec3: the same with fractions; whole numbers mean the middle of the block
-    kVec2,               // vec2: x and z, as vec3 has them (c[1]: the source's own height)
+    kVec2,               // vec2: x and z, as vec3 has them, or "^ ^" (c[1]: the source's own height)
     kRotation,           // rotation: yaw and pitch
     kBlockState,         // block_state: stone, oak_stairs[facing=east]
     kBlockPredicate,     // block_predicate: the same, or #tag
@@ -130,11 +133,11 @@ enum class Type : u8 {
     kAttribute,          // attribute: an entity attribute (minecraft:attribute), its id in `integer`
     kAttributeModifier,  // attribute_modifier: an identifier; the server suggests the modifiers the line's attribute has
     kDamageType,         // damage_type: a kind of damage (minecraft:damage_type), its id in `integer`
-    kMobEffect,          // mob_effect: an effect (minecraft:mob_effect), its id in `integer`
-    kSwingAnimation,     // swing_animation: none, whack or stab - SwingAnimationType, its network id in `integer`
-    // structure: a structure or "#" and a tag of them (ResourceOrTagKeyArgument over minecraft:worldgen/structure):
-    // the identifier in `text`, `flag` for a tag. Whether there is one of that name is the command's to say;
-    // the server suggests them (a client has no list of structures).
+    kEffectOrTag,     // effect_or_tag: an effect (minecraft:mob_effect), its id in `integer`, or "#" and a tag of them: `text`,
+                      // `flag`
+    kSwingAnimation,  // swing_animation: none, whack or stab - SwingAnimationType, its network id in `integer`
+    // structure: a structure or "#" and a tag of them (ResourceOrTagArgument over minecraft:worldgen/structure, which looks them
+    // up as it reads): the identifier in `text`, `flag` for a tag. The server suggests them (a client has no list of structures).
     kStructure,
     // biome_or_tag, poi_or_tag: a biome or a point of interest, or "#" and a tag of them (ResourceOrTagArgument, which looks
     // them up as it reads). `text`, `flag` for a tag.
@@ -163,12 +166,12 @@ enum class Type : u8 {
     kScoreHolders,
     kTeam,       // team: the name of a team (TeamArgument); whether there is one is asked when the line runs
     kTeamColor,  // team_color: one of TeamColor's sixteen, by its name in `text`, its id in `integer` (TeamColorArgument)
-    // recipe: the id of a recipe (ResourceKeyArgument over minecraft:recipe): an identifier as it is read - whether there is one
-    // of that name that can be learnt is asked when the line runs. The server suggests them (a client has no list of recipes).
+    // recipe: the id of a recipe there is (ResourceArgument over minecraft:recipe) - whether it can be learnt is asked when the
+    // line runs. The server suggests them (a client has no list of recipes).
     kRecipe,
-    // advancement: the identifier of an advancement (ResourceKeyArgument over minecraft:advancement): whether there is one of
-    // that name is the command's to say, and the server suggests them, as a structure's. criterion: the rest of the line; the
-    // server suggests the criteria of the advancement the line names.
+    // advancement: the identifier of an advancement there is (ResourceArgument over minecraft:advancement); the server suggests
+    // them, as a structure's. criterion: the rest of the line; the server suggests the criteria of the advancement the line
+    // names.
     kAdvancement,
     kCriterion,
     // ---- what a command shows (server/commands/shown.hpp)
@@ -178,13 +181,14 @@ enum class Type : u8 {
     kPostEffect,  // post_effect: an identifier the client completes from the shaders it has
     kVec3Exact,   // vec3_exact: a vec3 whose whole numbers are those numbers (Vec3Argument.vec3(false)): `coords`
     // ---- the land's (server/commands/land.hpp)
-    kColumnPos,  // column_pos: x and z, whole numbers or "~" and what is added (ColumnPosArgument); as vec2 has them in `coords`
-    kBiome,      // biome: a biome (ResourceArgument over minecraft:worldgen/biome), its id in `integer`
+    // column_pos: x and z, whole numbers or "~" and what is added, or "^ ^" (ColumnPosArgument); as vec2 has them in `coords`
+    kColumnPos,
+    kBiome,  // biome: a biome (ResourceArgument over minecraft:worldgen/biome), its id in `integer`
     // feature: a feature by its name (ResourceOrIdArgument over minecraft:worldgen/feature), its row in `integer`. (One that is
     // written out as SNBT is refused.)
     kFeature,
-    // structure_key, template_pool, template: the name of a structure, a template pool, a template. Whether there is one of that
-    // name is the command's to say; the server suggests them.
+    // structure_key, template_pool: the name of a structure, a template pool there is (ResourceArgument). template: of a template
+    // - whether there is one is the command's to say. The server suggests all three.
     kStructureKey,
     kTemplatePool,
     kTemplate,
@@ -213,7 +217,7 @@ enum class Type : u8 {
     kSwizzle,     // swizzle: some of x, y and z, each once (SwizzleArgument): a bit each in `integer`
     kHeightmap,   // heightmap: one of kHeightmaps, its place among them in `integer` (HeightmapTypeArgument)
     // ---- /test. tests: those of minecraft:test_instance that a pattern takes, `*` and `?` in it (ResourceSelectorArgument): the
-    // pattern in `text`, for which there is one test at the least. The server suggests their names.
+    // pattern in `text`; that there is none is the command's to say. The server suggests their names.
     kTests,
 };
 inline constexpr std::string_view kTemplateRotations[] = {"none", "clockwise_90", "180", "counterclockwise_90"};
@@ -289,6 +293,8 @@ struct Coordinate {
 struct Coordinates {
     Coordinate c[3];     // x y z, or left up forwards - or yaw, pitch
     bool local = false;  // "^ ^ ^"
+    bool flat =
+        false;  // ...of two, "^ ^": to the left and ahead over the ground, wherever up or down it looks (LocalCoordinates.XZ)
 };
 
 // MinMaxBounds: "3", "1..5", "..5", "2..".
@@ -408,8 +414,10 @@ struct Error {
     text::Text message;
     i32 cursor = -1;
     // What a caller may want to tell apart: EntitySelectorParser.ERROR_MISSING_SELECTOR_TYPE and
-    // ERROR_UNKNOWN_SELECTOR_TYPE, after which a message takes its '@' as text.
-    enum Kind : u8 { kOther, kNoSelectorType } kind = kOther;
+    // ERROR_UNKNOWN_SELECTOR_TYPE, after which a message takes its '@' as text. ValidationWrapper.ERROR_VALIDATION_FAILED: what a
+    // line names of loot asks for what its context has not - `detail` says what, for the log.
+    enum Kind : u8 { kOther, kNoSelectorType, kNotValid } kind = kOther;
+    std::string detail = {};
 };
 
 class Listener;
@@ -684,8 +692,9 @@ class Registry {
     u32 find(std::string_view path) const;
 
     // The packs whose loot tables, predicates, modifiers and numbers a line may name, wherever they are held: another version of
-    // them takes that place with a reload. None: the jar's alone.
-    void names_of(const std::shared_ptr<const packs::Library>* packs) { packs_ = packs; }
+    // them takes that place with a reload. None: the jar's alone. `may`: who reads packs, and has the lines in them read here,
+    // pays for what is gone through of that loot (LootValidation).
+    void names_of(const std::shared_ptr<const packs::Library>* packs, packs::Allowance* may = nullptr);
 
     // ---- suggestions (CommandDispatcher.getCompletionSuggestions). A client completes most of
     // a line by itself; for the arguments the tree marks minecraft:ask_server it asks, and is
@@ -709,6 +718,18 @@ class Registry {
 
   private:
     const std::shared_ptr<const packs::Library>* packs_ = nullptr;
+    // Of the loot with a name that lines have named: whether it may be, and in what. It is found out as lines are read, so it is
+    // one thread's: a copy of a registry - each game has one of its own (Game::init_commands) - knows nothing yet.
+    struct OwnKnownLoot {
+        std::unique_ptr<KnownLoot> its;
+        explicit OwnKnownLoot(packs::Allowance* may = nullptr);
+        OwnKnownLoot(const OwnKnownLoot&) : OwnKnownLoot() {}
+        OwnKnownLoot& operator=(const OwnKnownLoot& other) { return this == &other ? *this : *this = OwnKnownLoot(); }
+        OwnKnownLoot(OwnKnownLoot&&) noexcept;
+        OwnKnownLoot& operator=(OwnKnownLoot&&) noexcept;
+        ~OwnKnownLoot();
+    };
+    OwnKnownLoot known_loot_;
 
     struct Node {
         enum Kind : u8 { kRoot, kLiteral, kArgument } kind = kRoot;
@@ -741,6 +762,7 @@ class Registry {
 
     u32 child(u32 parent, const Node& like, std::string& err);
     bool parse_argument(const Node& n, std::string_view line, u32& cursor, u8 level, Value& out, Error& err) const;
+    bool validated(const Node& n, const Value& v, LootLine& line, Error& err) const;
     void parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, Reading&& so_far, Reading& out) const;
     void read_on(std::string_view line, u8 level, Reading& reading) const;
     std::string smart_usage(u32 node, u8 level, bool optional, bool deep) const;

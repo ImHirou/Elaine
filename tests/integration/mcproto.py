@@ -2,7 +2,7 @@
 """A deliberately independent Minecraft protocol client for integration tests (stdlib only).
 
 Nothing here shares code with the server: wire primitives, framing, zlib, AES-CFB8 (libcrypto
-through ctypes) and RSA are re-implemented, and packets are addressed by *name* using the id
+through ctypes), X25519 and RSA are re-implemented, and packets are addressed by *name* using the id
 tables parsed from the generated header. If the server and this client agree, a framing, crypto
 or compression bug on either side would have to be mirrored exactly to go unnoticed.
 
@@ -11,9 +11,11 @@ vanilla jar when they are written (see the mc-reference skill).
 """
 from __future__ import annotations
 
+import base64
 import ctypes
 import ctypes.util
 import hashlib
+import hmac
 import itertools
 import math
 import os
@@ -504,9 +506,9 @@ _crypto.EVP_CipherUpdate.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.PO
 
 
 class Cfb8:
-    def __init__(self, key: bytes, encrypt: bool):
+    def __init__(self, key: bytes, iv: bytes, encrypt: bool):
         self.ctx = _crypto.EVP_CIPHER_CTX_new()
-        assert _crypto.EVP_CipherInit_ex(self.ctx, _crypto.EVP_aes_128_cfb8(), None, key, key, 1 if encrypt else 0) == 1
+        assert _crypto.EVP_CipherInit_ex(self.ctx, _crypto.EVP_aes_128_cfb8(), None, key, iv, 1 if encrypt else 0) == 1
 
     def update(self, data: bytes) -> bytes:
         if not data:
@@ -536,14 +538,6 @@ def rsa_public_from_der(spki: bytes) -> tuple[int, int]:
     _, n_raw, j = _der_tlv(key, 0)
     _, e_raw, _ = _der_tlv(key, j)
     return int.from_bytes(n_raw, "big"), int.from_bytes(e_raw, "big")
-
-
-def rsa_encrypt_pkcs1(spki: bytes, msg: bytes) -> bytes:
-    n, e = rsa_public_from_der(spki)
-    k = (n.bit_length() + 7) // 8
-    pad = bytes(b % 255 + 1 for b in os.urandom(k - 3 - len(msg)))
-    em = b"\x00\x02" + pad + b"\x00" + msg
-    return pow(int.from_bytes(em, "big"), e, n).to_bytes(k, "big")
 
 
 _crypto.EVP_PKEY_Q_keygen.restype = ctypes.c_void_p
@@ -594,6 +588,74 @@ def rsa_verify(spki: bytes, data: bytes, signature: bytes, digest: str) -> bool:
     size = (n.bit_length() + 7) // 8
     return len(signature) == size and \
         pow(int.from_bytes(signature, "big"), e, n).to_bytes(size, "big") == _pkcs1(data, digest, size)
+
+
+# ----------------------------------------------------------------------------- the keys of a login (net.minecraft.util.crypto)
+
+X25519_HEAD = bytes.fromhex("302a300506032b656e032100")         # X.509 SubjectPublicKeyInfo of an X25519 key; the key is behind it
+
+
+def x25519(k: bytes, u: bytes) -> bytes:
+    """The Montgomery ladder of RFC 7748, 5: `k` times the point at `u`."""
+    p = 2 ** 255 - 19
+    n = int.from_bytes(k, "little") & ~7 & (1 << 255) - 1 | 1 << 254
+    x1 = int.from_bytes(u, "little") & (1 << 255) - 1
+    x2, z2, x3, z3, swap = 1, 0, x1, 1, 0
+    for t in range(254, -1, -1):
+        bit = n >> t & 1
+        if swap ^ bit:
+            x2, x3, z2, z3 = x3, x2, z3, z2
+        swap = bit
+        a, b, c, d = x2 + z2, x2 - z2, x3 + z3, x3 - z3
+        aa, bb, da, cb = a * a % p, b * b % p, d * a % p, c * b % p
+        e = aa - bb
+        x3, z3 = (da + cb) ** 2 % p, x1 * (da - cb) ** 2 % p
+        x2, z2 = aa * bb % p, e * (aa + 121665 * e) % p
+    if swap:
+        x2, z2 = x3, z3
+    return (x2 * pow(z2, p - 2, p) % p).to_bytes(32, "little")
+
+
+def java_random_bytes(seed: int, n: int) -> bytes:
+    """new java.util.Random(seed).nextBytes, of whole ints"""
+    state, out = (seed ^ 0x5DEECE66D) & (1 << 48) - 1, b""
+    while len(out) < n:
+        state = (state * 0x5DEECE66D + 0xB) & (1 << 48) - 1
+        out += (state >> 16).to_bytes(4, "little")
+    return out
+
+
+def key_body(public: bytes, signature: bytes) -> bytes:
+    """ServerboundKeyPacket: a client's public key, and 32 bytes with no length in front."""
+    return varint(len(public)) + public + signature
+
+
+class SessionKeys:
+    """What a client makes of the server's `key` (SessionKeyExchange.createSessionKeys, with the server as A), from RFC 5869 and the
+    jar: a key and an IV for each direction, what it signs, and what it says to Mojang."""
+
+    def __init__(self, private: bytes, server_key: bytes, server: str, name: str, salt: int, protocol: int, authenticates: bool):
+        def mac(key: bytes, data: bytes) -> bytes:
+            return hmac.new(key, data, "sha256").digest()
+
+        def derived(what: str, of: str, size: int) -> bytes:     # (HKDF-Expand, of no more than one block)
+            return mac(extracted, f"{what};{of}".encode() + b"\x01")[:size]
+        assert server_key[:12] == X25519_HEAD and len(server_key) == 44, server_key.hex()
+        self.public = X25519_HEAD + x25519(private, b"\x09" + bytes(31))
+        salted = struct.pack(">qqqq", salt, 3195254534265565831, 8302438179253405948, 6794457759077931664)
+        extracted = mac(salted, x25519(private, server_key[12:]))
+        peers = f"a={server};b={name}"
+        self.to_client, self.to_server = (derived(way, f"{peers};protocol={protocol}", 16) for way in ("a_to_b", "b_to_a"))
+        said = mac(derived("authenticate", peers, 32), server_key + b"+" + self.public)[:25]
+        self.server_id = base64.b32encode(said).decode().translate(str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", "0123456789ABCDEFGHIJKLMNOPQRSTUV"))
+        self.signature = mac(derived("verify", peers, 32), b"+".join((
+            struct.pack(">i", protocol), struct.pack(">q", salt), b"\x01" if authenticates else b"\x02",
+            server.encode(), server_key, name.encode(), self.public)))
+        seed = 1
+        for b in self.signature:                                 # (Arrays.hashCode of signed bytes)
+            seed = seed * 31 + (b ^ 0x80) - 0x80
+        ivs = java_random_bytes((seed & 0xFFFFFFFF ^ 0x80000000) - 0x80000000, 32)
+        self.client_iv, self.server_iv = ivs[:16], ivs[16:]
 
 
 # ----------------------------------------------------------------------------- signed chat
@@ -705,11 +767,6 @@ class ChatModel:
         return self.key.sign(chat_payload(self.uuid, self.session, self.index - 1, content, stamp, salt, seen), "sha256")
 
 
-def server_hash(server_id: str, secret: bytes, spki: bytes) -> str:
-    digest = hashlib.sha1(server_id.encode() + secret + spki).digest()
-    return format(int.from_bytes(digest, "big", signed=True), "x")
-
-
 def offline_uuid(name: str) -> str:
     d = bytearray(hashlib.md5(("OfflinePlayer:" + name).encode()).digest())
     d[6] = (d[6] & 0x0F) | 0x30
@@ -718,6 +775,8 @@ def offline_uuid(name: str) -> str:
 
 
 # ----------------------------------------------------------------------------- connection
+
+ENCRYPTION, COMPRESSION = 1, 2          # ConnectionOptionsPacket: what `apply_options` and `login_finished` switch on
 
 # What says where a player is: a server cuts off whoever does it twice in one tick of its own
 # (ServerGamePacketListenerImpl.handleMovePlayer, receivedPositionThisTick).
@@ -842,6 +901,7 @@ class Client:
         self.buf = bytearray()
         self.threshold = -1
         self.enc = self.dec = None
+        self.keys: SessionKeys | None = None    # what answer_key() has made, until `apply_options` has them used
         self.state = "handshake"
         # What login() says that it connects to, and what it answers a custom_query with (the channel, what is asked -> the answer's
         # bytes; None: not understood, which is every client's answer). Others than these are a proxy's to say (scenarios/proxy.py).
@@ -1965,15 +2025,15 @@ class Client:
                   struct.pack(">H", port) + varint(intent))
         self.state = {1: "status", 2: "login", 3: "login"}[intent]
 
-    def answer_key(self, r: Reader) -> dict:
-        """The server's request for encryption answered: from here on both sides encrypt, and the server goes to ask the
-        session server about the player."""
-        server_id, spki, challenge, should_auth = r.str(), r.byte_array(), r.byte_array(), r.bool()
+    def answer_key(self, name: str, r: Reader) -> dict:
+        """The server's `key` answered (ClientHandshakePacketListenerImpl.handleKey): what this client has shown Mojang by then is its "hash".
+        Nothing is enciphered yet: the server goes to ask Mojang about the player, and then says so (`apply_options`)."""
+        salt, server, server_key, should_auth = r.i64(), r.str(), r.byte_array(), r.bool()
         r.done()
-        secret = os.urandom(16)
-        self.send("key", varint(128) + rsa_encrypt_pkcs1(spki, secret) + varint(128) + rsa_encrypt_pkcs1(spki, challenge))
-        self.enc, self.dec = Cfb8(secret, True), Cfb8(secret, False)
-        return {"encrypted": True, "should_authenticate": should_auth, "hash": server_hash(server_id, secret, spki)}
+        self.keys = SessionKeys(os.urandom(32), server_key, server, name, salt, META["protocol"], should_auth)
+        self.send("key", key_body(self.keys.public, self.keys.signature))
+        return {"encrypted": True, "should_authenticate": should_auth, "hash": self.keys.server_id, "server": server, "server_key": server_key,
+                "salt": salt}
 
     def login(self, name: str, online: bool = False) -> dict:
         """Run login up to and including login_acknowledged. Returns the profile the server sent."""
@@ -1986,12 +2046,19 @@ class Client:
             self.send("custom_query_answer", varint(number) + (b"\x00" if said is None else b"\x01" + said))
             got, r = self.recv()
         info: dict = {"encrypted": False}
-        if got == "hello":
+        if got == "key":
             assert online, "server asked for encryption in offline mode"
-            info.update(self.answer_key(r))
+            info.update(self.answer_key(name, r))
             got, r = self.recv()
-        if got == "login_compression":
-            self.threshold = r.varint()
+            if got == "apply_options":
+                options = r.u8()
+                r.done()
+                assert options == ENCRYPTION, options
+                self.apply_options(options, "options_applied")
+                got, r = self.recv()
+        threshold = None
+        if got == "setup_compression":      # (from which size on; nothing is deflated yet)
+            threshold = r.varint()
             r.done()
             got, r = self.recv()
         if got == "login_disconnect":
@@ -2003,10 +2070,25 @@ class Client:
             pname, value = r.str(), r.str()
             info["props"].append((pname, value, r.str() if r.bool() else None))
         info["session_id"] = r.uuid()
+        options = r.u8()
         r.done()
-        self.send("login_acknowledged")
+        assert options == (0 if threshold is None else COMPRESSION), (options, threshold)
+        self.apply_options(options, "login_acknowledged", threshold)
         self.state = "configuration"
         return info
+
+    def apply_options(self, options: int, answer: str, threshold: int | None = None) -> None:
+        """What `apply_options` or `login_finished` has switched on (ClientHandshakePacketListenerImpl.applyConnectionOptions): of what is
+        read from behind that packet on, and of what is written from behind the answer to it on. Between the two the server says nothing."""
+        assert not self.buf, f"the server went on before it had its answer: {bytes(self.buf[:40])}"
+        keys, self.keys = self.keys, None if options & ENCRYPTION else self.keys
+        if options & ENCRYPTION:
+            self.dec = Cfb8(keys.to_client, keys.client_iv, False)
+        self.send(answer)
+        if options & ENCRYPTION:
+            self.enc = Cfb8(keys.to_server, keys.server_iv, True)
+        if options & COMPRESSION:
+            self.threshold = threshold
 
     def configure(self, view_distance: int = 10, known_packs: list | None = None, chat: int = 0) -> dict:
         """Run the configuration phase. Returns what the server sent. `chat`: ChatVisiblity - 0
@@ -2529,6 +2611,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
 # ItemCombinerMenu.
 WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 3, "kBlastFurnace": 3, "kCrafting": 10,
                 "kHopper": 5, "kGeneric3x3": 9, "kCrafter3x3": 9, "kShulkerBox": 27,
+                "kJukebox": 27,         # (JukeboxMenu, a chest over a jukebox: a ChestMenu with a number, the slot its list is at)
                 "kAnvil": 3,        # (ItemCombinerMenu: its two slots and the result)
                 # StonecutterMenu, LoomMenu, GrindstoneMenu, SmithingMenu, CartographyTableMenu: inputs and a result
                 "kStonecutter": 2, "kLoom": 4, "kGrindstone": 3, "kSmithing": 4, "kCartographyTable": 3,
@@ -3072,14 +3155,17 @@ def pack_degrees(angle: float) -> int:
 
 def direction_from_rotation(pitch: float, yaw: float) -> tuple[float, float, float]:
     """Vec3.directionFromRotation(xRot, yRot) - Entity.getForward - to the bit: in float arithmetic, off Mth's table of
-    65536 sines ("(float) Math.sin(i / 10430.378350470453)")."""
+    65536 sines ("(float) Math.sin(i / 10430.378350470453)", and 0, 1, 0, -1 at the quarters), the nearest one."""
     import math
     f32 = lambda v: struct.unpack(">f", struct.pack(">f", v))[0]  # noqa: E731
     steps = 10430.378350470453
-    sin = lambda v, on=0.0: f32(math.sin((int(v * steps + on) & 65535) / steps))  # noqa: E731    ((long) cuts, & 65535 wraps)
+    quarters = {0: 0.0, 16384: 1.0, 32768: 0.0, 49152: -1.0}
+    at = lambda i: quarters.get(i & 65535, f32(math.sin((i & 65535) / steps)))  # noqa: E731
+    sin = lambda v: (-1.0 if v < 0 else 1.0) * at(int(abs(v) * steps + 0.5))  # noqa: E731    (int() cuts, as (long) does)
+    cos = lambda v: at(int(abs(v) * steps + 16384.0 + 0.5))  # noqa: E731
     about, up = f32(f32(-f32(yaw) * f32(0.017453292)) - f32(3.1415927)), f32(-f32(pitch) * f32(0.017453292))
-    flat = -sin(up, 16384.0)    # (Mth.cos: the sine a quarter of the table further)
-    return f32(sin(about) * flat), sin(up), f32(sin(about, 16384.0) * flat)
+    flat = -cos(up)
+    return f32(sin(about) * flat), sin(up), f32(cos(about) * flat)
 
 
 def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
@@ -3818,7 +3904,7 @@ def parse_chunk(r: Reader, sections: int = 24) -> dict:
     c["sections"] = []
     for _ in range(sections):
         c["sections"].append({"non_air": data.i16(), "fluids": data.i16(),
-                              "blocks": _paletted(data, 4096, 9), "biomes": _paletted(data, 64, 4)})
+                              "blocks": _paletted(data, 4096, 9), "biomes": _paletted(data, 4096, 9)})
     data.done()
     # BlockEntityInfo: packed x << 4 | z, y, type, and the update tag (TAG_End for none).
     c["block_entities"] = []

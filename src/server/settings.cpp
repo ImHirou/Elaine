@@ -168,10 +168,16 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
         ok = parse_num(v, s.port, 1, 65535);
     else if (k == "motd")
         s.motd = std::string(v);
+    else if (k == "status-contact-details")
+        s.status_contact_details = std::string(v);
+    else if (k == "allowed-connection-ids")
+        s.allowed_connection_ids = std::string(v);
     else if (k == "max-players")
         ok = parse_num(v, s.max_players, 1, 100000);
     else if (k == "online-mode")
         ok = parse_bool(v, s.online_mode);
+    else if (k == "key-rotation-period-seconds")
+        ok = parse_num(v, s.key_rotation_period, INT32_MIN, INT32_MAX);
     else if (k == "network-compression-threshold")
         ok = parse_num(v, s.compression_threshold, -1, 1 << 20);
     else if (k == "view-distance")

@@ -42,6 +42,9 @@ constexpr i32 kImpulseTicks = 2;      // LecternBlock.PAGE_CHANGE_IMPULSE_TICKS
 // LecternMenu's buttons.
 constexpr i32 kButtonPrevPage = 1, kButtonNextPage = 2, kButtonTakeBook = 3, kButtonPageJump = 100;
 
+// LecternBlockEntity.getPageInRange: a book without a page is open at its first ("Math.max(this.pageCount - 1, 0)").
+i32 page_within(i32 page, i32 pages) { return std::clamp(page, 0, std::max(pages - 1, 0)); }
+
 // LecternBlock's state: facing (north, south, west, east), has_book, powered - "true" first.
 u32 facing_of(BlockState s, const BlockInfo& info) { return world::kNorth + (s - info.first_state) / lectern::kFacingStride; }
 bool flag(BlockState s, const BlockInfo& info, u32 stride) { return (s - info.first_state) / stride % 2 == 0; }
@@ -84,10 +87,9 @@ bool is_book(const ItemStack& book) {
 // LecternBlock.getStateForPlacement: its front to its placer - and with a book, where the stack's block entity
 // data names one and its placer may use what a game master uses (a creative operator).
 BlockState Game::lectern_for_placement(u32 pi, const sb::UseItemOn& u, const BlockInfo& block) const {
-    const Player& p = players_[pi];
-    const ItemStack& held = u.hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+    const ItemStack& held = placer_holds(pi, u.hand);
     bool has_book = false;
-    if (p.instabuild() && p.level >= 2) {
+    if (pi != kNone && game_master(pi)) {  // "player != null && player.canUseGameMasterBlocks()"
         if (const item::Patches::Found data = item::effective(held, comp::kBlockEntityData);
             data.state == item::Patches::State::kSet) {
             Reader r(data.value);
@@ -97,7 +99,7 @@ BlockState Game::lectern_for_placement(u32 pi, const sb::UseItemOn& u, const Blo
                        static_cast<bool>(doc.root().get("Book"));
         }
     }
-    const u32 facing = world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth;
+    const u32 facing = world::opposite(placer_looks(pi)) - world::kNorth;
     return static_cast<BlockState>(block.first_state + facing * lectern::kFacingStride +
                                    (has_book ? 0 : lectern::kHasBookStride) + lectern::kPoweredStride);
 }
@@ -127,14 +129,14 @@ void Game::lectern_set_book(u32 chest, ItemStack book, i32 page, const cmd::Sour
         resolve_book(book);
     c.items[0] = std::move(book);
     c.num[Chest::kPageCount] = page_count(c.items[0]);
-    c.num[Chest::kPage] = std::min(std::max(page, 0), c.num[Chest::kPageCount] - 1);  // Mth.clamp(page, 0, pageCount - 1)
+    c.num[Chest::kPage] = page_within(page, c.num[Chest::kPageCount]);
 }
 
 // LecternBlockEntity.setPage: the page, within the book - and one that is another is heard and seen to turn
 // (LecternBlock.signalPageChange: a signal for two ticks).
 void Game::lectern_set_page(u32 chest, i32 page) {
     Chest& c = chests_[chest];
-    const i32 now = std::min(std::max(page, 0), c.num[Chest::kPageCount] - 1);
+    const i32 now = page_within(page, c.num[Chest::kPageCount]);
     if (now == c.num[Chest::kPage]) return;
     c.num[Chest::kPage] = now;
     const BlockPos pos{c.x, c.y, c.z};

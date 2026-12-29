@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Fluids flow: the scheduled ticks of fluids, and what one does.
 //
-// Read from the 26.3 jar; each function names the method it follows:
+// Read from the 26.4 jar; each function names the method it follows:
 //   ServerLevel.tick (fluidTicks.tick, after the blocks'), ServerLevel.tickFluid
 //   FlowingFluid.tick, spread, spreadToSides, spreadTo; WaterFluid and LavaFluid (their numbers,
-//   beforeDestroyingBlock, getSpreadDelay, LavaFluid.spreadTo)
+//   getSpreadDelay, LavaFluid.beforeDestroyingBlock and spreadTo)
 //   LiquidBlock.onPlace, neighborChanged, updateShape, shouldSpreadLiquid (the hooks that ask
 //   for a fluid's tick: called from server/blocks/block_updates.cpp), tick, shouldBubbleColumnOccupy,
 //   tryScheduleBubbleBlockColumn; BubbleColumnBlock (updateColumn, canOccupy, getColumnState,
@@ -23,7 +23,8 @@
 // is - obsidian if it was a source, cobblestone if it flowed (LiquidBlock.shouldSpreadLiquid:
 // asked when the lava is placed and when a block beside it changes, so it is the lava that
 // answers the water's arrival, in the same tick) - and lava that comes down on water makes
-// stone of the water (LavaFluid.spreadTo). Each with a hiss: level event 1501.
+// stone of the water (LavaFluid.spreadTo). Each with a hiss: level event 1501. Water beside blue ice
+// freezes, still or flowing, to brittle ice: asked at the same two moments, and heard by nobody.
 //
 // A block that holds water by itself (SimpleWaterloggedBlock: a slab, a fence, a chest) is a
 // source of it where it stands: its water is ticked when the block's shape is asked
@@ -74,13 +75,13 @@ void Game::run_fluid_ticks() {
 }
 
 // ServerLevel.tickFluid, with FlowingFluid.tick inside it: a tick is for the fluid it was asked
-// for - a cell that has become a source, or dry, since then is not ticked by it. A cell that
+// for, a source of it or its flow - a cell that is dry since then, or of the other fluid, is not ticked by it. A cell that
 // flows first becomes what its neighbours make of it (it rises, sinks or dries up, and asks
 // for its next tick), then the fluid goes on from it: down if it can, else to its sides.
 void Game::tick_fluid(BlockPos pos, u32 type) {
     BlockState state = world_.block(pos.x, pos.y, pos.z);
     FluidState held = world::fluid_of(state);
-    if (!held || world::fluid_type(held) != type) return;  // FluidState.is(type): this fluid exactly
+    if (!held || world::fluid_type(held) != type) return;  // FluidState.is(type)
     const world::FluidRules r = fluid_rules(world::fluid_family(held));
     if (!world::fluid_source(held)) {
         const FluidState becomes = world::new_liquid(world_, r, pos.x, pos.y, pos.z, state);
@@ -124,10 +125,9 @@ void Game::spread_fluid(const world::FluidRules& r, BlockPos pos, BlockState sta
     const BlockState under = world_.block(below.x, below.y, below.z);
     if (world::can_maybe_pass_through(r, state, world::kDown, under)) {
         const FluidState becomes = world::new_liquid(world_, r, below.x, below.y, below.z, under);
-        const u32 type = world::fluid_type(becomes);
-        if (world::can_be_replaced_with(world_, world::fluid_of(under), below.x, below.y, below.z, type, world::kDown) &&
-            world::can_hold_specific(under, type)) {
-            spread_to(r, below, under, world::kDown, becomes, held);
+        if (world::can_be_replaced_with(world_, world::fluid_of(under), below.x, below.y, below.z, becomes, world::kDown) &&
+            world::can_hold_specific(under, becomes)) {
+            spread_to(r, below, under, world::kDown, becomes);
             if (world::source_neighbor_count(world_, r, pos.x, pos.y, pos.z) >= 3) spread_to_sides(r, pos, state, held);
             return;
         }
@@ -146,19 +146,18 @@ void Game::spread_to_sides(const world::FluidRules& r, BlockPos pos, BlockState 
         const u32 dir = ways.dir[i];
         const BlockPos to{pos.x + world::kStepX[dir], pos.y, pos.z + world::kStepZ[dir]};
         // (The block that is there now: an earlier one of these may have changed it.)
-        spread_to(r, to, world_.block(to.x, to.y, to.z), dir, ways.fluid[i], held);
+        spread_to(r, to, world_.block(to.x, to.y, to.z), dir, ways.fluid[i]);
     }
 }
 
 // FlowingFluid.spreadTo: the fluid arrives. A block that holds fluids by itself is handed it
-// (LiquidBlockContainer.placeLiquid); any other block that let it in goes - water washes it
-// away, and it drops what its loot table gives, with no sound and no particles of a block
-// breaking (WaterFluid.beforeDestroyingBlock); lava burns it with a hiss and nothing is left
-// (LavaFluid's) - and the fluid's own block takes its place.
+// (LiquidBlockContainer.placeLiquid); any other block that let it in breaks as one that breaks by
+// itself does (Level.destroyBlock) - seen and heard, with what its loot table gives, in lava as in
+// water; lava hisses at it first (LavaFluid.beforeDestroyingBlock) - and the fluid's own block takes its place.
 // LavaFluid.spreadTo comes first: lava that comes down on water makes stone of it.
-void Game::spread_to(const world::FluidRules& r, BlockPos pos, BlockState state, u32 dir, FluidState becomes, FluidState self) {
+void Game::spread_to(const world::FluidRules& r, BlockPos pos, BlockState state, u32 dir, FluidState becomes) {
     const bool lava = r.family == fluid::kLavaFamily;
-    if (lava && dir == world::kDown && world::is_lava(self) && world::holds_water(world_.block(pos.x, pos.y, pos.z))) {
+    if (lava && dir == world::kDown && world::holds_water(world_.block(pos.x, pos.y, pos.z))) {
         // (Of water's own block: water in a block that holds it only hisses.)
         if (world::block_info_of(state).kind == block_kind::kLiquid) set_block(pos, blk::kStone);
         level_event(kLevelEventLavaFizz, pos, 0);
@@ -169,21 +168,29 @@ void Game::spread_to(const world::FluidRules& r, BlockPos pos, BlockState state,
         return;
     }
     if (!world::is_air(state)) {
-        if (lava)
-            level_event(kLevelEventLavaFizz, pos, 0);
-        else
-            drop_resources(state, pos);
+        if (lava) level_event(kLevelEventLavaFizz, pos, 0);
+        break_block(pos, true);
     }
     set_block(pos, world::fluid_block(becomes));
 }
 
-// LiquidBlock.shouldSpreadLiquid: water flows on. Lava looks at what is on it and beside it
+// LiquidBlock.shouldSpreadLiquid. Lava looks at what is on it and beside it
 // first - in LiquidBlock.POSSIBLE_FLOW_DIRECTIONS' order, each turned round: up, north, south,
 // west, east - and where there is water it turns to obsidian (a source) or cobblestone (lava
-// that flowed); over soul soil, beside blue ice, to basalt. Then it does not flow.
+// that flowed); over soul soil, beside blue ice, to basalt. Then it does not flow. Water beside blue
+// ice is brittle ice.
 bool Game::should_spread_liquid(BlockPos pos, BlockState state) {
-    // ("this.fluid.is(FluidTags.LAVA)": the block has one fluid, which is the source, however much there is of it.)
-    if (!world::is_lava(fluid::kSourceOf[world::fluid_family(world::fluid_of(state))][0])) return true;
+    const u32 family = world::fluid_family(world::fluid_of(state));  // "this.fluid"
+    if (family == fluid::kWaterFamily) {
+        for (const u32 dir : {world::kSouth, world::kWest, world::kNorth, world::kEast}) {  // Plane.HORIZONTAL, each turned round
+            if (world::block_of(world_.block(pos.x + world::kStepX[dir], pos.y, pos.z + world::kStepZ[dir])) !=
+                world::block_of(blk::kBlueIce))
+                continue;
+            set_block(pos, static_cast<BlockState>(blk::kBrittleIce));
+            return false;
+        }
+        return true;
+    }
     static constexpr u8 kLook[5] = {world::kUp, world::kNorth, world::kSouth, world::kWest, world::kEast};
     const bool over_soul_soil = world::block_of(world_.block(pos.x, pos.y - 1, pos.z)) == world::block_of(blk::kSoulSoil);
     for (const u32 dir : kLook) {
@@ -208,7 +215,8 @@ bool Game::should_spread_liquid(BlockPos pos, BlockState state) {
 // handed a source of water is waterlogged, and its water asks for its tick.
 bool Game::place_liquid(BlockPos pos, BlockState state, FluidState held) {
     const world::BlockInfo& info = world::block_info_of(state);
-    if (!info.wet_stride || world::fluid_of(state) || world::fluid_type(held) != fluid::kWater) return false;
+    if (!info.wet_stride || world::fluid_of(state) || world::fluid_type(held) != fluid::kWater || !world::fluid_source(held))
+        return false;
     if (!(st::kFluidFacts[state] & (st::kTakesWater | st::kCreativeOnly))) return false;
     if (info.kind == block_kind::kCandle)  // CandleBlock.placeLiquid: a lit one is put out by it
         candle_takes_water(state, pos);
@@ -350,11 +358,10 @@ u32 makes_bubbles(BlockState s) {
 
 }  // namespace
 
-// LiquidBlock.shouldBubbleColumnOccupy: a source of water (#bubble_column_can_occupy), which fills
-// its block.
+// LiquidBlock.shouldBubbleColumnOccupy: a source of water (#bubble_column_can_occupy).
 bool Game::bubbles_occupy(BlockState state) {
-    return world::block_info_of(state).kind == block_kind::kLiquid && world::fluid_source(world::fluid_of(state)) &&
-           world::fluid_is(state, world::tag::fluid::kBubbleColumnCanOccupy);
+    return world::block_info_of(state).kind == block_kind::kLiquid &&
+           world::fluid_source_is(state, world::tag::fluid::kBubbleColumnCanOccupy);
 }
 
 // BubbleColumnBlock.canOccupy: more of the column, or such a source.

@@ -48,6 +48,8 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   raids.hpp           a raid's waves and who comes with them, who leads, where raids and patrols can be (gen_raids.py)
   upgrade.hpp         what the jar's data fixes have as tables: templates of older versions (gen_upgrade.py)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
+  block_sounds.hpp    what a block sounds like: the sets, and which a block has (gen_sounds.py)
+  dispense.hpp        what a dispenser does with an item, and what is shot as what (gen_dispense.py)
   game_events.hpp     the game events: how far each is told, its frequency, what muffles it (gen_events.py)
   leashes.hpp         who can be put on a lead, and how it is led (gen_leashes.py)
   poi.hpp             points of interest: their types, sets of them, which a block state is (state_poi.bin) (gen_poi.py)
@@ -86,6 +88,7 @@ import gen_attributes
 import gen_biomes
 import gen_combat
 import gen_damage
+import gen_dispense
 import gen_effects
 import gen_events
 import gen_experience
@@ -105,6 +108,7 @@ import gen_raids
 import gen_upgrade
 import gen_recipe_book
 import gen_riding
+import gen_sounds
 import gen_spawning
 import gen_stats
 import gen_steps
@@ -630,7 +634,7 @@ GROW_FLAGS = [
     ("kSupportsNetherWart", "#supports_nether_wart: nether wart stands on it (NetherWartBlock.mayPlaceOn)"),
     ("kCopperTag", "#copper: under a carved pumpkin it is a copper golem (CarvedPumpkinBlock)"),
     ("kSupportsChorus", "#supports_chorus_flower: a chorus flower stands on it (its plant: #supports_chorus_plant)"),
-    ("kMushroomGround", "#overrides_mushroom_light_requirement: a mushroom stands on it in any light (MushroomBlock.canSurvive)"),
+    ("kMushroomGround", "#overrides_mushroom_light_requirement: a mushroom spreads onto it in any light (MushroomBlock.canSpreadTo)"),
 ]
 
 # proto::gen::state::kHolds: what a state is to what grows on it, beside it or into it (server/blocks/growers.cpp) - a tag
@@ -730,14 +734,15 @@ FLUID_FACT_FLAGS = [
 # proto::gen::fluid::kFlags, by fluid state.
 FLUID_STATE_FLAGS = [
     ("kIsSource", "FluidState.isSource()"),
-    ("kIsFalling", "its FALLING property: the fluid came from above"),
+    ("kIsFalling", "FluidState.isFalling(): no source, and of amount 8"),
     ("kInWater", "FluidState.is(FluidTags.WATER)"),
     ("kInLava", "FluidState.is(FluidTags.LAVA)"),
     ("kFloatable", "FluidState.is(FluidTags.ENTITY_FLOATABLE): what can float swims up in it"),
+    ("kSwimmable", "FluidState.is(FluidTags.SWIMMABLE): who sprints in it swims"),
 ]
-# Fluid.isSame: a fluid and its flowing kind are one family. proto::gen::fluid::kFamily, kFlowingOf, kSourceOf.
-FLUID_FAMILIES = [("kWaterFamily", "minecraft:water", "minecraft:flowing_water"),
-                  ("kLavaFamily", "minecraft:lava", "minecraft:flowing_lava")]
+# What flows (FlowingFluid): since 26.4 a fluid is its source and its flow both - the properties SOURCE and LEVEL of its states -, so a family is one fluid.
+# proto::gen::fluid::kFamily, kFlowingOf, kSourceOf.
+FLUID_FAMILIES = [("kWaterFamily", "minecraft:water"), ("kLavaFamily", "minecraft:lava")]
 
 EXCEPTIONS_FOR_CONNECTION = ("minecraft:barrier", "minecraft:carved_pumpkin", "minecraft:jack_o_lantern", "minecraft:melon",
                              "minecraft:pumpkin")  # Block.isExceptionForConnection; and LeavesBlock, #shulker_boxes
@@ -756,6 +761,8 @@ ITEM_FLAGS = [
 # net.minecraft.world.entity.EquipmentSlot, by serialized name -> ordinal. The ordinal is what
 # set_equipment carries; emit_entities() reads the enum from the jar and checks this table.
 EQUIPMENT_SLOTS = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"]
+
+NO_SOUND = 0xFFFF   # kNoSound: a sound that is none
 
 # Hooks vanilla would run on placement / interaction / neighbour change that we do not simulate. A
 # block overriding any of them is not placeable, so such a block can never be in the world and the
@@ -780,7 +787,7 @@ def placement_kind(block: dict, item: dict | None, ported: tuple | None = None) 
         if item["class"] not in ported[2]:
             die(f"{block['name']}: its item is a {item['class']}, the port of its class places it with a {' or a '.join(ported[2])}")
         return next(value for name, value, _ in BLOCK_FLAGS if name == ported[1])
-    if item["class"] != "BlockItem" or block["entity_block"]:
+    if item["class"] != "BlockItem" or block["entity_block"] or block["class"] in gen_game.UNPORTED_BLOCKS:
         return 0
     if not all(hook_default(block, h) for h in UNSIMULATED_HOOKS + ("canSurvive", "setPlacedBy", "playerWillDestroy")):
         return 0
@@ -1162,12 +1169,9 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
 
     # ExplosionDamageCalculator.getBlockExplosionResistance takes the more of the block's and its
     # fluid's; the server reads the fluid's off the fluid's block (world::blast_positions).
-    for fluid_class, fluid_block in (("WaterFluid", "minecraft:water"), ("LavaFluid", "minecraft:lava")):
-        own = re.search(r"getExplosionResistance\(\) \{\s*return ([0-9.]+)f?;", pseudo_of(
-            v["id"], [f"net.minecraft.world.level.material.{fluid_class}"], "getExplosionResistance"))
-        block = next(b for b in ext_blocks if b["name"] == fluid_block)
-        if not own or float(own.group(1)) != block["explosion_resistance"]:
-            die(f"{fluid_class}.getExplosionResistance is not {fluid_block}'s any more: give fluids a resistance of their own")
+    for fs in fluid_states:
+        if not fs["empty"] and fs["explosion_resistance"] != next(b for b in ext_blocks if b["name"] == fs["fluid"])["explosion_resistance"]:
+            die(f"{fs['fluid']}: FluidState.getExplosionResistance is not its block's any more: give fluids a resistance of their own")
 
     # ---- what a fence, a pane and a wall ask of the states around them
     cbit = {name: 1 << i for i, (name, _) in enumerate(CONNECT_FLAGS)}
@@ -1215,6 +1219,9 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
     connect = bytearray(n)
     wall_above = bytearray(n)
     wall_moved: list[tuple[int, bytes]] = []   # (state, what a wall reads off it by where it is: 16 x 16 offsets)
+    # What of a wall's parts the underside of a state's collision shape covers - and of its outline, which is asked in its place of what
+    # #wall_side_shape_override has (WallBlock.updateShape).
+    covered: tuple[list[int], list[int]] = ([0] * n, [0] * n)
     f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]
     cover_cache: dict[tuple, int] = {}
     for b in ext_blocks:
@@ -1240,14 +1247,16 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
             # A shape that depends on where the block is (bamboo, dripstone) or on its block
             # entity (a shulker box) is taken as gamedata asked for it: at no offset, shut.
             boxes = shapes[st["collision_shape"][i]] if st["collision_shape"][i] >= 0 else game_shapes[game_coll[i]]
-            key = tuple(tuple(q) for q in boxes)
-            if key not in cover_cache:
-                rects = [(q[0], q[2], q[3], q[5]) for q in boxes if q[1] <= 1e-7 < q[4]]
-                w = wbit["kCoversPost"] if covers(rects, post_test) else 0
-                for d, test in enumerate(side_tests):
-                    w |= wbit["kCoversNorth"] << d if covers(rects, test) else 0
-                cover_cache[key] = w
-            w = cover_cache[key]
+            for into, asked in zip(covered, (boxes, game_shapes[game["states"]["columns"]["outline_shape"][i]])):
+                key = tuple(tuple(q) for q in asked)
+                if key not in cover_cache:
+                    rects = [(q[0], q[2], q[3], q[5]) for q in asked if q[1] <= 1e-7 < q[4]]
+                    w = wbit["kCoversPost"] if covers(rects, post_test) else 0
+                    for d, test in enumerate(side_tests):
+                        w |= wbit["kCoversNorth"] << d if covers(rects, test) else 0
+                    cover_cache[key] = w
+                into[i] = cover_cache[key]
+            w = 0
             # A shape that is moved about in its block by where the block is (BlockBehaviour.Properties.offsetType:
             # two numbers of four bits off Mth.getSeed(x, 0, z)): what it covers at each of the 256 offsets.
             offset = gb.get("offset")
@@ -1272,6 +1281,9 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
                     die(f"{b['name']}: a wall without `up`")
                 w |= wbit["kWallPost"] if props["up"] == "true" else 0
             wall_above[i] = w
+    covers_mask = wbit["kCoversPost"] | sum(wbit["kCoversNorth"] << d for d in range(4))
+    for i, w in enumerate(state_column("state::kWallAbove", covers_mask, ("block", "wall_side_shape_override", covered[1]), (None, None, covered[0]))):
+        wall_above[i] |= w
     # ---- what a plant asks of the state under it (gen_game.PLANT_SUPPORT): a bit a rule
     def support_rule(block_name: str) -> str | None:
         gb = game["blocks"][block_name]
@@ -1391,7 +1403,7 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         die("kWallAbove: a full block does not cover a wall's every test shape, or air covers one")
 
     # ---- fluids: the FluidState a block state holds, by its id (Fluid.FLUID_STATE_REGISTRY), and
-    # what each of those is. A flowing fluid and its source are one family (Fluid.isSame) of two fluids.
+    # what each of those is. A state is of a fluid, a source or not, and of a level: a source of another level than 8 is a state nobody makes.
     fluid_col = cols["fluid_state"]
     if {f["name"]: f["id"] for f in game["fluids"]["fluids"]} != fluid_ids:
         die("gamedata/fluids.json and registries.json disagree on the fluid registry")
@@ -1399,14 +1411,13 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         die("state::kFluid, fluid::kFlags and state::kFluidFacts are one byte each")
     fsbit = {name: 1 << i for i, (name, _) in enumerate(FLUID_STATE_FLAGS)}
     family_of: dict[str, int] = {}
-    for k, (_, source, flowing) in enumerate(FLUID_FAMILIES):
-        family_of[source] = family_of[flowing] = k
-        for f in game["fluids"]["fluids"]:
-            if f["name"] in (source, flowing) and (f.get("source"), f.get("flowing")) != (source, flowing):
-                die(f"{f['name']}: its source and its flowing fluid are not {source} and {flowing}")
+    for k, (_, name) in enumerate(FLUID_FAMILIES):
+        family_of[name] = k
+    if sorted(family_of) != sorted(f["name"] for f in game["fluids"]["fluids"] if f["flows"]):
+        die("the fluids that flow are not those of FLUID_FAMILIES")
     fluid_type, fluid_amount, fluid_flags, fluid_legacy = [], [], [], []
-    flowing_of = [[[0] * 9 for _ in range(2)] for _ in FLUID_FAMILIES]   # [family][falling][amount]
-    source_of = [[0, 0] for _ in FLUID_FAMILIES]                          # [family][falling]
+    flowing_of = [[0] * 9 for _ in FLUID_FAMILIES]   # [family][amount]
+    source_of = [0 for _ in FLUID_FAMILIES]          # [family]
     for fs in fluid_states:
         fid, fam, falling = fluid_ids[fs["fluid"]], family_of.get(fs["fluid"]), int(bool(fs.get("falling", False)))
         if fs["empty"] != (fid == 0) or fs["empty"] != (fam is None):
@@ -1414,15 +1425,12 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         if abs(fs["own_height"] - fs["amount"] / 9.0) > 1e-6:
             die(f"fluid state {fs['id']}: FlowingFluid.getOwnHeight is not amount / 9 any more")
         if fam is not None:
-            _, source, flowing = FLUID_FAMILIES[fam]
-            if fs["source"] and (fs["fluid"] != source or fs["amount"] != 8):
-                die(f"fluid state {fs['id']}: a source that is not {source} with amount 8")
-            if not fs["source"] and (fs["fluid"] != flowing or not 1 <= fs["amount"] <= 8):
-                die(f"fluid state {fs['id']}: a flowing fluid that is not {flowing} with an amount of 1..8")
-            if fs["source"]:
-                source_of[fam][falling] = fs["id"]
-            else:
-                flowing_of[fam][falling][fs["amount"]] = fs["id"]
+            if not 1 <= fs["amount"] <= 8 or bool(falling) != (not fs["source"] and fs["amount"] == 8):
+                die(f"fluid state {fs['id']}: FlowingFluid.isFalling is not 'no source, of amount 8' any more")
+            if not fs["source"]:
+                flowing_of[fam][fs["amount"]] = fs["id"]
+            elif fs["amount"] == 8:      # (FlowingFluid.makeDefaultState: SOURCE, LEVEL 8)
+                source_of[fam] = fs["id"]
         fluid_type.append(fid)
         fluid_amount.append(fs["amount"])
         fluid_flags.append((fsbit["kIsSource"] if fs["source"] else 0) | (fsbit["kIsFalling"] if falling else 0))
@@ -1433,27 +1441,28 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         if set(tags._members("fluid", tag)) != {fluid_ids[f] for f, fam in family_of.items() if fam == k}:
             die(f"#{tag} of fluids is not the family of minecraft:{tag} any more: hold every fluid_family and is_{tag} against the jar again")
     tags.table("fluid::kFlags", len(fluid_states), of="fluid_state")
-    for flag, tag in (("kInWater", "water"), ("kInLava", "lava"), ("kFloatable", "entity_floatable")):
+    for flag, tag in (("kInWater", "water"), ("kInLava", "lava"), ("kFloatable", "entity_floatable"), ("kSwimmable", "swimmable")):
         for i, f in enumerate(tags.column("fluid::kFlags", fsbit[flag], [("fluid", tag, fsbit[flag]), (None, None, 0)], {"fluid": fluid_type})):
             fluid_flags[i] |= f
-    if any(0 in fam[f][1:] for fam in flowing_of for f in (0, 1)) or any(0 in fam for fam in source_of):
-        die("gamedata/fluids.json: a family without a fluid state for some amount, falling or not")
+    if any(0 in fam[1:] for fam in flowing_of) or 0 in source_of or any(
+            f["default_state"] != source_of[family_of[f["name"]]] for f in game["fluids"]["fluids"] if f["flows"]):
+        die("gamedata/fluids.json: a fluid without a state for some amount, or whose default state is not its source of level 8")
     for i in range(n):
         if fluid_legacy[fluid_col[i]] != st["fluid_legacy_block"][i]:
             die(f"state {i}: its fluid state's legacy block is not what blockdata.json says removeBlock leaves")
-    for k, (_, source, _) in enumerate(FLUID_FAMILIES):
+    for k, (_, source) in enumerate(FLUID_FAMILIES):
         # LiquidBlock.getFluidState: level 0 the source, 1..7 flowing with 8 - level, 8 and more falling.
         liquid = game["blocks"].get(source)
         if not liquid or liquid["class"][0] != "LiquidBlock" or [(q["name"], q["stride"], len(q["values"])) for q in liquid[
                 "properties"]] != [("level", 1, 16)]:
             die(f"{source}: the block of the fluid is no LiquidBlock with one property, level 0..15")
         for level in range(16):
-            want = source_of[k][0] if level == 0 else flowing_of[k][0][8 - level] if level < 8 else flowing_of[k][1][8]
+            want = source_of[k] if level == 0 else flowing_of[k][8 - level if level < 8 else 8]
             if fluid_col[liquid["first_state"] + level] != want:
                 die(f"{source}[level={level}]: LiquidBlock.getFluidState is not what the flow's port takes it for")
         # What the flow makes - a source, 1..7 of it flowing, a falling column - is a block state
         # that holds exactly that again (FlowingFluid.getLegacyLevel).
-        for made in [source_of[k][0], flowing_of[k][1][8]] + flowing_of[k][0][1:8]:
+        for made in [source_of[k]] + flowing_of[k][1:9]:
             if fluid_col[fluid_legacy[made]] != made:
                 die(f"fluid state {made}: its legacy block holds another fluid state")
 
@@ -1712,27 +1721,26 @@ namespace proto::gen::fluid {
     fl.append(f"inline constexpr unsigned kStateCount = {len(fluid_states)};\n\n// kFlags[fluid state]\n")
     for name, why in FLUID_STATE_FLAGS:
         fl.append(f"inline constexpr unsigned char {name} = 0x{fsbit[name]:02X};  // {why}\n")
-    fl.append("\n// Fluid.isSame: the family of a fluid, kNoFamily for the empty one.\n")
-    for k, (name, source, flowing) in enumerate(FLUID_FAMILIES):
-        fl.append(f"inline constexpr unsigned char {name} = {k};  // {source}, {flowing}\n")
+    fl.append("\n// The fluids that flow, counted from nought (FluidState.is(Fluid) of one of them); kNoFamily for the empty one.\n")
+    for k, (name, fluid) in enumerate(FLUID_FAMILIES):
+        fl.append(f"inline constexpr unsigned char {name} = {k};  // {fluid}\n")
     fl.append(f"inline constexpr unsigned char kNoFamily = 0xFF;\ninline constexpr unsigned kFamilies = {len(FLUID_FAMILIES)};\n")
     fl.append("inline constexpr unsigned char kFamily[kCount] = {" + ", ".join(
         str(family_of.get(name, "kNoFamily")) for name in sorted(fluid_ids, key=fluid_ids.get)) + "};\n\n")
     fl.append("// FluidState.getType(): the fluid, by fluid state.\ninline constexpr unsigned char kType[kStateCount] = {\n" +
               carray(fluid_type) + "};\n")
-    fl.append("// FluidState.getAmount(): 1..8 of a flowing fluid, 8 of a source. Its own height is amount / 9.0f\n"
+    fl.append("// FluidState.getAmount(): its LEVEL, 1..8 (8 of every source that is made). Its own height is amount / 9.0f\n"
               "// (FlowingFluid.getOwnHeight).\ninline constexpr unsigned char kAmount[kStateCount] = {\n" + carray(fluid_amount) + "};\n")
     fl.append("inline constexpr unsigned char kFlags[kStateCount] = {\n" + carray(fluid_flags) + "};\n")
     fl.append("// FluidState.createLegacyBlock(): the block state that is this fluid and nothing else - what is\n"
               "// left of a block that held it (Level.removeBlock), what a flow puts where it arrives.\n"
               "inline constexpr unsigned short kLegacy[kStateCount] = {\n" + carray(fluid_legacy, 16) + "};\n")
-    fl.append("// FlowingFluid.getFlowing(amount, falling) and getSource(falling), as fluid states:\n"
-              "// kFlowingOf[family][falling][amount] (amount 1..8), kSourceOf[family][falling].\n"
-              "inline constexpr unsigned char kFlowingOf[kFamilies][2][9] = {\n")
+    fl.append("// FlowingFluid.getFlowing(amount) and getSource(), as fluid states: kFlowingOf[family][amount] (1..8: that of 8 falls), kSourceOf[family].\n"
+              "inline constexpr unsigned char kFlowingOf[kFamilies][9] = {\n")
     for fam in flowing_of:
-        fl.append("    {" + ", ".join("{" + ", ".join(str(x) for x in row) + "}" for row in fam) + "},\n")
-    fl.append("};\ninline constexpr unsigned char kSourceOf[kFamilies][2] = {" + ", ".join(
-        "{" + ", ".join(str(x) for x in fam) + "}" for fam in source_of) + "};\n\n}  // namespace proto::gen::fluid\n")
+        fl.append("    {" + ", ".join(str(x) for x in fam) + "},\n")
+    fl.append("};\ninline constexpr unsigned char kSourceOf[kFamilies] = {" + ", ".join(str(x) for x in source_of) +
+              "};\n\n}  // namespace proto::gen::fluid\n")
 
     o = [hdr, "".join(fl), """
 // Per block state tables, indexed by state id. One byte (or two) per state and one table per
@@ -1970,7 +1978,9 @@ inline constexpr unsigned char kFlowFace[kFlowTuples][6] = {
             die(f"no default components for {name} - run: mcgen.py reports")
         return json.loads(path.read_text())["components"]
 
-    def sound(name: str) -> int:
+    def sound(name: str | None) -> int:
+        if name is None:    # (BlockSoundSet: an Optional that is empty)
+            return NO_SOUND
         if name not in sound_ids:
             die(f"unknown sound event {name}")
         return sound_ids[name]
@@ -2027,8 +2037,6 @@ struct BlockInfo {
                                 //   sixteenths of a block (getSleepHeight), [2] the level event its breaking is seen by
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
                                 // becomes, with the properties it has (+ state - first_state); 0: it does not
-    unsigned short place_sound, break_sound, fall_sound;  // sound_event registry ids (SoundType: placed, broken, landed on)
-    float sound_volume, sound_pitch;
     float explosion_resistance; // Block.getExplosionResistance()
     float speed_factor;         // Block.getSpeedFactor(): what an entity in or on it keeps of its horizontal speed
     float bounce;               // Block.getBounceRestitution(): what an entity landing on it keeps of its fall
@@ -2037,13 +2045,11 @@ struct BlockInfo {
     unsigned char weather;      // ChangeOverTimeBlock.getAge() of a WeatheringCopper block, ordinal + 1; 0: it is none
     unsigned short wet_stride;  // of a ported SimpleWaterloggedBlock: what its `waterlogged` adds to a state - a wet
                                 // state plus this is the same block dry (the values are true, false); 0: it is none
-    unsigned short step_sound;  // sound_event registry id: SoundType's of a step on it (not beside the others: these two
-                                // bytes were padding)
 };
-static_assert(sizeof(BlockInfo) == 52);
+static_assert(sizeof(BlockInfo) == 40);  // (what it sounds like: block_sounds.hpp)
 struct ItemInfo {
     unsigned short block;       // block a BlockItem places, kNoBlock = not a block item
-    unsigned short equip_sound; // sound_event id of the default EQUIPPABLE's equip sound (0 without one)
+    unsigned short equip_sound; // sound_event id of the default EQUIPPABLE's equip sound (0 without one, kNoSound where that is silent)
     unsigned char max_stack;    // default MAX_STACK_SIZE
     unsigned char flags;
     unsigned char equip_slot;   // EquipmentSlot ordinal of the default EQUIPPABLE, kNoEquipSlot without one
@@ -2054,6 +2060,7 @@ struct ItemInfo {
     unsigned char kind;         // item_kind::*: the class whose use the server implements
 };
 inline constexpr unsigned short kNoBlock = 0xFFFF;
+inline constexpr unsigned short kNoSound = %ns;  // a sound that is none (an Optional<Holder<SoundEvent>>): nothing is played
 inline constexpr unsigned short kOpensByHand = 1;  // BlockSetType.canOpenByHand
 inline constexpr unsigned short kOpensByWind = 2;  // BlockSetType.canOpenByWindCharge
 // BedRule, as dimension::Type::bed_rules has it (a dimension's): when one may sleep in it and when it
@@ -2081,7 +2088,7 @@ struct Box {
 };
 
 namespace block_flag {
-""".replace("%sf", cfloat(gen_game.FAST_COOKING_SPEED) + "f")]
+""".replace("%sf", cfloat(gen_game.FAST_COOKING_SPEED) + "f").replace("%ns", f"0x{NO_SOUND:X}")]
     for name, value, why in BLOCK_FLAGS:
         info.append(f"inline constexpr unsigned short {name} = 0x{value:X};  // {why}\n")
     info.append("}  // namespace block_flag\nnamespace item_flag {\n")
@@ -2129,47 +2136,7 @@ namespace block_flag {
             info.append(f"inline constexpr unsigned k{pname}Stride = {p['stride']};  // {', '.join(p['values'])}\n")
         info.append(f"}}  // namespace {family}\n")
     info.append("}  // namespace props\n\n")
-    # DispenserBlock.DISPENSER_REGISTRY: the items a dispenser does something of its own with (the rest it drops,
-    # or - what is worn - puts on whoever stands before it).
-    registry = game["statics"]["net.minecraft.world.level.block.DispenserBlock"]["DISPENSER_REGISTRY"]
-    special = sorted(item_ids[name] for name in registry)
-    if len(special) < 40 or "minecraft:tnt" not in registry or "minecraft:bucket" not in registry:
-        die("DispenserBlock.DISPENSER_REGISTRY: not what server/redstone/dispensers.cpp takes it for")
-    # ProjectileDispenseBehavior, of the items whose projectile the server has (gen_game.DISPENSER_SHOTS): how hard
-    # and how wide (ProjectileItem.DispenseConfig). Where it leaves (positionFunction) and what is heard
-    # (overrideDispenseEvent) are the default's, which server/redstone/dispensers.cpp is written to: an item that says
-    # otherwise - or a class that makes a config of its own - stops the generator.
-    shots = []
-    for name in sorted(registry, key=item_ids.get):
-        behaviour = registry[name]
-        kind = gen_game.ported_item(game["items"][name])
-        if behaviour.get("class") != "ProjectileDispenseBehavior":
-            if kind in gen_game.DISPENSER_SHOTS:
-                die(f"{name}: a dispenser does not shoot it any more ({behaviour.get('class')}) - read DispenseItemBehavior.bootStrap")
-            continue
-        if kind not in gen_game.DISPENSER_SHOTS:
-            continue
-        config = behaviour["dispenseConfig"]
-        event = gen_game.DISPENSER_EVENTS.get(kind)
-        if (config != {"uncertainty": config["uncertainty"], "power": config["power"]} | ({"overrideDispenseEvent": event} if event else {}) or
-                behaviour["projectileItem"] != name):
-            die(f"{name}: its DispenseConfig is {config} - server/redstone/dispensers.cpp knows the default's position and event, and those of DISPENSER_EVENTS")
-        shots.append((item_ids[name], gen_game.DISPENSER_SHOTS[kind], config["power"], config["uncertainty"], name))
-    if {k for _, k, _, _, _ in shots} != set(gen_game.DISPENSER_SHOTS.values()):
-        die("gen_game.DISPENSER_SHOTS: a kind of item there is shot by no dispenser")
-    info.append("// DispenserBlock.DISPENSER_REGISTRY: the items with a dispense behaviour of their own, in id order.\n"
-                f"namespace dispenser {{\ninline constexpr unsigned short kSpecial[{len(special)}] = {{" +
-                ", ".join(map(str, special)) + "};\n"
-                "// ProjectileDispenseBehavior of what flies here: the item, what it is shot as (server/redstone/dispensers.cpp),\n"
-                "// and its DispenseConfig - power and uncertainty; in id order.\n"
-                "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg, kShootSplashPotion, kShootLingeringPotion,\n"
-                "                       kShootExperienceBottle, kShootRocket, kShootWindCharge, kShootFireCharge };\n"
-                "struct Shot {\n    unsigned short item;\n    unsigned char what;\n    float power, uncertainty;\n};\n"
-                f"inline constexpr Shot kShots[{len(shots)}] = {{\n" +
-                "".join(f"    {{{i}, {what}, {cfloat32(power)}, {cfloat32(unc)}}},  // {name.split(':', 1)[1]}\n"
-                        for i, what, power, unc, name in shots) +
-                "};\n}  // namespace dispenser\n\n")
-    # What a sulfur cube swallows (SulfurCube.isSwallowableItem; DispenserBlock.getDefaultDispenseMethod), what shears take off a
+    # What a sulfur cube swallows (SulfurCube.isSwallowableItem), what shears take off a
     # copper golem (CopperGolem.readyForShearing).
     for const, tag, what in (("kSulfurCubeSwallowable", "sulfur_cube_swallowable", "SulfurCube.isSwallowableItem"),
                              ("kShearableFromCopperGolem", "shearable_from_copper_golem", "CopperGolem.readyForShearing")):
@@ -2348,9 +2315,9 @@ namespace proto::gen {
                 die(f"{name}: a crop whose states are not its ages 0..{top}")
             alt = [0, top | (0x100 if draws else 0) | meal, default_of(grown) if grown else 0]
         elif own_kind == "kSpeleothem":
-            # (The port knows the blocks of the class by their layout: props::sulfur_spike, props::pointed_dripstone.)
-            if len([x for x in ext_blocks if "SpeleothemBlock" in game["blocks"][x["name"]]["class"]]) != 2:
-                die(f"{name}: there are other SpeleothemBlocks than the sulfur spike and the pointed dripstone - server/blocks/speleothems.cpp names the two")
+            # (The port knows the blocks of the class by their layout: props::sulfur_spike, props::pointed_dripstone, props::icicle.)
+            if len([x for x in ext_blocks if "SpeleothemBlock" in game["blocks"][x["name"]]["class"]]) != 3:
+                die(f"{name}: there are other SpeleothemBlocks than the sulfur spike, the pointed dripstone and the icicle - server/blocks/speleothems.cpp names the three")
             length, event = gen_game.SPELEOTHEMS[gb["class"][0]]
             alt = [gb["fields"]["blockToGrowOn"]["state"], length, event]
         elif own_kind in ("kStem", "kAttachedStem"):
@@ -2514,9 +2481,6 @@ namespace proto::gen {
         if (kind or ported) and "BonemealableBlock" in gb["interfaces"] and not any(
                 c in gen_game.BONEMEAL or c in gen_game.UNPORTED_BONEMEAL for c in gb["class"]):
             no_bone_meal.add(gb["class"][0])
-        # BlockItem.place plays getSoundType(state).getPlaceSound(): one sound a block here.
-        if kind and "getSoundType" in gb["hooks"] and gb["hooks"]["getSoundType"] not in gen_game.SOUND_BY_STATE:
-            die(f"{name}: placeable, and {gb['hooks']['getSoundType']}.getSoundType says which sound by more than the block")
         f = kind
         f |= bf["kInteractive"] if not (hook_default(b, "useItemOn") and hook_default(b, "useWithoutItem")) else 0
         f |= bf["kGameMaster"] if b["game_master"] else 0
@@ -2528,14 +2492,12 @@ namespace proto::gen {
             if gb["class"][0] not in gen_game.ITEMLESS_PORTED or b["game_master"]:
                 die(f"{name}: its class is ported and it has no item - is it to be set by commands? (gen_game.ITEMLESS_PORTED)")
             f |= bf["kSettable"]
-        snd = b["sound"]
         t.append(f"    {{{first[name]}, {len(blocks[name]['states'])}, {b['default_state']}, {item_ids[b['item']]}, 0x{f:X}, "
-                 f"{{{alt[0]}, {alt[1]}, {alt[2]}}}, {next_stage}, {sound(snd['place'])}, {sound(snd['break'])}, {sound(gb['sound']['fall'])}, "
-                 f"{cfloat(snd['volume'])}f, {cfloat(snd['pitch'])}f, {cfloat(settings['explosionResistance'])}f, "
+                 f"{{{alt[0]}, {alt[1]}, {alt[2]}}}, {next_stage}, "
+                 f"{cfloat(settings['explosionResistance'])}f, "
                  f"{cfloat(settings['speedFactor'])}f, {cfloat(settings['bounceRestitution'])}f, "
                  f"block_kind::{own_kind}, "
-                 f"{be_ids[be] if be is not None else 'kNoBlockEntity'}, {weather}, {wet_stride.get(name, 0)}, "
-                 f"{sound(gb['sound']['step'])}}},  "
+                 f"{be_ids[be] if be is not None else 'kNoBlockEntity'}, {weather}, {wet_stride.get(name, 0)}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     kinds_of_meal = list(dict.fromkeys(gen_game.MEALS.values()))
     meal_table = ["// BoneMealItem.growCrop of the blocks whose kind does not say what bone meal does to them (gen_game.MEALS):\n"
@@ -2710,22 +2672,22 @@ namespace proto::gen {
             if content == "minecraft:empty":
                 if name != "minecraft:bucket" or holds:
                     die(f"{name}: a bucket of nothing that is not minecraft:bucket, or some fluid's")
-            elif content not in holds or game["fluids"]["fluids"][fluid_ids[content]].get("source") != content:
-                die(f"{name}: it holds {content}, which is not a source whose bucket it is")
+            elif content not in holds:
+                die(f"{name}: it holds {content}, which is not a fluid whose bucket it is")
         # SolidBucketItem: the server takes it for the bucket of powder snow - its block, its sound.
         if kind == "kSolidBucket" and game["items"][name]["fields"] != {
                 "block": "minecraft:powder_snow", "placeSound": "minecraft:item.bucket.empty_powder_snow"}:
             die(f"{name}: a SolidBucketItem of {game['items'][name]['fields']} - server/blocks/block_actions.cpp knows the one of powder snow")
-        # SpawnEggItem.getType: the type its ENTITY_DATA names - which the server reads from the
-        # item's default components, a patch's where it has one. SpawnEggItem.byId is the other
-        # way round: every egg whose default names a type, so one egg a type at most.
+        # TypedEntityData.getType: the type its ENTITY_DATA names - which the server reads from the
+        # item's default components, a patch's where it has one: an egg's, a boat's, a minecart's. SpawnEggItem.byId is the other
+        # way round: every item whose default names a type (it is asked for mobs alone), so one a type at most.
         spawns = comps.get("minecraft:entity_data")
-        if (kind == "kSpawnEgg") != (spawns is not None):
+        if (kind in ("kSpawnEgg", "kBoat", "kMinecart")) != (spawns is not None):
             die(f"{name}: a {it['class']} {'without' if spawns is None else 'with'} a default entity_data - "
-                "server/items/spawn_eggs.cpp takes an egg's type from there, and only an egg's")
-        if spawns is not None:
-            if set(spawns) != {"id"} or spawns["id"] not in type_ids:
-                die(f"{name}: its default entity_data is {spawns}, not the id of an entity type alone")
+                "the server takes the type of an egg, a boat and a minecart from there, and only theirs")
+        if spawns is not None and (set(spawns) != {"id"} or spawns["id"] not in type_ids):
+            die(f"{name}: its default entity_data is {spawns}, not the id of an entity type alone")
+        if kind == "kSpawnEgg":
             if type_ids[spawns["id"]] in egg_of:
                 die(f"{name}: a second egg of {spawns['id']} - SpawnEggItem.byId would find either")
             egg_of[type_ids[spawns["id"]]] = item_ids[name]
@@ -2749,7 +2711,7 @@ namespace proto::gen {
         eq = comps.get("minecraft:equippable")
         if eq is not None:
             equip_slot = EQUIPMENT_SLOTS.index(eq["slot"])
-            equip_sound = sound(eq.get("equip_sound", "minecraft:item.armor.equip_generic"))  # Equippable.CODEC's default
+            equip_sound = sound(eq.get("equip_sound"))    # (Optional: an item that says none is put on silently)
             if "allowed_entities" in eq:
                 f |= itf["kEquipRestricted"]
         # ItemStack.canBeHurtBy: DAMAGE_RESISTANT names a tag of damage types, one of two; which types that holds is damage::kTypes' to say.
@@ -2778,7 +2740,7 @@ namespace proto::gen {
     t.append("};\n\n")
     if sorted(type_ids.values()) != list(range(len(type_ids))):
         die("entity_type ids are not dense")
-    t.append("// SpawnEggItem.byId: the egg whose default ENTITY_DATA names each entity type, 0 = it has none\n"
+    t.append("// SpawnEggItem.byId, of the mobs: the egg whose default ENTITY_DATA names each entity type, 0 = it has none\n"
              f"inline constexpr unsigned short kSpawnEggOf[{len(type_ids)}] = {{\n    ")
     t.append(", ".join(str(egg_of.get(i, 0)) for i in range(len(type_ids))))
     t.append("\n};\n\n")
@@ -4045,6 +4007,9 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"], version))
     tables.update(gen_loot_data.emit(hdr, data, game, static_regs))
+    entries_of = {path: [f"minecraft:{n}" if ":" not in n else n for n in entries] for path, entries in regs}
+    tables["dispense.hpp"] = gen_dispense.emit(hdr, data, game, static_regs, entries_of, cfloat32, gen_physics.cdouble)
+    tables["block_sounds.hpp"] = gen_sounds.emit(hdr, data, game, static_regs, entries_of["block_sound_set"], block_ids, cfloat32)
     tables["food.hpp"] = gen_food.emit(hdr, data, game, static_regs,
                                        lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                        flatten_tags, cfloat32)

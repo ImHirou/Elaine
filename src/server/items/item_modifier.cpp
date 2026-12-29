@@ -190,10 +190,7 @@ void set_components(const ItemModifier& f, LootStack& w) {  // ItemStack.applyCo
     if (!built) return;
     ItemStack now(w.one.item(), 1, item::sanitized(w.one.item(), made));
     // validateStrict: what is not right is as it was ("restorePatch"). (Of a stack that has no count nothing is wrong.)
-    u32 held, most;
-    if (!w.empty() && (now.damageable_and_stackable() || !item::contained_sizes_fit(now, held, most) ||
-                       w.count > static_cast<i32>(now.max_stack())))
-        return;
+    if (!w.empty() && (w.count > static_cast<i32>(now.max_stack()) || !item::valid_stack(now))) return;
     w.one = std::move(now);
 }
 
@@ -505,7 +502,7 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
             usize at = 0;
             const i32 least = f.has_least ? int_of(f.bounds[at++], ctx) : INT32_MIN;
             const i32 most = f.has_most ? int_of(f.bounds[at], ctx) : INT32_MAX;
-            w.count = std::min(std::max(n, least), most);  // Mth.clamp: of ends that cross, the upper one
+            w.count = std::min(std::max(n, least), std::max(most, least));  // of ends that cross, the lower one
             return;
         }
         case M::kExplosionDecay: {  // each of the stack by itself
@@ -820,7 +817,7 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
         case M::kToggleTooltips: {  // TooltipDisplay.withHidden
             proto::Reader had(value_of(w, component::kTooltipDisplay));
             const bool none = had.remaining() == 0;
-            const u8 hide_all = none ? 0 : had.u8v();
+            const u8 split_lines = none ? 1 : had.u8v(), hide_all = none ? 0 : had.u8v();
             std::vector<u32> hidden(none ? 0 : had.varint());
             for (u32& type : hidden) type = had.varint();
             for (const auto& [type, shown] : f.shown) {
@@ -829,6 +826,7 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
                 if (!shown && at == hidden.end()) hidden.push_back(type);
             }
             base::ByteBuf value;
+            put_u8(value, split_lines);
             put_u8(value, hide_all);
             put_number(value, static_cast<u32>(hidden.size()));
             for (const u32 type : hidden) put_number(value, type);

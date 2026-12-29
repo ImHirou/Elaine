@@ -29,8 +29,8 @@ TEST(Parrot, SaysWhatTheMonstersSay) {
     EXPECT_EQ(says(et::kEnderDragon), sound::kEntityParrotImitateEnderDragon);
     EXPECT_EQ(says(et::kCaveSpider), sound::kEntityParrotImitateSpider)
         << "EntityTypes.CAVE_SPIDER, SoundEvents.PARROT_IMITATE_SPIDER";
-    EXPECT_EQ(says(et::kHappyGhast), sound::kIntentionallyEmpty) << "EntityTypes.HAPPY_GHAST, SoundEvents.EMPTY";
-    for (const u32 type : {et::kParrot, et::kCow, et::kPlayer, et::kEnderman, et::kZombifiedPiglin, et::kArmorStand})
+    EXPECT_EQ(says(et::kFrostbite), sound::kEntityParrotImitateFrostbite);
+    for (const u32 type : {et::kParrot, et::kHappyGhast, et::kCow, et::kPlayer, et::kEnderman, et::kZombifiedPiglin, et::kArmorStand})
         EXPECT_EQ(says(type), u32{mobs::parrot::kNoImitation}) << type;
     usize can = 0;
     for (u32 type = 0; type < et::kCount; ++type) can += says(type) != mobs::parrot::kNoImitation;

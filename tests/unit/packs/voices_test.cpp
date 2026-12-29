@@ -20,6 +20,7 @@
 #include "server/packs/read/sounds.hpp"
 #include "server/packs/told.hpp"
 
+#include PROTO_GEN_BLOCK_INFO_HPP
 #include PROTO_GEN_CHAT_TYPES_HPP
 #include PROTO_GEN_FOOD_HPP
 #include PROTO_GEN_MOBS_HPP
@@ -221,7 +222,8 @@ TEST_F(PackVoices, ANameHasAnEnd) {
 TEST_F(PackVoices, OneThatIsWrongSoundsLikeTheClassicOne) {
     put("a",
         {"x/wolf_sound_variant/none.json={\"adult_sounds\":" + wolf_set("\"x:none\"") + "}", "x/pig_sound_variant/none.json={}",
-         "x/cat_sound_variant/none.json={}", "x/chicken_sound_variant/none.json={}", "x/cow_sound_variant/none.json={}"});
+         "x/cat_sound_variant/none.json={}", "x/chicken_sound_variant/none.json={}",
+         "x/cow_sound_variant/none.json={\"ambient_sound\":\"x:none\"}"});
     read({"a"});
     EXPECT_EQ(wrong.size(), 5u) << testing::PrintToString(wrong);
     EXPECT_EQ(mobs::kPigSounds[reg::pig_sound_variant::kCount * 2 + 1].eat,
@@ -230,6 +232,22 @@ TEST_F(PackVoices, OneThatIsWrongSoundsLikeTheClassicOne) {
               mobs::cats::jar::kSounds[reg::cat_sound_variant::kClassic][0].purreow);
     EXPECT_EQ(mobs::kCowSounds[reg::cow_sound_variant::kCount].step,
               mobs::jar::kCowSounds[reg::cow_sound_variant::kClassic].step);
+}
+
+// CowSoundVariant.DIRECT_CODEC: "SoundEvent.CODEC.optionalFieldOf(..)", of all four - and so of a set of the others -: what a file
+// does not name is not heard, and a client is told no more than stands there.
+TEST_F(PackVoices, OneThatSaysNothingIsSilent) {
+    put("a", {"x/cow_sound_variant/mute.json={\"hurt_sound\":\"entity.cow.hurt\"}",
+              "x/wolf_sound_variant/mute.json={\"adult_sounds\":{\"growl_sound\":\"entity.wolf.growl\"},\"baby_sounds\":{}}"});
+    read({"a"});
+    EXPECT_TRUE(wrong.empty()) << testing::PrintToString(wrong);
+    const mobs::SoundSet& cow = mobs::kCowSounds[reg::cow_sound_variant::kCount];
+    EXPECT_EQ(cow.hurt, snd::kEntityCowHurt);
+    EXPECT_TRUE(cow.ambient == mobs::kNoSound && cow.death == mobs::kNoSound && cow.step == mobs::kNoSound);
+    constexpr u32 kWolf = reg::wolf_sound_variant::kCount;
+    EXPECT_EQ(mobs::wolf::kVoices[kWolf * 2].growl, snd::kEntityWolfGrowl);
+    EXPECT_TRUE(mobs::wolf::kVoices[kWolf * 2].pant == mobs::kNoSound && mobs::kWolfSounds[kWolf * 2 + 1].step == mobs::kNoSound);
+    EXPECT_EQ(told(reg::cow_sound_variant::kRegistry, reg::cow_sound_variant::kCount), "{hurt_sound:\"minecraft:entity.cow.hurt\"}");
 }
 
 TEST_F(PackVoices, WhatIsPlayed) {
@@ -255,7 +273,7 @@ TEST_F(PackVoices, WhatIsPlayed) {
     EXPECT_TRUE(a.ticks == 59 && a.range == 512.0f && a.wear == 3 && a.sound >= proto::kFirstWrittenSound);
     EXPECT_TRUE(b.ticks == 0 && b.range == 0.5f && b.wear == 0 && b.sound == snd::kItemGoatHornSound0);
     EXPECT_EQ(food::kInstruments[kFirst + 2].ticks, INT32_MAX);
-    EXPECT_TRUE(wrong_one.ticks == 0 && wrong_one.sound == snd::kIntentionallyEmpty);
+    EXPECT_TRUE(wrong_one.ticks == 0 && wrong_one.sound == proto::gen::kNoSound);
     EXPECT_EQ(food::kJukeboxSongs[reg::jukebox_song::kCount].ticks, 41u);
     EXPECT_EQ(food::kJukeboxSongs[reg::jukebox_song::kCount].comparator, 15);
 }

@@ -162,8 +162,7 @@ class Ground {
                 }
                 c->sections[si].assign(c->alloc, states.data());
             }
-            std::fill_n(c->cells, world::kMaxSections * 64, u16{3});
-            c->biomes_present.set(3);
+            c->one_biome(3);
             worldgen::prime_heightmaps(*c, (1u << hm::kCount) - 1);
             std::memcpy(heights_[i], c->height, sizeof heights_[i]);
             chunks_[i] = c.get(), owned_.push_back(std::move(c));
@@ -447,9 +446,9 @@ TEST_F(PackPlaced, WhatNoFileOfTheJarsSays) {
     EXPECT_EQ(set("x:fixed"), (Set{{{1, 70, 1}, stone}, {{1, 71, 1}, stone}}));
     EXPECT_EQ(set("x:over"), here);
     EXPECT_EQ(set("x:under"), Set{});
-    // Of a cuboid from nought to three each way - four across -: without its inside, and without its twelve edges.
-    EXPECT_EQ(set("x:edges").size(), 64u - 8u);
-    EXPECT_EQ(set("x:interior").size(), 64u - 32u);
+    // Of a cuboid of three each way: without its inside, and without its twelve edges.
+    EXPECT_EQ(set("x:edges").size(), 27u - 1u);
+    EXPECT_EQ(set("x:interior").size(), 27u - 20u);
 }
 
 // A mistake is said of the file that it is in, once, whoever names that - and one who names it is handed what places nothing.

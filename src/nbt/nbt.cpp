@@ -259,11 +259,20 @@ float as_float(Type type, const u8* p) {
     return type == kLong ? static_cast<float>(as_long(type, p)) : static_cast<float>(as_double(type, p));
 }
 
-i64 long_value(Type type, const u8* p) { return type == kDouble ? java_long(std::floor(as_double(type, p))) : as_long(type, p); }
-
-i32 int_value(Type type, const u8* p) {
-    return type == kFloat || type == kDouble ? java_int(std::floor(as_double(type, p))) : as_int(type, p);
+namespace {
+bool fraction(Type type) { return type == kFloat || type == kDouble; }
+// Shorts.saturatedCast, SignedBytes.saturatedCast, of what is a fraction; the low bits of what is none.
+template <class T>
+T narrow(Type type, const u8* p) {
+    if (!fraction(type)) return static_cast<T>(as_long(type, p));
+    return static_cast<T>(std::clamp<i64>(long_value(type, p), std::numeric_limits<T>::min(), std::numeric_limits<T>::max()));
 }
+}  // namespace
+
+i64 long_value(Type type, const u8* p) { return fraction(type) ? java_long(std::floor(as_double(type, p))) : as_long(type, p); }
+i32 int_value(Type type, const u8* p) { return fraction(type) ? java_int(std::floor(as_double(type, p))) : as_int(type, p); }
+i16 short_value(Type type, const u8* p) { return narrow<i16>(type, p); }
+i8 byte_value(Type type, const u8* p) { return narrow<i8>(type, p); }
 
 }  // namespace number
 

@@ -53,6 +53,8 @@ PORTED_ENTITY_HOOKS = {
     ("getEntityInsideCollisionShape", "PowderSnowBlock"): None,
     ("entityInside", "SweetBerryBushBlock"): "kInsideBerryBush",
     ("fallOn", "PointedDripstoneBlock"): None,         # a tip that stands hurts the more (a state's: kFallStalagmite, below)
+    ("fallOn", "IcicleBlock"): None,                   # the same
+    ("stepOn", "BrittleIceBlock"): "kStepTold",        # it cracks under what lives
     ("fallOn", "FarmlandBlock"): None,                 # trampled into dirt (Game::fall_on: kFallFarmland), then Block's
     ("fallOn", "TurtleEggBlock"): None,                # an egg breaks, one time in three (Game::fall_on: kFallTurtleEgg), then Block's
     ("stepOn", "TurtleEggBlock"): "kStepTold",         # an egg breaks, one time in a hundred (Body::stepped)
@@ -93,12 +95,12 @@ PORTED_ENTITY_HOOKS = {
 FALLS = ["kFallPlain", "kFallHay", "kFallHoney", "kFallSlime", "kFallStalagmite", "kFallPowderSnow", "kFallFarmland",
          "kFallTurtleEgg"]
 FALL_ON = {"HayBlock": "kFallHay", "HoneyBlock": "kFallHoney", "SlimeBlock": "kFallSlime", "PowderSnowBlock": "kFallPowderSnow",
-           "PointedDripstoneBlock": "kFallPlain",   # (but its tip, pointing up: STALAGMITE_TIP below)
+           "PointedDripstoneBlock": "kFallPlain", "IcicleBlock": "kFallPlain",   # (but its tip, pointing up: kFallStalagmite below)
            "FarmlandBlock": "kFallFarmland",    # (trampled first, by what is large enough: Game::trample - then Block's)
            "TurtleEggBlock": "kFallTurtleEgg"}  # (an egg may break under what is no zombie: Game::fall_on - then Block's)
 #   Block.stepOn: of what an entity's health or speed is concerned by
 STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor", "RedStoneOreBlock": "kStepTold", "TurtleEggBlock": "kStepTold",
-           "SculkSensorBlock": "kStepTold", "SculkShriekerBlock": "kStepTold"}
+           "SculkSensorBlock": "kStepTold", "SculkShriekerBlock": "kStepTold", "BrittleIceBlock": "kStepTold"}
 #   BlockBehaviour.entityInside
 HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow",
                 "BubbleColumnBlock": "kInsideBubblesUp",
@@ -193,7 +195,7 @@ MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorS
 SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball", "LargeFireball",
                 "ThrownSplashPotion", "ThrownLingeringPotion", "ThrownExperienceBottle", "DragonFireball",
                 "FireworkRocketEntity", "ThrownTrident", "WindCharge", "BreezeWindCharge", "EyeOfEnder", "FishingHook", "LlamaSpit",
-                "WitherSkull"}
+                "WitherSkull", "IceBall"}
 SHOT_DECLARES = {
     "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
     "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},
@@ -228,7 +230,7 @@ MOVE_METHODS = ("travel", "getDefaultGravity", "maxUpStep", "move", "omnidirecti
                 "isPushedByFluid", "travelInFluid", "travelInWater", "travelInLava", "getWaterSlowDown", "canStandOnFluid",
                 "getFluidJumpThreshold", "getLiquidCollisionShape", "updateFluidInteraction", "jumpInLiquid",
                 # ...and what is heard of it there
-                "getSwimSplashSound", "getSwimHighSpeedSplashSound", "getSoundSource", "doWaterSplashEffect",
+                "getSwimSplashSound", "getSwimHighSpeedSplashSound", "getSoundSource", "doWaterSplashEffect", "onEnterFluid",
                 "shouldPlayLavaHurtSound", "playEntityOnFireExtinguishedSound")
 LIVING_DECLARES = {
     "AbstractCubeMob": {"getSoundSource", "jumpFromGround", "push"}, "AbstractFish": {"travelInWater"},
@@ -248,7 +250,7 @@ LIVING_DECLARES = {
     "Mob": {"isEffectiveAi", "jumpInLiquid"}, "Monster": {"getSoundSource", "getSwimSplashSound"},
     "Parrot": {"checkFallDamage", "doPush", "getSoundSource", "isPushable", "omnidirectionalAirMover"},
     "Phantom": {"checkFallDamage", "getSoundSource", "onClimbable", "travel"},
-    "Player": {"doWaterSplashEffect", "getBlockSpeedFactor", "getFlyingSpeed", "getSoundSource", "getSwimHighSpeedSplashSound",
+    "Player": {"onEnterFluid", "getBlockSpeedFactor", "getFlyingSpeed", "getSoundSource", "getSwimHighSpeedSplashSound",
                "getSwimSplashSound", "isAffectedByFluids", "isEffectiveAi", "isImmobile", "isPushedByFluid", "onClimbable", "travel"},
     "PolarBear": {"getWaterSlowDown"},
     "Rabbit": {"getJumpPower", "getSoundSource", "jumpFromGround"}, "Ravager": {"isImmobile"},
@@ -346,13 +348,13 @@ FLIES = {
     "Allay": {"methods": {"travel": "c0a6a4240657", "isFlapping": "e02262f32068"}, "travel": "at_its_speed", "flaps": "aloft"},
     "Bat": {"methods": {"isFlapping": "c96bdd84f4b7", "isPushable": "6be2e46a3d07", "doPush": "e3b0c44298fc", "pushEntities": "e3b0c44298fc", "tick": "caf1bd91d175"},
             "flaps": "by_time", "every": 10, "tick_keeps": 0.6, "pushed": False, "pushes": "nobody"},
-    "Bee": {"methods": {"isFlapping": "5b0d7adcdca6", "isFlying": "e02262f32068", "omnidirectionalAirMover": "f58b7c3af621", "jumpInLiquid": "44cd02689d67"},
+    "Bee": {"methods": {"isFlapping": "5b0d7adcdca6", "isFlying": "e02262f32068", "omnidirectionalAirMover": "f58b7c3af621", "jumpInLiquid": "c8b0c173d369"},
             "all_ways": True, "flaps": "aloft_by_time", "every": 2, "liquid_jump": 0.01},
     "Ghast": {"methods": {"travel": "5400bfbaaaca", "onClimbable": "6be2e46a3d07"}, "travel": "flies", "speed": 0.02, "grips": False},
-    "HappyGhast": {"methods": {"travel": "ff08eff43115", "onClimbable": "6be2e46a3d07"}, "travel": "by_attribute", "grips": False},
+    "HappyGhast": {"methods": {"travel": "793b0454463a", "onClimbable": "6be2e46a3d07"}, "travel": "by_attribute", "grips": False},
     # (Its fall is a chicken's, behind LivingEntity's aiStep: FALL_KEPT.)
     "Parrot": {"methods": {"isFlapping": "79e620bffeff", "onFlap": "06e2bb37fff4", "isPushable": "f58b7c3af621", "doPush": "4fd3a3588053", "omnidirectionalAirMover": "f58b7c3af621",
-                           "calculateFlapping": "1c8c3761ab75", "isFlying": "e02262f32068"},
+                           "calculateFlapping": "325f9ace4569", "isFlying": "e02262f32068"},
                "all_ways": True, "flaps": "by_way", "pushes": "no_player"},
     "Phantom": {"methods": {"travel": "92a980b80cec", "onClimbable": "6be2e46a3d07", "isFlapping": "ede9fe5f1d33", "getUniqueFlapTickOffset": "be5c56721bed"},
                 "travel": "flies", "speed": 0.2, "grips": False, "flaps": "by_time", "every": 25, "ahead": 3},
@@ -366,7 +368,7 @@ FLIES = {
 FLIGHT_METHODS = ("travel", "omnidirectionalAirMover", "isFlapping", "onFlap", "isPushable", "doPush", "pushEntities", "jumpInLiquid",
                   "onClimbable", "makeStuckInBlock", "isAffectedByBlocks", "isFlying", "getFlyingSpeed", "travelFlying")
 # ...and what they rest on, LivingEntity's.
-FLIGHT_OF_LIVING = {"travelFlying": "d12158e55e8a", "travelInAir": "78efe349c281", "getFlyingSpeed": "ec3298e3993d"}
+FLIGHT_OF_LIVING = {"travelFlying": "c8c9cdaf48ef", "travelInAir": "78efe349c281", "getFlyingSpeed": "ec3298e3993d"}
 AIR_TRAVELS = ["living", "flies", "at_its_speed", "by_attribute"]
 FLAPS = ["never", "by_way", "aloft", "aloft_by_time", "by_time"]
 PUSHES = ["everybody", "no_player", "nothing", "nobody"]
@@ -376,6 +378,9 @@ PUSHES = ["everybody", "no_player", "nothing", "nobody"]
 # flag, the game's to set (Game::spider_climbs); what LivingEntity.travel does of it is ported (handleOnClimbable,
 # and the 0.2 up at what it runs into), and recorded: a spider's walks up a wall (mob_probe.py walks()).
 WALL_CLIMBERS = {"Spider"}
+# ...and whom powder snow does not hold, by the digest of its makeStuckInBlock ("if (!state.is(Blocks.POWDER_SNOW))
+# super.makeStuckInBlock(...)"): it is not slowed by it, and its fall is not broken there. phys::Kind::free_in_snow.
+FREE_IN_SNOW = {"Frostbite": "fc59a4d00ca3"}
 # ...and the one whose way is a line of its aiStep behind LivingEntity's, which is ported with it: what a tick
 # leaves of a fall. Chicken.aiStep: "if (!onGround() && movement.y < 0.0) setDeltaMovement(movement.multiply(1.0,
 # 0.6, 1.0))" - the class is entered in gen_mobs.PORTED_MOBS (its aiStep: "ported"), and the fall is recorded: a
@@ -465,7 +470,7 @@ def check_water_travel(version: str) -> None:
         text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [full]), None, fields=False)
         body = re.search(r"^  protected void travelInWater\(.*?^  }$", text, re.M | re.S).group(0)
         lines = [f"this.moveRelative({push}, input);", "this.setDeltaMovement(this.getDeltaMovement().scale(0.9d));"]
-        sinks = re.findall(r"getDeltaMovement\(\)\.add\(0, (\S+), 0\)", body)
+        sinks = re.findall(r"addDeltaMovement\(0, (\S+), 0\)", body)
         if any(line not in body for line in lines) or sinks != ([sink] if sink else []):
             die(f"{full}.travelInWater reads\n{body}\n       gen_physics.WATER_TRAVEL was written against another: read it, then change both tables")
 
@@ -500,7 +505,8 @@ def check_flight(version: str) -> None:
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
         names = {n[:-6].replace("/", ".").rsplit(".", 1)[1]: n[:-6].replace("/", ".") for n in z.namelist()
                  if n.startswith("net/minecraft/world/entity/") and n.endswith(".class")}
-    for cls, methods in ({c: row["methods"] for c, row in FLIES.items()} | {"LivingEntity": FLIGHT_OF_LIVING}).items():
+    for cls, methods in ({c: row["methods"] for c, row in FLIES.items()} | {"LivingEntity": FLIGHT_OF_LIVING}
+                         | {c: {"makeStuckInBlock": digest} for c, digest in FREE_IN_SNOW.items()}).items():
         bodies = gen_steps._bodies(version, names[cls])
         if cls in FLIES and (strangers := {m for m in FLIGHT_METHODS if m in bodies} - set(methods)):
             wrong.append(f"{cls} declares {sorted(strangers)}, which its entry does not name")
@@ -647,8 +653,8 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
             die(f"{block}: no state with {properties}")
         for sid in hit:
             state_material[sid] = materials.index(made)
-    override("minecraft:pointed_dripstone", {"vertical_direction": ("up",), "thickness": ("tip",)},
-             lambda m: m[:6] + ("kFallStalagmite", m[7]))
+    for speleothem in ("minecraft:pointed_dripstone", "minecraft:icicle"):      # SpeleothemBlock.fallOnDamage
+        override(speleothem, {"vertical_direction": ("up",), "thickness": ("tip",)}, lambda m: m[:6] + ("kFallStalagmite", m[7]))
     override("minecraft:sweet_berry_bush", {"age": ("1", "2", "3")}, lambda m: m[:5] + ("kInsideBerries",) + m[6:])
     override("minecraft:bubble_column", {"drag": ("true",)}, lambda m: m[:5] + ("kInsideBubblesDown",) + m[6:])
     # Air's material first: the entity code asks for the material of the block under an entity
@@ -681,9 +687,10 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         if name in moved_blocks:
             # Its shape is one box - the state's - moved by where the block stands and never out of the block: a
             # box to the collision query, which finds it by having no shape in the table (kMovedBoxes).
-            off = game["blocks"][name].get("offset")
+            # (The icicle's shape is said to be dynamic as every speleothem's, and nothing moves it: an offset of nothing.)
+            off = game["blocks"][name].get("offset") or {"type": "XZ", "max_horizontal": 0.0}
             box = game["states"]["shapes"][game["states"]["columns"]["collision_shape"][i]]
-            if sid >= 0 or len(box) != 1 or not off or off["type"] != "XZ" or any(
+            if sid >= 0 or len(box) != 1 or off["type"] != "XZ" or any(
                     c - off["max_horizontal"] < 0.0 or c + off["max_horizontal"] > 1.0 for c in (box[0][0], box[0][2], box[0][3], box[0][5])):
                 die(f"{name}: gen_physics.MOVED_COLLISION_SHAPE - its collision shape is not one box, moved sideways within its block")
             if box[0] not in moved_boxes:
@@ -913,6 +920,7 @@ struct Shape {
         kept = (next((FALL_KEPT[c] for c in chain if c in FALL_KEPT), 1.0),
                 next((FALL_KEPT_FIRST[c] for c in chain if c in FALL_KEPT_FIRST), 1.0))
         climber = bool(set(chain) & WALL_CLIMBERS)
+        in_snow = bool(set(chain) & set(FREE_IN_SNOW))
         stays = bool(set(chain) & NEVER_MOVES)
         splash = next((SPLASH[c] for c in chain if c in SPLASH), "kSplashGeneric")
         source = next((SOUND_SOURCE[c] for c in chain if c in SOUND_SOURCE), 6)
@@ -921,7 +929,7 @@ struct Shape {
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
                                                    control, splash, source, kept, climber, stays, bool(set(chain) & PUSHED_ANYHOW),
                                                    bool(set(chain) & LAVA_WALKERS), push or 0.0, sink, bool(set(chain) & DRIFTS),
-                                                   eyes_high)
+                                                   eyes_high, in_snow)
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("""
@@ -957,6 +965,7 @@ struct Shape {
     double water_sink;     // ...and what it sinks by, a tick, unless something keeps it up (phys::Body::keeps_up)
     bool drifts;           // a Squid: its travel is a move by its velocity, and no more
     bool shallow_to_eyes;  // a Breeze: its getFluidJumpThreshold is as high as its eyes are, whatever size it is
+    bool free_in_snow;     // a Frostbite: powder snow does not hold it (its makeStuckInBlock)
     // ---- what is heard of it
     unsigned char splash;        // kSplash*: Entity.getSwimSplashSound()
     unsigned char sound_source;  // Entity.getSoundSource(): a SoundSource, by ordinal
@@ -965,11 +974,11 @@ struct Shape {
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
         (name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays, anyhow,
-         on_lava, push, sink, drifts, eyes_high) = rows[i]
+         on_lava, push, sink, drifts, eyes_high, in_snow) = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
                  f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {'true' if on_lava else 'false'}, "
-                 f"{cfloat32(push)}, {cdouble(sink)}, {'true' if drifts else 'false'}, {'true' if eyes_high else 'false'}, {splash}, {source}}},  "
+                 f"{cfloat32(push)}, {cdouble(sink)}, {'true' if drifts else 'false'}, {'true' if eyes_high else 'false'}, {'true' if in_snow else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     o.append("};\n\n// ---- what flies (gen_physics.FLIES): how its class moves, whether it thinks here yet or not. Nought of everything else.\n"
              "// LivingEntity.travel, or travelFlying in its place: at a speed of its own in the air, at what its mind walks at, or by\n"

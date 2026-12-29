@@ -143,11 +143,6 @@ struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
         return p.y >= g.world_.min_y() && p.y <= g.world_.max_y() && g.world_.find(p.x >> 4, p.z >> 4) != nullptr;
     }
     world::BlockState state(BlockPos p) override { return UNLIKELY(gone == p) ? left : g.world_.block(p.x, p.y, p.z); }
-    u32 fluid(BlockPos p, i32& level, bool& falling) override {
-        const u32 f = gen::state::kFluid[state(p)];
-        level = gen::fluid::kAmount[f], falling = (gen::fluid::kFlags[f] & gen::fluid::kIsFalling) != 0;
-        return gen::fluid::kType[f];
-    }
     u32 biome(BlockPos p) override { return g.biome_at(p.x, p.y, p.z); }
     bool in_structure(BlockPos p, const std::vector<u16>& of) override {
         const world::Chunk* const c = g.world_.find(p.x >> 4, p.z >> 4);
@@ -171,8 +166,7 @@ struct Game::Tables::Level final : LootLevel, OneKept<Game::Tables::Level> {
         if (placed && !origin) return work->pay(4) ? packs::default_value(attribute) : packs::AttributeValue{};
         if (!placed || !here.by_biome(attribute)) return value(~0u);
         const BlockPos at{floor_int(origin[0]), floor_int(origin[1]), floor_int(origin[2])};
-        const bool whole = attribute == environment::attribute::kGameplayNaturalMobSpawns;  // isFullResolutionBiomes
-        return value(whole ? g.biome_at(at.x, at.y, at.z) : g.noise_biome_at(at.x, at.y, at.z));
+        return value(g.biome_at(at.x, at.y, at.z));  // EnvironmentAttributeSystem.BiomeLayer.biomeAt
     }
     i32 light(BlockPos p) override { return static_cast<i32>(g.raw_brightness(p)); }
     bool sees_sky(BlockPos p) override { return g.sees_sky(p); }

@@ -50,7 +50,7 @@ with the new command's cases and compare with the vanilla server before it is ca
 **A slot by its number** - `Entity.getSlot`, `Container.getSlot` - is `Game::Slots` (`server/items/slots.hpp`) and nothing else: whose it
 is, what lies in it, and all that setting it sets off, a refusal among it. A class of mob with stacks of its own enters them by its hook
 (`ClassHooks::slots`: its slots from 300 on), any other class of entity or of block entity that has slots is a case in `slots.cpp`. Their
-names are `item/slot_range.hpp`; which of them a line means, and what is put into them, `server/items/slot_source.hpp`. **A loot
+names are `item/slot_range.hpp`; which of them a line means, and what is put into them, `server/items/slot_source.hpp`. (26.4: a `limit_slots` counts what comes to it, by itself and anew for each entity; `/item modify` asks empty slots too, and counts them; `override` from no slots at all empties.) **A loot
 table, a condition, a modifier or a number that a line names or writes out** is an argument type of `ResourceOrIdArgument`'s (`loot_table`,
 `loot_predicate`, `loot_modifier`, `int_provider`, `float_provider`; `parse_loot` in `command_args.cpp`): a name is held against what the packs
 and the jar have as it is read (an identifier is looked for first, and may be of digits: a bare `7` or `2.5` is the name of nothing, as in vanilla - a number
@@ -72,6 +72,21 @@ of a node** is `Registry::encode_tree`'s: the argument's type by its number in `
 line there, and in `parse_commands` of the test client. What is of a loot table says what it is checked in (`minecraft:context_key_set`):
 `<loot_table:loot_table(fishing)>`, `<provider:float_provider(command_compute_entity)>`; left out it is the usual one (`usual_context`). **A command that names somebody who may not be here** takes a `profile` and asks
 `Game::Gate::profiles`, never the roster (`access.md`, "Names").
+
+**What an argument looks up it looks up as it is read** (26.4: `resource`, `resource_or_tag`; `resource_key` and `resource_or_tag_key` are gone): an advancement, a recipe, a structure
+or a tag of them, a template pool, an effect or a tag of them - as a biome ever was. What there is none of is an error of the line, behind the name, and never the handler's to say; and so a function that
+names one is not there. What a `/reload` reads is asked of the Library whose names the tree is given (`Registry::names_of`), for a reading that is under way is nobody's yet
+(`server/packs/read/functions.cpp`). Which *tests* a pattern means, whether a recipe can be learnt and whether there is such a function is asked when the line runs, and shown with no place.
+
+**What a line names of loot is held against the context it is named for** (`LootContextParamSets`; `ValidationWrapper`, 26.4): the node says which, `<loot_table:loot_table(fishing)>`, and where it says nothing it is the one
+that is usual for its type (`usual_context`). `LootValidation` (`server/items/loot_validation.hpp`) goes through all that the table, the modifier, the number or the slot source has in it, names and what is behind them:
+one that asks for a key the context has not - `apply_bonus` for a tool, in a chest - refuses the line, `argument.resource.validation_failed`, without a place; the log says what it was. A *condition* that asks for one is not
+wrong: it never holds there, and what hangs on it alone is not looked at. **A new kind of any of the five that asks for something has its case there**, beside the one in its reader. Not while somebody types (`Registry::suggest`),
+and of a function as it is read, of a macro as it is filled in (`commands.function.error.validation`, behind all of its lines).
+What it says is `ProblemReporter.Collector.getReport`'s line for the first thing that is wrong, with the path to it (`Into`, by the names that the class's `validate` hands on: a new field has its own). **Left out**: the lines for what else
+is wrong and the warnings, which vanilla has beside it in the order of a hash map, and `->{#a:tag@...}` of what a tag brought.
+**What has a name is gone through once** for each set of keys and version of the packs (`KnownLoot`, the Registry's), with a purse of its own, and its price is remembered; a line has one purse for all its stages (`LootLine`) and pays that price
+once for each name it says, so what comes of it does not hang on what was asked before. Beyond that it is refused, which vanilla does not do. On a `/reload` each step is the packs' (`Allowance`, by `Registry::names_of`).
 
 **A node that asks for more than its command does** (`ArgumentBuilder.requires` further along a line) is written with the level in front:
 `random value <range:int_range> [@2<sequence:identifier=@random_sequences>]`. Whoever has less has no such node: it is not read, not

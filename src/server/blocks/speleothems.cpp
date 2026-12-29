@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Speleothems: the sulfur spike and the pointed dripstone - a column that stands on what holds it or hangs from
+// Speleothems: the sulfur spike, the pointed dripstone and the icicle - a column that stands on what holds it or hangs from
 // it, each block as thick as its place in the column says. The dripstone drips: what is over the block it hangs
-// from - water, lava - fills a cauldron under its tip, and makes clay of mud.
+// from - water, lava - fills a cauldron under its tip, and makes clay of mud. The icicle melts where it is warm: all of it but the
+// block it hangs or stands by falls, or breaks.
 //
-// The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
+// The rules are vanilla's, read from the 26.4 jar; each function names the method it follows:
 //   SpeleothemBlock (getStateForPlacement, calculateTipDirection, calculateSpeleothemThickness,
 //   isValidSpeleothemPlacement, isSpeleothemWithDirection, updateShape, tick, spawnFallingStalactite,
 //   randomTick, isStalactiteStartPos, growStalactiteOrStalagmiteIfPossible, canGrow, findTip, findBlockVertical,
 //   canTipGrow, isUnmergedTipWithDirection, grow, createSpeleothem, createMergedTips, growStalagmiteBelow,
-//   isFreeHangingStalactite), SulfurSpikeBlock (getMaxGrowthLength, getStalactiteLandingSound),
+//   isFreeHangingStalactite, isStalagmiteStartPos), SulfurSpikeBlock (getMaxGrowthLength, getStalactiteLandingSound),
+//   IcicleBlock (getStateForPlacement, randomTick, isStartPos, wouldMelt, isAboveMeltingBlock, isTooBright, canGrow,
+//   shouldMergeTips, getNaturalGrowthDirections, getMaxGrowthLength, getStalactiteLandingSound),
 //   PointedDripstoneBlock (randomTick, maybeTransferFluid, getFluidAboveStalactite and its lambda, findRootBlock,
 //   findFillableCauldronBelowStalactiteTip, findStalactiteTipAboveCauldron, getCauldronFillFluidType, canFillCauldron,
 //   canGrow, blocksStalagmiteScan, canDripThrough, getStalactiteLandingSound), Block.pushEntitiesUp
 // One that falls is server/blocks/falling.cpp's (what it hurts: FallingBlockEntity.causeFallDamage; what is heard of one
 // that broke: Fallable.onBrokenAfterFall).
 //
-// (the two blocks of the class have one layout: gen.py). What falls onto a stalagmite's tip is hurt the
-// more for it (PointedDripstoneBlock.fallOn: gen_physics, kFallStalagmite); what a cauldron does with a drop is
+// (the blocks of the class have one layout, ahead of which the icicle has its `attached`: gen.py). What falls onto a stalagmite's
+// tip is hurt the more for it (SpeleothemBlock.fallOnDamage, of the dripstone and the icicle: gen_physics, kFallStalagmite); what a cauldron does with a drop is
 // server/blocks/cauldrons.cpp. A trident that comes fast breaks one: Game::shot_hits_block (onProjectileHit).
 //
 // What is NOT here:
@@ -36,6 +39,8 @@ namespace st = world::state;
 namespace {
 
 namespace sp = props::sulfur_spike;  // thickness, vertical_direction (up, down), waterlogged
+static_assert(props::icicle::kThicknessStride == sp::kThicknessStride &&
+              props::icicle::kVertical_directionStride == sp::kVertical_directionStride);
 constexpr u32 kTipMerge = 0, kTip = 1, kFrustum = 2, kMiddle = 3, kBase = 4;  // SpeleothemThickness, as the states have it
 constexpr float kGrowthChance = 0.011377778f;                                 // GROWTH_PROBABILITY_PER_RANDOM_TICK
 constexpr i32 kStalagmiteSearch = 10;                                         // MAX_STALAGMITE_SEARCH_RANGE_WHEN_GROWING
@@ -45,6 +50,7 @@ constexpr i32 kStalactiteMinSize = 6,
 // findBlockVertical's, whose steps are counted from one: ten blocks), the two chances of a random tick.
 constexpr i32 kDripSearch = 11;
 constexpr float kWaterTransferChance = 0.17578125f, kLavaTransferChance = 0.05859375f;
+constexpr u32 kMeltsAbove = 4;         // IcicleBlock.BREAKS_IF_ABOVE_LIGHT_LEVEL
 constexpr u32 kLevelEventDrip = 1504;  // LevelEvent.PARTICLES_DRIPSTONE_DRIP... : a drop is seen at the tip
 
 // BlockState.is(BlockTags.SPELEOTHEMS). (Whoever asks reads its tip and its thickness next, which the blocks of the class have:
@@ -54,7 +60,9 @@ bool speleothem(BlockState s) {
 }
 // The one that drips, grows only under water and lets no drop through what is in the way.
 bool drips(const BlockInfo& info) { return info.first_state == props::pointed_dripstone::kFirst; }
-u32 thickness_of(BlockState s) { return (s - world::block_info_of(s).first_state) / sp::kThicknessStride; }
+// The one that melts, grows down alone and never to meet another.
+bool melts(const BlockInfo& info) { return info.first_state == props::icicle::kFirst; }
+u32 thickness_of(BlockState s) { return (s - world::block_info_of(s).first_state) / sp::kThicknessStride % 5; }
 u32 tip_direction(BlockState s) {
     return (s - world::block_info_of(s).first_state) / sp::kVertical_directionStride % 2 ? world::kDown : world::kUp;
 }
@@ -66,8 +74,10 @@ bool tip(BlockState s, bool merged_too) {
     const u32 t = thickness_of(s);
     return t == kTip || (merged_too && t == kTipMerge);
 }
-BlockState made(const BlockInfo& block, u32 thickness, u32 dir, bool wet) {
-    return static_cast<BlockState>(block.first_state + thickness * sp::kThicknessStride +
+// (An icicle is `attached` where a hand has placed it so, and nowhere else.)
+BlockState made(const BlockInfo& block, u32 thickness, u32 dir, bool wet, bool attached = false) {
+    return static_cast<BlockState>(block.first_state + (melts(block) && !attached ? props::icicle::kAttachedStride : 0) +
+                                   thickness * sp::kThicknessStride +
                                    (dir == world::kDown ? sp::kVertical_directionStride : 0) + (wet ? 0 : 1));
 }
 BlockPos step(BlockPos p, u32 dir) { return {p.x, p.y + world::kStepY[dir], p.z}; }
@@ -97,16 +107,23 @@ u32 Game::speleothem_thickness(const BlockInfo& block, BlockPos pos, u32 dir, bo
 
 // SpeleothemBlock.getStateForPlacement: pointing away from where its placer looks - up, looking down - or the
 // other way where only that holds it; a tip that merges with the one before it unless its placer sneaks; wet in
-// a source of water.
+// a source of water. An icicle is attached where it is the first of its column.
 BlockState Game::speleothem_for_placement(u32 pi, const BlockInfo& block, BlockPos at) const {
-    // getNearestLookingVerticalDirection().getOpposite(): "entity.getViewXRot(1) < 0 ? UP : DOWN", turned round
+    // getNearestLookingVerticalDirection().getOpposite(): "entity.getViewXRot(1) < 0 ? UP : DOWN", turned round. (It is asked of
+    // the player, and of nobody - a dispenser's - vanilla has an exception, which the dispenser takes for no.)
+    if (pi == kNone) return world::Section::kNoState;
     u32 dir = ents_.pitch[pi] < 0.0f ? world::kDown : world::kUp;
     if (!speleothem_holds(block, at, dir)) {
         dir = world::opposite(dir);
         if (!speleothem_holds(block, at, dir)) return world::Section::kNoState;
     }
-    return made(block, speleothem_thickness(block, at, dir, !players_[pi].shift), dir,
-                world::holds_water_source(state_for_client(at)));
+    return made(block, speleothem_thickness(block, at, dir, !placer_sneaks(pi)), dir,
+                world::holds_water_source(state_for_client(at)), speleothem_starts(block, at, dir));
+}
+
+// isStalactiteStartPos, isStalagmiteStartPos, of one that points `dir`: the block behind it is none of its own.
+bool Game::speleothem_starts(const BlockInfo& block, BlockPos pos, u32 dir) const {
+    return world::block_of(state_for_client(step(pos, world::opposite(dir)))) != world::block_of(block.default_state);
 }
 
 // SpeleothemBlock.updateShape, of what changed over or under it: one that hangs and waits for its tick is left
@@ -133,6 +150,11 @@ void Game::tick_speleothem(BlockState state, const BlockInfo& info, BlockPos pos
         if (!speleothem_holds(info, pos, world::kUp)) break_block(pos, true);
         return;
     }
+    drop_stalactite(state, pos);
+}
+
+// SpeleothemBlock.spawnFallingStalactite: every block of the column from `pos` down falls.
+void Game::drop_stalactite(BlockState state, BlockPos pos) {
     BlockPos at = pos;
     BlockState falls = state;
     while (points(falls, world::kDown)) {
@@ -149,6 +171,16 @@ void Game::tick_speleothem(BlockState state, const BlockInfo& info, BlockPos pos
         at.y -= 1;
         falls = state_for_client(at);
     }
+}
+
+// IcicleBlock.wouldMelt: where water does not stay, where a block's light is more than four, or a block or two over what
+// #melts_icicle_above has.
+bool Game::icicle_melts(BlockPos pos) const {
+    const auto warm = [&](i32 down) {
+        return world::is(state_for_client({pos.x, pos.y - down, pos.z}), world::tag::block::kMeltsIcicleAbove);
+    };
+    return water_evaporates(pos) || world_.light().light(world::LightEngine::kBlock, pos.x, pos.y, pos.z) > kMeltsAbove || warm(1) ||
+           warm(2);
 }
 
 // SpeleothemBlock.canTipGrow: before the tip is air - or the tip of its own block that points back at it, not
@@ -172,6 +204,7 @@ void Game::grow_speleothem(const BlockInfo& info, BlockPos from, u32 dir) {
     };
     if (tip(there, false) && tip_direction(there) == world::opposite(dir) &&
         world::block_of(there) == world::block_of(info.default_state)) {
+        if (melts(info)) return;  // "shouldMergeTips()"
         // (the one that hangs first, then the one that stands)
         const BlockPos hangs = tip_direction(there) == world::kUp ? BlockPos{target.x, target.y + 1, target.z} : target;
         create(hangs, world::kDown, kTipMerge);
@@ -187,21 +220,32 @@ void Game::grow_speleothem(const BlockInfo& info, BlockPos from, u32 dir) {
 // (growStalagmiteBelow: the first tip that points up within ten blocks, or a new one on the first ground).
 void Game::random_tick_speleothem(BlockState state, const BlockInfo& info, BlockPos pos) {
     if (drips(info)) transfer_fluid(state, pos, random_float());  // PointedDripstoneBlock.randomTick: first of all
+    // IcicleBlock.randomTick: first of all, where it is warm, whatever is not the first of its column goes - what stands, and a tip
+    // that hangs down to something, breaks; the rest falls.
+    if (melts(info) && !speleothem_starts(info, pos, tip_direction(state)) && icicle_melts(pos)) {
+        if (tip_direction(state) == world::kUp || (tip(state, true) && !world::is_air(state_for_client(step(pos, world::kDown)))))
+            break_block(pos, true);
+        else
+            drop_stalactite(state, pos);
+        return;
+    }
     if (random_float() >= kGrowthChance) return;
     const u32 own = world::block_of(state);
     const BlockState over = state_for_client({pos.x, pos.y + 1, pos.z});
     if (!points(state, world::kDown) || world::block_of(over) == own) return;                    // isStalactiteStartPos
     if (world::block_of(over) != world::block_of(static_cast<BlockState>(info.alt[0]))) return;  // canGrow
     // ...PointedDripstoneBlock's: and over that block a source of water.
-    if (drips(info) && world::fluid_type(world::fluid_of(state_for_client({pos.x, pos.y + 2, pos.z}))) != world::fluid::kWater)
-        return;
+    if (drips(info) && !world::holds_water_source(state_for_client({pos.x, pos.y + 2, pos.z}))) return;
+    // ...IcicleBlock's: and where it does not melt.
+    if (melts(info) && icicle_melts(pos)) return;
     BlockPos tip_pos;
     if (!speleothem_tip(state, pos, static_cast<i32>(info.alt[1]), tip_pos)) return;
     const BlockState tip_state = state_for_client(tip_pos);
     // isFreeHangingStalactite: one that hangs, a tip that is not merged, dry.
     if (!points(tip_state, world::kDown) || thickness_of(tip_state) != kTip || world::fluid_of(tip_state)) return;
     if (!speleothem_tip_grows(tip_state, tip_pos)) return;
-    if (random() >> 63) {  // nextBoolean
+    // "naturalGrowthDirections.get(random.nextInt(size))": up or down - an icicle, down.
+    if (melts(info) || random() >> 63) {
         grow_speleothem(info, tip_pos, world::kDown);
         return;
     }
@@ -284,8 +328,8 @@ u32 Game::stalactite_fluid(BlockPos pos, BlockPos* source) const {
     const BlockState above = state_for_client(at);
     if (world::block_of(above) == world::block_of(static_cast<BlockState>(gen::block::kMud)) && !water_evaporates(at))
         return world::fluid::kWater;
-    const u32 type = world::fluid_type(world::fluid_of(above));
-    return type == world::fluid::kWater || type == world::fluid::kLava ? type : world::fluid::kEmpty;  // canFillCauldron
+    const world::FluidState held = world::fluid_of(above);
+    return world::fluid_source(held) ? world::fluid_type(held) : world::fluid::kEmpty;  // FluidInfo.canFillCauldron
 }
 
 // PointedDripstoneBlock.findStalactiteTipAboveCauldron: the first tip that hangs free within ten blocks over it,

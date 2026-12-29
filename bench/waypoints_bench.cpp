@@ -58,8 +58,8 @@ struct Bars {
             appear(i, range);
             bufs.push_back(std::make_unique<base::ByteBuf>(64u << 10));
             outs.push_back(bufs.back().get());
-            u8 key[16];
-            for (u8& b : key) b = static_cast<u8>(draw());
+            crypto::StreamKey key;
+            for (u8& b : key.key) b = static_cast<u8>(draw());
             ciphers.emplace_back().init(key);
         }
         tick(false);

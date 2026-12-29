@@ -136,8 +136,11 @@ every 5th tick: control flags Mob.tick: updateControlFlags (Game::update_control
   to nought. `LookControl`: the pitch is nought again every tick (`resetXRotOnTick`); two ticks of looking for
   every `setLookAt`, the head by `yMaxRotSpeed` and the pitch by `xMaxRotAngle`; else the head goes back to the
   body by 10 degrees a tick; while a path is followed the head stays within `getMaxHeadYRot` of the body.
+  Of a mob that a command has turned (`/rotate`, `tp ... facing`) it does nothing for one tick (`kLookHeld`: `Mob.disableLookControlThisTick`, 26.4).
   `JumpControl`: a wish that lasts one tick. `BodyRotationControl`: the body follows `yRot` while the mob moves,
-  and the head once that has been still for ten ticks.
+  and the head once that has been still for ten ticks. **A mob that a command turned** (`/rotate`, `/tp ... facing`:
+  `Game::force_set_rotation`, `look_at` -> `kLookHeld`, `Self::look_held`) is let be in its next tick: neither its look control ticks
+  then nor does its move control turn it (`Mob.isLookControlActive`).
 - **A control of a class's own** is a case of `Game::think` or `turn_body` (a shulker's look, a camel that gets up before
   it goes, a frog that keeps its head up while its tongue is out: `look_control(.., keeps_pitch)`), or a fact of its type:
   `SmoothSwimmingMoveControl` is `ai::smooth_swim_control`, for a class whose entry has `smooth_swim` - the five numbers
@@ -596,7 +599,10 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   (`ConversionOwn`, by the class whose field it is) and its flag on the entity (`cold::kConverting`: the client shakes
   it); `Game::conversion_tick` runs where its class's `tick` runs it - `mob_after` for `Zombie.tick` ("super.tick(); ...
   tick()"), `mob_before` for one that ticks it first - at rest too, and its tag is `write_conversion` and
-  `monster_loaded`'s. (A zombie villager's and a drowned's is read and written and never counts: `convertsInWater`.) A tracker that ticks before its class's tick (`Skeleton.tick`) asks what the last tick left - a
+  `conversion_loaded`'s. **A zombie has two** (`ZombieOwn`: it drowns, it freezes), each a row by its type (`drowns_into`,
+  `freezes_into`: what it becomes, and by which level event), and a type without one neither counts, reads nor writes it
+  (`convertsInWater`, `convertsWhenFreezing`): a drowned freezes to a zombie, a zombie to a frostbite, a husk to a zombie either way,
+  and a frostbite drowns to one. Who freezes is in powder snow and wears nothing of `#freeze_immune_wearables` (`takes_frost`). A tracker that ticks before its class's tick (`Skeleton.tick`) asks what the last tick left - a
   skeleton loaded from a chunk is in no powder snow then, and stops converting on its first tick, here as in vanilla.
 - **What is neutral by a hook** (`ClassHooks::neutral`, of a class entered by family) has nothing else to do for it: its tag's two
   keys are read and written, who dies is forgiven, and where others are shown until when it is angry (`setPersistentAngerEndTime` ->
@@ -695,7 +701,8 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   `equip_if_possible`, and what a dispenser puts on whom `Game::dispense_equipment`: both ask `can_use_slot` who can
   wear what where, and `equip_in_world` puts it on. A class with a word of its own on a saddle (a pig's, and by
   `AbstractHorse` a camel's: worn by one that lives and is grown, taken from a dispenser by one that picks nothing up)
-  is entered in `wears_saddle` and in `equip_sound`; a horse's and its kin's go by whether it is tame (`can_use_slot`,
+  is entered in `wears_saddle` and in `saddle_sound` (`Saddleable`: heard of a saddle that says nothing of a sound of its own - what
+  another names is heard of anybody); a horse's and its kin's go by whether it is tame (`can_use_slot`,
   `dispense_equipment`). Which of two
   stacks it would rather have is pure (`mobs/pickup.hpp`), and what a class says of it a table:
   `kSkeletonPreferredWeapons`, `kSpears` (what a skeleton leaves), `kWitherSkeletonDislikedWeapons`; whom a stack fits is `item::fits`. What it
@@ -859,9 +866,9 @@ What the next mob does has often been done by one of those that are in:
 | is tamed, follows, defends | a wolf, a cat, a nautilus: `taming.md` |
 | sells | a wandering trader: `trading.md` |
 | is neutral | an enderman, a zombified piglin that calls its kind by a walk of its own, a polar bear and an iron golem, which are no monsters: "A class's own code"; by the hook `neutral` a bee and a wolf |
-| becomes another by itself | a husk and a skeleton (`ConversionTracker`), a hoglin (a count of its class's own) |
+| becomes another by itself | the zombies and a skeleton (`ConversionTracker`), a hoglin (a count of its class's own) |
 | has a goal that comes and goes | a skeleton's bow, a zombie's door: "Goals are rows" |
-| shoots | a skeleton (`RangedBowAttackGoal`), a snow golem (`RangedAttackGoal`): both end in `Game::perform_ranged_attack`, which calls the class's own - a mob entered with one of the two has a class in `gen_mobs.RANGED_ATTACKERS` that ported it or the hook `ranged` (a witch, a wither, a drowned, an illusioner), or the generator stops. With a crossbow a pillager. With a projectile of its own: a shulker, a blaze (`projectiles.md`) |
+| shoots | a skeleton (`RangedBowAttackGoal`), a snow golem (`RangedAttackGoal`): both end in `Game::perform_ranged_attack`, which calls the class's own - a mob entered with one of the two has a class in `gen_mobs.RANGED_ATTACKERS` that ported it or the hook `ranged` (a witch, a wither, a drowned, a frostbite, an illusioner), or the generator stops. With a crossbow a pillager. With a projectile of its own: a shulker, a blaze (`projectiles.md`) |
 | moves in a way of its own | a spider that climbs (`WALL_CLIMBERS`), a chicken that flutters (`FALL_KEPT`), a blaze whose fall is cut at the head of its tick (`FALL_KEPT_FIRST`), a shulker that never moves (`NEVER_MOVES`), a frog that swims (`pathfinding.md`) - `gen_physics.py`; what flies, what swims, what stalks or sprints: `physics.md` |
 | pushes itself where it wants to be, and finds no way | a ghast (`ghasts::push_on`), a phantom, a vex: each its own `move_control` |
 | casts spells | an evoker, an illusioner: `spells.hpp`, `raids.md` |

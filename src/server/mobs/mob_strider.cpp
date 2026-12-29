@@ -5,7 +5,7 @@
 //   finalizeSpawn         one in thirty has a zombified piglin on it, one in ten of the others a young one of its own
 //   and elsewhere: canStandOnFluid, getLiquidCollisionShape, checkFallDamage (gen_physics.LAVA_WALKERS: phys::Kind::lava_walker,
 //     world::Who::lava), createNavigation (ai/navigation.cpp), getWalkTargetValue (Goals::walk_value), StriderGoToLavaGoal
-//     (goals_blocks.cpp), getAmbientSound (Game::play_ambient_sound), canUseSlot and getEquipSound (pickup.cpp),
+//     (goals_blocks.cpp), getAmbientSound (Game::play_ambient_sound), canUseSlot and getSaddleEquipSound (pickup.cpp),
 //     checkStriderSpawnRules and checkSpawnObstruction (spawn_rules.cpp), playStepSound (gen_steps), and all of it that is of who
 //     sits on it: mobInteract, tickRidden, boost (mounts.cpp), its seat, its driver, where one gets off (gen_riding).
 //
@@ -98,7 +98,7 @@ void Game::strider_before(u32 slot, u32 row, const ai::Mind& m) {
 bool Game::strider_after(u32 slot, u32 row) {
     phys::Body& body = movers_[slot].body;
     if (movers_[slot].asleep && body.on_ground && body.has_support) return false;
-    if (body.first_tick || !(body.lava_height > 0)) return false;
+    if (!phys::is_in_lava(body)) return false;
     phys::Motion m = motion_of(row);
     phys::World w = phys_world(slot);
     const bool rises = phys::float_on_lava(w, kind_of(slot, row), m, body);

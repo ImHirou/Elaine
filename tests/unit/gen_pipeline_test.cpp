@@ -46,6 +46,9 @@ u64 mix(u64 h, u64 v) {
 class Mixer final : public ChunkGenerator {
   public:
     static constexpr u32 kNumbers = 8;
+    // What a chunk is here: so many numbers, kept where a chunk has its first heightmap.
+    static u16* numbers_of(GenChunk& c) { return reinterpret_cast<u16*>(c.height[0]); }
+    static const u16* numbers_of(const GenChunk& c) { return reinterpret_cast<const u16*>(c.height[0]); }
 
     struct Piece {
         i32 x, z;            // the chunk it starts in
@@ -120,12 +123,13 @@ class Mixer final : public ChunkGenerator {
         out.decorated = false;
         out.notes.clear();
         for (u32 k = 0; k < kNumbers; ++k)
-            out.cells[k] = static_cast<u16>(mix(mix(static_cast<u32>(cx), static_cast<u32>(cz)), k));
+            numbers_of(out)[k] = static_cast<u16>(mix(mix(static_cast<u32>(cx), static_cast<u32>(cz)), k));
         std::vector<Piece> pieces;
         pieces_at(around, cx, cz, pieces);
         for (const Piece& piece : pieces)  // (the ground gives way to what stands in it)
             for (u32 k = 0; k < kNumbers; ++k)
-                out.cells[k] = static_cast<u16>(mix(mix(out.cells[k], static_cast<u32>(piece.x)), static_cast<u32>(piece.z)));
+                numbers_of(out)[k] =
+                    static_cast<u16>(mix(mix(numbers_of(out)[k], static_cast<u32>(piece.x)), static_cast<u32>(piece.z)));
         const std::lock_guard<std::mutex> lock(mutex);  // (a test's own bookkeeping)
         again += !made.insert({cx, cz}).second;
     }
@@ -148,8 +152,8 @@ class Mixer final : public ChunkGenerator {
             if (found) knows = {found->words[0], found->words[1]};
         }
         bool changed = first;
-        if (first) knows.height = 1 + centre.cells[0] % 1000;  // what the first chunk it is placed in is like
-        if (!knows.flag && mix(centre.cells[1], static_cast<u32>(piece.x)) % 3 == 0) {  // a draw of this chunk's
+        if (first) knows.height = 1 + numbers_of(centre)[0] % 1000;  // what the first chunk it is placed in is like
+        if (!knows.flag && mix(numbers_of(centre)[1], static_cast<u32>(piece.x)) % 3 == 0) {  // a draw of this chunk's
             knows.flag = 1 + (cx & 0xFFF) * 4096 + (cz & 0xFFF);
             changed = true;
         }
@@ -164,8 +168,8 @@ class Mixer final : public ChunkGenerator {
             put_note(chunks, cx, cz, now, piece.x0, piece.z0, piece.x1, piece.z1);
         }
         for (u32 k = 0; k < kNumbers; ++k)
-            centre.cells[k] =
-                static_cast<u16>(mix(mix(centre.cells[k], static_cast<u32>(knows.height)), static_cast<u32>(knows.flag)));
+            numbers_of(centre)[k] =
+                static_cast<u16>(mix(mix(numbers_of(centre)[k], static_cast<u32>(knows.height)), static_cast<u32>(knows.flag)));
     }
     void decorate(GenChunk* const* area, i32 x0, i32 z0, u32 pass, const GenAround& around) override {
         for (i32 i = 0; i < 16; ++i)
@@ -184,11 +188,11 @@ class Mixer final : public ChunkGenerator {
             u64 read = 0;
             for (i32 dz = -1; dz <= 1; ++dz)
                 for (i32 dx = -1; dx <= 1; ++dx)
-                    for (u32 k = 0; k < kNumbers; ++k) read = mix(read, area[(cx + dx) + (cz + dz) * 4]->cells[k]);
+                    for (u32 k = 0; k < kNumbers; ++k) read = mix(read, numbers_of(*area[(cx + dx) + (cz + dz) * 4])[k]);
             for (i32 dz = -1; dz <= 1; ++dz)
                 for (i32 dx = -1; dx <= 1; ++dx)
                     for (u32 k = 0; k < kNumbers; ++k) {
-                        u16& cell = area[(cx + dx) + (cz + dz) * 4]->cells[k];
+                        u16& cell = numbers_of(*area[(cx + dx) + (cz + dz) * 4])[k];
                         cell = static_cast<u16>(mix(mix(cell, read), static_cast<u64>((dx + 1) + (dz + 1) * 3) * kNumbers + k));
                     }
             centre.decorated = true;
@@ -271,7 +275,7 @@ std::map<At, Numbers> the_long_way(i32 x0, i32 z0, i32 x1, i32 z1, bool structur
             EXPECT_EQ(c.version, GenPipeline::kPasses) << x << ", " << z;
             EXPECT_TRUE(c.decorated);
             Numbers n;
-            std::copy(c.cells, c.cells + Mixer::kNumbers, n.begin());
+            std::copy_n(Mixer::numbers_of(c), Mixer::kNumbers, n.begin());
             out[{x, z}] = n;
         }
     return out;
@@ -293,7 +297,7 @@ struct Stand {
         EXPECT_EQ(g->version, GenPipeline::kPasses);
         EXPECT_TRUE(g->decorated);
         Numbers n;
-        std::copy(g->cells, g->cells + Mixer::kNumbers, n.begin());
+        std::copy_n(Mixer::numbers_of(*g), Mixer::kNumbers, n.begin());
         EXPECT_TRUE(s.got.emplace(At{cx, cz}, n).second) << "chunk " << cx << ", " << cz << " was made twice";
         delete g;
     }
@@ -497,8 +501,7 @@ TEST(GenPipeline, NotesAreWhatASharedPieceWouldKnow) {
             EXPECT_FALSE(gen.bad.load());
             for (const At& c : order) {
                 Numbers n;
-                std::copy(grid[c.first + c.second * kSide]->cells, grid[c.first + c.second * kSide]->cells + Mixer::kNumbers,
-                          n.begin());
+                std::copy_n(Mixer::numbers_of(*grid[c.first + c.second * kSide]), Mixer::kNumbers, n.begin());
                 results[way][c] = n;
             }
         }

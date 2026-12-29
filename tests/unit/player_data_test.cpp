@@ -12,6 +12,7 @@
 
 #include "base/workers.hpp"
 #include "entity/store.hpp"
+#include "older_bytes.hpp"
 #include "proto/wire.hpp"
 #include "server/dimensions.hpp"
 #include "server/save/files.hpp"
@@ -124,10 +125,18 @@ Bytes head12(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, doubl
 // omen, who sits on its shoulders and for how long it has not slept, and since version 16 what it rode - behind how often a
 // warden's coming was told it, which stands there since version 15, who hurt it, since version 14, and whether it has seen the
 // credits and how long no portal takes it, since version 13.
-Bytes head22(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+// The data version whose numbers it has stands behind the dimension, since version 23.
+Bytes head23(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     Bytes head = head12(dimension, flags, mode, prev, x, y, z, yaw, pitch, selected);
-    head[0] = 22;
+    head[0] = 23;
+    head.insert(head.begin() + 2, {proto::gen::kWorldVersion >> 8, proto::gen::kWorldVersion & 0xFF});
     return head;
+}
+// A file of this version as one of an older one: without the data version, and what it has by numbers is 26.3's.
+Bytes of_version(u8 version, Bytes file) {
+    file.erase(file.begin() + 2, file.begin() + 4);
+    file[0] = version;
+    return file;
 }
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
 // health, air, fire, how far it has fallen, how frozen it is
@@ -193,14 +202,14 @@ TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
     PlayerData d;
     d.glides = true;
     Bytes file = written(d);
-    ASSERT_EQ(file[0], 22);
-    EXPECT_EQ(file[2], 4);  // (behind the version and the dimension)
+    ASSERT_EQ(file[0], 23);
+    EXPECT_EQ(file[4], 4);  // (behind the version, the dimension and the data version)
     PlayerData back;
     ASSERT_TRUE(read_player(file, back));
     EXPECT_TRUE(back.glides && !back.on_ground && !back.flying);
-    file[2] = 8;
+    file[4] = 8;
     EXPECT_FALSE(read_player(file, back));
-    file[2] = 3;
+    file[4] = 3;
     ASSERT_TRUE(read_player(file, back));
     EXPECT_TRUE(!back.glides && back.on_ground && back.flying);
     // Version 13 ends where this one says who hurt it: nobody, a byte - and the three numbers of its warnings behind that, what
@@ -211,7 +220,7 @@ TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
     file.resize(file.size() - (3 * 4 + 1 + 1 + 2 + 4 + 3 + 2 + 1 + 1 + 1 + 1));
     ASSERT_EQ(file.back(), 0);
     file.pop_back();
-    file[0] = 13;
+    file = of_version(13, file);
     ASSERT_TRUE(read_player(file, back));
     file[2] = 4;
     EXPECT_FALSE(read_player(file, back));
@@ -316,7 +325,7 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
                           Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head22(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head23(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
         vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
         effects + rest;
@@ -414,49 +423,42 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     constexpr usize kPlaces = 1 + 6 * 8 + 1, kTags = 1 + 4 + 13, kDeath = 2 + 3 * 4, kIcon = kDeath + 1 + 1 + 16 + 4;
     const usize kDid = kIcon + shaders.size() + kTags + 4 + 1 + 2 + 130 + kPlaces, kSat = kDid + kAwake + 1 + 1 + parrot.size(),
                 kOmen = kSat + 1 + 3 * 4, kRode = kOmen + 2 + 200;
-    Bytes before = expected;
-    before[0] = 21;
+    Bytes before = of_version(21, expected);
     before.resize(before.size() - kDeath);
     ASSERT_TRUE(read_player(before, back));  // (into what was read last: none of that survives)
     EXPECT_FALSE(back.died);
     EXPECT_EQ(back.icon.style, "minecraft:bowtie");
-    before = expected;
-    before[0] = 20;
+    before = of_version(20, expected);
     before.resize(before.size() - kIcon);
     ASSERT_TRUE(read_player(before, back));  // (into what was read last: none of that survives)
     EXPECT_FALSE(back.icon.has_data());
     EXPECT_EQ(back.post_effects, d.post_effects);
-    before = expected;
-    before[0] = 19;
+    before = of_version(19, expected);
     before.resize(before.size() - kIcon - shaders.size());
     ASSERT_TRUE(read_player(before, back));
     EXPECT_TRUE(back.post_effects.empty());
     EXPECT_EQ(back.tags, d.tags);
     EXPECT_EQ(back.impulse_grace, 37);
-    before = expected;
-    before[0] = 18;
+    before = of_version(18, expected);
     before.resize(before.size() - kIcon - shaders.size() - kTags);
     ASSERT_TRUE(read_player(before, back));
     EXPECT_TRUE(back.tags.empty() && back.post_effects.empty());
     EXPECT_EQ(back.impulse_grace, 37);
-    before = expected;
-    before[0] = 17;
+    before = of_version(17, expected);
     before.resize(before.size() - kDid);
     ASSERT_TRUE(read_player(before, back));  // (into what was read last: none of that survives)
     EXPECT_TRUE(back.stats.empty() && back.advancements.empty() && back.recipes.empty());
     EXPECT_FALSE(back.left_for_nether.set || back.thrown_at.set || back.impulse.set);
     EXPECT_EQ(back.impulse_grace, 0);
     EXPECT_EQ(back.since_rest, 72001);
-    before = expected;
-    before[0] = 16;
+    before = of_version(16, expected);
     before.resize(before.size() - kOmen);
     ASSERT_TRUE(read_player(before, back));
     EXPECT_FALSE(back.has_raid_omen_at);
     EXPECT_TRUE(back.shoulders[0].empty() && back.shoulders[1].empty());
     EXPECT_EQ(back.since_rest, 0);
     EXPECT_EQ(back.vehicle, d.vehicle);
-    before = expected;
-    before[0] = 15;
+    before = of_version(15, expected);
     before.resize(before.size() - kRode);
     ASSERT_TRUE(read_player(before, back));
     EXPECT_TRUE(back.vehicle.empty());
@@ -591,7 +593,7 @@ TEST(PlayerData, AnOlderFileHasNoEnderChest) {
     ASSERT_TRUE(read_player(head9(0, 0, 0, 0, 64, 0, 0, 0, 0) + body, d));
     for (const item::ItemStack& s : d.ender) EXPECT_TRUE(s.empty());
     Bytes chest;
-    for (u32 i = 0; i < 27; ++i) chest = chest + (i == 26 ? plain(it::kDirt, 7) : kEmpty);
+    for (u32 i = 0; i < 27; ++i) chest = chest + (i == 26 ? plain(older_bytes::item_then(it::kDirt), 7) : kEmpty);
     d.enchant_seed = 5;  // must not survive the read: a file of version 10 says nothing of a seed
     ASSERT_TRUE(read_player(head10(0, 0, 0, 0, 64, 0, 0, 0, 0) + body + chest, d));
     EXPECT_TRUE(item::matches(d.ender[26], item::ItemStack(it::kDirt, 7)));
@@ -620,8 +622,9 @@ TEST(PlayerData, AnOlderFileHasNoPearls) {
                f32(pitch) + Bytes{flags} + stack;
     };
     EXPECT_TRUE(with(Bytes{0}));
-    EXPECT_TRUE(with(one(70.0, -0.5, 10.0f, 7, plain(it::kEnderPearl, 1))));
+    EXPECT_TRUE(with(one(70.0, -0.5, 10.0f, 7, plain(older_bytes::item_then(it::kEnderPearl), 1))));
     ASSERT_EQ(d.pearls.size(), 1u);
+    EXPECT_EQ(d.pearls[0].item.item(), static_cast<u32>(it::kEnderPearl));
     EXPECT_TRUE(with(one(70.0, -0.5, 10.0f, 0, kEmpty))) << "a pearl of nothing is left out";
     EXPECT_TRUE(d.pearls.empty());
     EXPECT_FALSE(with({})) << "cut short";

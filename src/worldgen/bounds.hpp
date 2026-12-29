@@ -53,8 +53,10 @@ void each_part(const Program& program, u32 node, F&& f) {
             f(u32{n.a});
             for (u32 k = 0; k < n.count; ++k) f(u32{program.select[n.list + k]});
             return;
+        case Op::kDomainWarp: f(u32{n.a}), f(u32{n.b}), f(u32{n.c}), f(u32{n.list}); return;
         case Op::kRangeChoice:
         case Op::kLerp:
+        case Op::kDomainWarpFlat:
         case Op::kShiftedXyzNoise: f(u32{n.a}), f(u32{n.b}), f(u32{n.c}); return;
         case Op::kAdd:
         case Op::kSub:
@@ -107,7 +109,7 @@ class Bounds {
     }
     // Whether a value of the function at a block is the number a volume has there, bit for bit (but for the sign of a nought),
     // whoever asks and whatever its caches hold. The two ways of vanilla's differ where a scale and a noise's frequency are
-    // multiplied first or last - which is the same if the scale is a power of two -, where a function is interpolated, in a min
+    // multiplied first or last - which is the same if the scale is a power of two -, where a function is upscaled, in a min
     // or a max, whose right side a value is not always asked for, and in the order a gradient's dot product is added up in, of
     // which one part in three is nothing; and in a product, which is nought for one place where its left side is, and for a
     // volume may be none.
@@ -120,6 +122,8 @@ class Bounds {
     // out of whatever volume it holds: that is right where the two ways are the same.
     bool steady(u32 node) const { return steady_[node] & kVolume; }          // over a volume
     bool steady_by_value(u32 node) const { return steady_[node] & kValue; }  // at a block
+    // Whether one layer of it, asked for by itself, may come to other numbers than that layer of a volume of several.
+    bool layered(u32 node) const { return layered_[node]; }
     // ...at a block that is in none of the volumes its caches were asked for before, whether those are the same either way or
     // not.
     bool steady_alone(u32 node) const { return steady_[node] & kAlone; }
@@ -131,12 +135,13 @@ class Bounds {
     Bound of_curve(u32 curve, const proto::gen::worldgen::Node& n) const;
     bool find_same(u32 node) const;
     bool find_level(u32 node) const;
+    bool find_layered(u32 node) const;
     u8 find_steady(u32 node) const;
 
     Program program_;
     std::vector<float> noise_most_, blended_most_;
     std::vector<Bound> all_;
-    std::vector<bool> same_, level_,
+    std::vector<bool> same_, level_, layered_,
         beyond_;  // (beyond: something asks for it at places further out than a cache can tell apart)
     std::vector<u8> steady_;
 };

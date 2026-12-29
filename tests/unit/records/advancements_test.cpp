@@ -387,7 +387,7 @@ TEST(Advancements, AnAdvancementIsSentAsItsCodecWritesIt) {
                          layer(pattern::kStripeMiddle, kBlack) + layer(pattern::kHalfHorizontal, kLightGray) +
                          layer(pattern::kCircle, kLightGray) + layer(pattern::kBorder, kBlack) + Bytes{component::kItemName} +
                          translated("block.minecraft.ominous_banner") + Bytes{component::kRarity, 1} +
-                         Bytes{component::kTooltipDisplay, 0, 1, component::kBannerPatterns};
+                         Bytes{component::kTooltipDisplay, 1, 0, 1, component::kBannerPatterns};
     Bytes hero = wire("adventure/hero_of_the_village");
     hero.resize(hero.size() - 8);  // (where it stands goes by a dozen siblings)
     const Bytes challenge = utf("minecraft:adventure/hero_of_the_village") + Bytes{1} +
@@ -1075,6 +1075,10 @@ TEST(Advancements, TheTreeNamesTheirRegistry) {
     EXPECT_TRUE(rd.done());
 
     cmd::Parsed p;
+    r.parse("a only story/no_such x", cmd::kAll, p);  // ResourceArgument.parse: the error stands behind the name
+    ASSERT_FALSE(p.run);
+    EXPECT_EQ(p.error.message.plain(), "Can't find element 'minecraft:story/no_such' of type 'minecraft:advancement'");
+    EXPECT_EQ(p.error.cursor, 20);
     r.parse("a only story/root any thing at all", cmd::kAll, p);
     ASSERT_TRUE(p.run);
     EXPECT_EQ(p.steps[2].value.text, "minecraft:story/root");

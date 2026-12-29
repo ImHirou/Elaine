@@ -23,6 +23,9 @@ class WrittenSounds {
     // The number a table has of the sound that stands in `key`. False is what the record is then where there is none, or where
     // there are more of them than have a number.
     u16 of(Record& record, std::string_view key) { return of(record, record.sound(key)); }
+    // "SoundEvent.CODEC.optionalFieldOf(key)": kSilent where it does not stand there.
+    u16 if_there(Record& record, std::string_view key) { return record.has(key) ? of(record, key) : kSilent; }
+    static constexpr u16 kSilent = 0xFFFF;  // (what the tables have for no sound: gen::mobs::kNoSound)
     u16 of(Record& record, const Record::Both& at) { return of(record, record.sound_of(at)); }  // ...of an element of a list
     u16 of(Record& record, const Record::Sound& its) {
         if (!record.good()) return 0;
