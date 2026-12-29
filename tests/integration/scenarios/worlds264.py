@@ -251,7 +251,10 @@ def older_what_a_newer_server_wrote_is_not_written_over():
     gold, B = mc.BLOCK["kGoldBlock"], mc.BLOCK
     later = mc.META["world_version"] + 7
     with tempfile.TemporaryDirectory() as path:
-        def starts():
+        srv = None
+
+        def starts() -> tuple:
+            nonlocal srv
             srv = Server(EXE, world=path, **OLDER_ARGS)
             a = srv.client()
             join(a, "Alice", view=2)
@@ -259,51 +262,55 @@ def older_what_a_newer_server_wrote_is_not_written_over():
             make_op(srv, a, "Alice")
             return srv, a
 
-        srv, a = starts()
-        b = _older_join(srv)
-        run_command(a, "setblock 4 -60 4 gold_block")
-        run_command(a, "setblock 20 -60 4 gold_block")
-        run_command(a, "item replace entity Bob container.3 with diamond 5")
-        assert srv.stop() == 0 and b, srv.log_text[-2000:]
-        mine = os.path.join(path, "playerstate", player_file("Bob"))
-        with open(mine, "rb") as f:
-            of_now = f.read()
-        whole = _older_chunk(path, 0, 0)
-
-        def is_of(chunk: bytes, player: bytes) -> None:
-            rewrite_chunk(path, 0, 0, lambda raw: chunk, whole=True)
-            with open(mine, "wb") as f:
-                f.write(player)
-        newer = (whole[:2] + struct.pack("<H", later) + whole[4:], of_now[:2] + struct.pack(">H", later) + of_now[4:])
-        is_of(*newer)
-        for again in range(2):
+        try:
             srv, a = starts()
-            assert a.block_at((4, -60, 4)) == 0 and a.block_at((20, -60, 4)) == gold, (a.block_at((4, -60, 4)), a.block_at((20, -60, 4)))
-            run_command(a, "setblock 5 -60 5 diamond_block")
-            run_command(a, f"setblock 21 -60 {5 + again} diamond_block")
-            b = srv.client()
-            why = _older_turned_away(b, "Bob")
-            assert "newer version" in why and "Nothing was changed" in why, why
-            assert srv.stop() == 0, srv.log_text[-2000:]
-            log = srv.log_text
-            assert log.count("is of a version of the game that this server does not know") == 1 and "Bob is turned away" in log, log[-3000:]
+            b = _older_join(srv)
+            run_command(a, "setblock 4 -60 4 gold_block")
+            run_command(a, "setblock 20 -60 4 gold_block")
+            run_command(a, "item replace entity Bob container.3 with diamond 5")
+            assert srv.stop() == 0 and b, srv.log_text[-2000:]
+            mine = os.path.join(path, "playerstate", player_file("Bob"))
             with open(mine, "rb") as f:
-                assert (_older_chunk(path, 0, 0), f.read()) == newer
-        is_of(whole, of_now)
-        srv, a = starts()
-        b = _older_join(srv)
-        assert a.block_at((4, -60, 4)) == gold and a.block_at((5, -60, 5)) == 0 and a.block_at((21, -60, 6)) == B["kDiamondBlock"]
-        assert kept_world.ask(srv, ["execute if items entity Bob container.3 diamond"]) == ["Test passed. Count: 5"] and b
-        assert srv.stop() == 0, srv.log_text[-2000:]
+                of_now = f.read()
+            whole = _older_chunk(path, 0, 0)
+
+            def is_of(chunk: bytes, player: bytes) -> None:
+                rewrite_chunk(path, 0, 0, lambda raw: chunk, whole=True)
+                with open(mine, "wb") as f:
+                    f.write(player)
+            newer = (whole[:2] + struct.pack("<H", later) + whole[4:], of_now[:2] + struct.pack(">H", later) + of_now[4:])
+            is_of(*newer)
+            for again in range(2):
+                srv, a = starts()
+                assert a.block_at((4, -60, 4)) == 0 and a.block_at((20, -60, 4)) == gold, (a.block_at((4, -60, 4)), a.block_at((20, -60, 4)))
+                run_command(a, "setblock 5 -60 5 diamond_block")
+                run_command(a, f"setblock 21 -60 {5 + again} diamond_block")
+                b = srv.client()
+                why = _older_turned_away(b, "Bob")
+                assert "newer version" in why and "Nothing was changed" in why, why
+                assert srv.stop() == 0, srv.log_text[-2000:]
+                log = srv.log_text
+                assert log.count("is of a version of the game that this server does not know") == 1 and "Bob is turned away" in log, log[-3000:]
+                with open(mine, "rb") as f:
+                    assert (_older_chunk(path, 0, 0), f.read()) == newer
+            is_of(whole, of_now)
+            srv, a = starts()
+            b = _older_join(srv)
+            assert a.block_at((4, -60, 4)) == gold and a.block_at((5, -60, 5)) == 0 and a.block_at((21, -60, 6)) == B["kDiamondBlock"]
+            assert kept_world.ask(srv, ["execute if items entity Bob container.3 diamond"]) == ["Test passed. Count: 5"] and b
+            assert srv.stop() == 0, srv.log_text[-2000:]
+        finally:
+            if srv:
+                srv.stop()
 
 
 def _older_turned_away(c: Client, name: str) -> str:
     """Somebody comes and is not let in; the words they are told."""
-    try:
-        join(c, name, view=2)
-    except AssertionError as e:
-        return str(e)
-    raise AssertionError(f"{name} was let in")
+    c.login(name)
+    c.configure(view_distance=2)
+    got, r = c.recv()
+    assert got == "disconnect", f"{name} was let in: {got}"
+    return json.dumps(r.nbt())
 
 
 @test()
@@ -312,54 +319,59 @@ def older_what_is_broken_is_set_aside():
     it was is new, or without that; the ground is there anew, or the barrel without the stack; and what there was lies beside it, byte for byte, in a file that
     the log names."""
     with tempfile.TemporaryDirectory() as path:
-        srv = Server(EXE, world=path, **OLDER_ARGS)
-        a, b = srv.client(), srv.client()
-        for c, name in ((a, "Alice"), (b, "Bob")):
-            join(c, name, view=2)
-            c.send("player_loaded")
-        make_op(srv, a, "Alice")
-        run_command(a, "setblock 4 -60 4 gold_block")
-        run_command(a, "setblock 20 -60 4 barrel{Items:[{Slot:0b,id:apple,count:3},{Slot:1b,id:stick,count:2}]}")
-        for name in ("Alice", "Bob"):
-            run_command(a, f"item replace entity {name} container.3 with diamond 5")
-        assert srv.stop() == 0, srv.log_text[-2000:]
-        files = {name: os.path.join(path, "playerstate", player_file(name)) for name in ("Alice", "Bob")}
-        kept, _, version, _ = _stats_kept(files["Alice"])
-        broken = {"Alice": kept[:version] + b"\x63" + kept[version + 1:]}
-        with open(files["Bob"], "rb") as f:
-            broken["Bob"] = f.read()[:-40]
-        for name, data in broken.items():
-            with open(files[name], "wb") as f:
-                f.write(data)
-        first = _older_chunk(path, 0, 0)[:-9]
-        rewrite_chunk(path, 0, 0, lambda raw: first, whole=True)
-        # (A stack of apples: how many, which item, no components more or less.)
-        apples = mc.varint(3) + mc.varint(mc.ITEM["kApple"]) + b"\x00\x00"
-        nothing = mc.varint(3) + mc.varint((1 << 7 * (len(mc.varint(mc.ITEM["kApple"]))) - 1) | 1) + b"\x00\x00"
-        assert len(nothing) == len(apples), (nothing, apples)
-        second = _older_chunk(path, 1, 0)
-        assert second.count(apples) == 1, second.count(apples)
-        second = second.replace(apples, nothing)
-        rewrite_chunk(path, 1, 0, lambda raw: second, whole=True)
+        srv = None
+        try:
+            srv = Server(EXE, world=path, **OLDER_ARGS)
+            a, b = srv.client(), srv.client()
+            for c, name in ((a, "Alice"), (b, "Bob")):
+                join(c, name, view=2)
+                c.send("player_loaded")
+            make_op(srv, a, "Alice")
+            run_command(a, "setblock 4 -60 4 gold_block")
+            run_command(a, "setblock 20 -60 4 barrel{Items:[{Slot:0b,id:apple,count:3},{Slot:1b,id:stick,count:2}]}")
+            for name in ("Alice", "Bob"):
+                run_command(a, f"item replace entity {name} container.3 with diamond 5")
+            assert srv.stop() == 0, srv.log_text[-2000:]
+            files = {name: os.path.join(path, "playerstate", player_file(name)) for name in ("Alice", "Bob")}
+            kept, _, version, _ = _stats_kept(files["Alice"])
+            broken = {"Alice": kept[:version] + b"\x63" + kept[version + 1:]}
+            with open(files["Bob"], "rb") as f:
+                broken["Bob"] = f.read()[:-40]
+            for name, data in broken.items():
+                with open(files[name], "wb") as f:
+                    f.write(data)
+            first = _older_chunk(path, 0, 0)[:-9]
+            rewrite_chunk(path, 0, 0, lambda raw: first, whole=True)
+            # (A stack of apples: how many, which item, no components more or less.)
+            apples = mc.varint(3) + mc.varint(mc.ITEM["kApple"]) + b"\x00\x00"
+            nothing = mc.varint(3) + mc.varint((1 << 7 * (len(mc.varint(mc.ITEM["kApple"]))) - 1) | 1) + b"\x00\x00"
+            assert len(nothing) == len(apples), (nothing, apples)
+            second = _older_chunk(path, 1, 0)
+            assert second.count(apples) == 1, second.count(apples)
+            second = second.replace(apples, nothing)
+            rewrite_chunk(path, 1, 0, lambda raw: second, whole=True)
 
-        srv = Server(EXE, world=path, **OLDER_ARGS)
-        a, b = srv.client(), srv.client()
-        for c, name in ((a, "Alice"), (b, "Bob")):
-            join(c, name, view=2)
-            c.send("player_loaded")
-        assert a.block_at((4, -60, 4)) == 0
-        assert kept_world.ask(srv, [f"execute if items entity {name} container.3 diamond" for name in ("Alice", "Bob")]) == ["Test passed. Count: 5", "Test failed"]
-        assert kept_world.ask(srv, ["execute if items block 20 -60 4 container.0 *", "execute if items block 20 -60 4 container.1 stick"]) == ["Test failed", "Test passed. Count: 2"]
-        assert srv.stop() == 0, srv.log_text[-2000:]
-        log = srv.log_text
-        for name, data in broken.items():
-            with open(files[name] + ".unreadable", "rb") as f:
-                assert f.read() == data, name
-            assert files[name] + ".unreadable" in log, log[-3000:]
-        folder = os.path.join(path, "chunks", "minecraft", "overworld", "unreadable")
-        lies = {n.split(".")[0]: n for n in os.listdir(folder)}
-        assert sorted(lies) == ["block-entities", "chunk"] and all(n in log for n in lies.values()), (lies, log[-3000:])
-        with open(os.path.join(folder, lies["chunk"]), "rb") as f:
-            assert f.read() == first
-        with open(os.path.join(folder, lies["block-entities"]), "rb") as f:
-            assert (part := f.read()) in second and nothing in part
+            srv = Server(EXE, world=path, **OLDER_ARGS)
+            a, b = srv.client(), srv.client()
+            for c, name in ((a, "Alice"), (b, "Bob")):
+                join(c, name, view=2)
+                c.send("player_loaded")
+            assert a.block_at((4, -60, 4)) == 0
+            assert kept_world.ask(srv, [f"execute if items entity {name} container.3 diamond" for name in ("Alice", "Bob")]) == ["Test passed. Count: 5", "Test failed"]
+            assert kept_world.ask(srv, ["execute if items block 20 -60 4 container.0 *", "execute if items block 20 -60 4 container.1 stick"]) == ["Test failed", "Test passed. Count: 2"]
+            assert srv.stop() == 0, srv.log_text[-2000:]
+            log = srv.log_text
+            for name, data in broken.items():
+                with open(files[name] + ".unreadable", "rb") as f:
+                    assert f.read() == data, name
+                assert files[name] + ".unreadable" in log, log[-3000:]
+            folder = os.path.join(path, "chunks", "minecraft", "overworld", "unreadable")
+            lies = {n.split(".")[0]: n for n in os.listdir(folder)}
+            assert sorted(lies) == ["block-entities", "chunk"] and all(n in log for n in lies.values()), (lies, log[-3000:])
+            with open(os.path.join(folder, lies["chunk"]), "rb") as f:
+                assert f.read() == first
+            with open(os.path.join(folder, lies["block-entities"]), "rb") as f:
+                assert (part := f.read()) in second and nothing in part
+        finally:
+            if srv:
+                srv.stop()

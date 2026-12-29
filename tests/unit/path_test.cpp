@@ -228,12 +228,14 @@ TEST(Path, FindsWhatAVanillaServerFound) {
         const u32 type = find_entity_type(sc.mob);
         ASSERT_NE(type, kNoId) << sc.mob;
         ai::Walker who = walker_of(type, sc.pos, sc.on_ground, sc.floats, sc.max_fall, sc.in_water);
-        // (A frog's navigation makes a Frog.FrogNodeEvaluator that prefers the shallows; a flat world's sea is at -63.)
+        // (An axolotl's navigation makes an AmphibiousNodeEvaluator; a frog's a Frog.FrogNodeEvaluator, that prefers the
+        // shallows. A flat world's sea is at -63.)
         float swimming[path::kTypeCount];
-        if (type == entity_type::kFrog) {
+        if (type == entity_type::kFrog || type == entity_type::kAxolotl) {
             ai::swimming_malus(who.malus, swimming);
             who.malus = swimming;
-            who.amphibious = who.shallow = who.frog = true;
+            who.amphibious = true;
+            who.shallow = who.frog = type == entity_type::kFrog;
             who.sea_level = -63;
         }
         ai::Path* found = ai::find_path(dim, who, std::span(&sc.target, 1), sc.ask, scratch, pool, &debug);

@@ -23,6 +23,7 @@
 #include "server/mail.hpp"
 #include "server/note.hpp"
 #include "server/save/files.hpp"
+#include "server/save/player_data.hpp"
 #include "server/save/world_info.hpp"
 #include "server/setting.hpp"
 #include "server/shared.hpp"
@@ -1896,7 +1897,7 @@ TEST(HubJoins, ASecondLoginWaitsForTheFirstToLeave) {
     // The game puts the first out, and says what is kept of it.
     server.net.post(kGame, {one->conn.slot, one->conn.gen, net::OutKind::SendClose, 0, nullptr});
     auto kept = std::make_unique<Bytes>();
-    kept->data = {'o', 'l', 'd'};
+    kept->data = {1, 'o', 'l', 'd'};  // (the first byte is its version's)
     server.game.send_as(kHub, MailKind::kLeft, Left{one->seat, one->conn}, {}, std::move(kept));
     server.game.flush();
     const std::unique_ptr<Traveller> two = server.arrival();
@@ -1904,7 +1905,7 @@ TEST(HubJoins, ASecondLoginWaitsForTheFirstToLeave) {
     EXPECT_FALSE(two->conn == one->conn);
     EXPECT_EQ(two->seat, one->seat);
     EXPECT_TRUE(two->has_file);
-    EXPECT_EQ(std::string(two->file.begin(), two->file.end()), "old");
+    EXPECT_EQ(std::string(two->file.begin(), two->file.end()), "\x01old");
     EXPECT_EQ(server.online.load(), 1u);
 }
 
@@ -1938,6 +1939,46 @@ TEST(HubJoins, OfTwoThatWaitForOneProfileTheLaterStays) {
     third.send(frame("it is me"));
     ASSERT_TRUE(server.net.next(kGame, rec));
     EXPECT_EQ(rec.text(), "it is me");
+}
+
+// Whose file a newer version of the game wrote is not let in, and the file is what it was; what no version of ours can read of
+// one is its game's to say (kNotRead): then it is moved aside - or, where the game has read a part of it, copied.
+TEST(HubJoins, WhoseFileIsNewerIsTurnedAway) {
+    Server server;
+    const std::string alices = server.info.player_dir + "/00000000-0000-0001-0000-000000000001.bin";
+    const u32 later = proto::gen::kWorldVersion + 1;
+    const std::string newer{static_cast<char>(record::kPlayerVersion), 0, static_cast<char>(later >> 8), static_cast<char>(later),
+                            'x'};
+    const auto put = [&](const std::string& bytes) { std::ofstream(alices, std::ios::binary) << bytes; };
+    put(newer);
+    {
+        Client client(server.net.r().port());
+        client.send(login(kAlice, "alice"));
+        std::string said;
+        EXPECT_TRUE(client.read_to_the_end(said));
+        EXPECT_NE(said.find("saved by a newer version of the game"), std::string::npos) << said;
+    }
+    EXPECT_EQ(server.online.load(), 0u);
+    EXPECT_EQ(slurp(alices), newer);
+    put("\x01 is none");
+    Client client(server.net.r().port());
+    client.send(login(kAlice, "alice"));
+    const std::unique_ptr<Traveller> t = server.arrival();
+    ASSERT_TRUE(t);
+    EXPECT_EQ(std::string(t->file.begin(), t->file.end()), "\x01 is none");
+    auto part = std::make_unique<Bytes>();
+    part->data = {'p', 'a', 'r', 't'};
+    server.game.send_as(kHub, MailKind::kNotRead, Save{kAlice.hi, kAlice.lo});
+    server.game.send_as(kHub, MailKind::kNotRead, Save{kAlice.hi, kAlice.lo}, {}, std::move(part));
+    auto kept = std::make_unique<Bytes>();
+    kept->data = {'n', 'e', 'w'};
+    server.game.send_as(kHub, MailKind::kLeft, Left{t->seat, t->conn}, {}, std::move(kept));
+    server.game.flush();
+    ASSERT_TRUE(server.wait_online(0));
+    server.end();
+    EXPECT_EQ(slurp(alices), "new");
+    EXPECT_EQ(slurp(alices + ".unreadable"), "\x01 is none");
+    EXPECT_EQ(slurp(alices + ".unreadable-2"), "part");
 }
 
 TEST(HubJoins, AFullServerTurnsANewcomerAway) {

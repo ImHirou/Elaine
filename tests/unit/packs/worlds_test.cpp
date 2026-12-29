@@ -360,8 +360,8 @@ TEST_F(PackWorlds, WhatStandsOnLayersStands) {
     }
     EXPECT_GE(villages, 1u);
 
-    // One that is asked for where nothing is (`/place`): of layers it stands on the bottom of the world, and among all states at
-    // nought, wherever that world begins (DebugLevelSource.getBaseHeight). (The same village, by the same seed.)
+    // One that is asked for where nothing is (`/place`): it stands on the bottom of the world, of no layers and among all states
+    // (DebugLevelSource.getBaseColumn: a column of nothing, from the level's lowest block). (The same village, by the same seed.)
     i32 lowest[2];
     for (u32 i = 0; i < 2; ++i) {
         const auto gen = server::generator_of(kDimensions[6 + i], 7, {});
@@ -370,7 +370,7 @@ TEST_F(PackWorlds, WhatStandsOnLayersStands) {
             worldgen::start_anywhere({gen->world(), gen->ground(), static_cast<u16>(biome::kPlains)}, village, 0, 0, out));
         lowest[i] = out.box.y0;
     }
-    EXPECT_EQ(lowest[0], lowest[1] + 64);
+    EXPECT_EQ(lowest[0], lowest[1]);
     EXPECT_TRUE(lowest[1] < -64 && lowest[1] > -64 - 20) << lowest[1];
 }
 
@@ -415,9 +415,8 @@ TEST_F(PackWorlds, LayersLieInAWorldOfAnyHeight) {
     EXPECT_EQ(there(low, 3), 32u * 32);
     EXPECT_GT(there(low, 4), 20u);
 
-    // FlatLevelSource.getBaseHeight begins at the layer that has the number of the world's highest y (2031): a village stands on
-    // top where there are fewer, and where there are more in the stone, that far from the bottom.
-    for (const auto& [d, stands] : {std::pair{6u, -2032 + 1501}, {7u, 0}}) {
+    // FlatLevelSource.getBaseColumn has every layer there is: a village stands on top of them, however many they are.
+    for (const auto& [d, stands] : {std::pair{6u, -2032 + 1501}, {7u, -2032 + 3001}}) {
         const auto villages = server::generator_of(kDimensions[d], 7, worldgen::own_structures());
         u32 found = 0;
         for (i32 sx = 0; sx < 4; ++sx) {
@@ -1161,13 +1160,13 @@ TEST_F(PackWorlds, PresetsThatNobodyUsesAreLookedAt) {
 // DebugLevelSource.getBlockStateFor: 35723 states in rows of ceil(sqrt(35723)) = 190, 189 of them.
 TEST(DebugWorld, HasEveryStateOnce) {
     using worldgen::every_state_at;
-    ASSERT_EQ(world::state::kCount, 35723u);
+    ASSERT_EQ(world::state::kCount, 37840u);
     EXPECT_EQ(every_state_at(1, 1), world::kAir);  // (which is the first of all)
     EXPECT_EQ(every_state_at(1, 3), b::kStone);
     EXPECT_EQ(every_state_at(1, 4), world::kAir);
     EXPECT_EQ(every_state_at(2, 3), world::kAir);
     EXPECT_EQ(every_state_at(-1, 3), world::kAir);
-    EXPECT_EQ(every_state_at(3, 1), 190);
+    EXPECT_EQ(every_state_at(3, 1), 195);  // (a square of as many as 37840 states come to)
     std::vector<u32> seen(world::state::kCount);
     for (i32 x = -20; x < 500; ++x)
         for (i32 z = -20; z < 500; ++z) ++seen[every_state_at(x, z)];
