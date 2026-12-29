@@ -855,7 +855,7 @@ def _villager_places(world: str) -> dict:
     """{where a point of interest is: how many may still have it}, as a server that has stopped left poi.bin (docs/conventions/villages.md)."""
     with open(os.path.join(world, "chunks", "minecraft", "overworld", "poi.bin"), "rb") as f:
         r = mc.Reader(f.read())
-    assert r.u8() == 1
+    lowest = _poi_head(r)
     free = {}
     for _ in range(r.varint()):
         cx, cz = r.i32(), r.i32()
@@ -863,7 +863,7 @@ def _villager_places(world: str) -> dict:
             section = r.u8()
             for _ in range(r.varint()):
                 record = int.from_bytes(r.take(3), "little")            # the place, 12 bits; the type, 5; the tickets that are left
-                free[16 * cx + (record & 15), 16 * section - 64 + (record >> 8 & 15), 16 * cz + (record >> 4 & 15)] = record >> 17
+                free[16 * cx + (record & 15), 16 * (section + lowest) + (record >> 8 & 15), 16 * cz + (record >> 4 & 15)] = record >> 17
     r.done()
     return free
 

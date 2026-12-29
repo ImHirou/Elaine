@@ -285,18 +285,19 @@ def test_drowned_comes_by_itself_in_a_river():
 
 
 def _in_biome(name: str):
-    """What `rewrite_chunk` makes of a chunk: the same, all of it of this biome (world/chunk_io.hpp: behind the blocks of each section a
-    u16, and how many more there are of it)."""
+    """What `rewrite_chunk` makes of a chunk: the same, all of it of this biome (world/chunk_io.hpp: behind the blocks of each section a u16,
+    and the bits of an entry - none, where all its blocks have that one)."""
     biome = mc.load_registry("worldgen_biome").index(f"minecraft:{name}")
 
     def change(raw: bytes) -> bytes:
-        out, at = bytearray(raw[:12]), 12
-        for _ in range(raw[10]):
+        assert raw[0] == 7, raw[0]
+        out, at = bytearray(raw[:14]), 14
+        for _ in range(raw[12]):
             bits = raw[at]
             blocks = 3 if bits == 0 else 1 + 8192 if bits == 16 else 3 + 2 * struct.unpack_from("<H", raw, at + 1)[0] + 512 * bits
-            more = raw[at + blocks + 2]
+            its = raw[at + blocks + 2]          # (behind them the palette, of so many as the u16 says, and the entries)
             out += raw[at:at + blocks] + struct.pack("<HB", biome, 0)
-            at += blocks + 3 + (2 * more + 64 if more else 0)
+            at += blocks + 3 + (2 + 2 * struct.unpack_from("<H", raw, at + blocks + 3)[0] + 512 * its if its else 0)
         return bytes(out) + raw[at:]
     return change
 
