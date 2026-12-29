@@ -328,12 +328,19 @@ TEST(Structure, StrongholdsAreWhereVanillasAre) {
     }
 }
 
-// ChunkGenerator.getBaseHeight and getBaseColumn: a column of terrain asked without a chunk.
+// ChunkGenerator.getFirstFreeHeight and getBaseColumn: a column of terrain asked without a chunk. (What is solid is written as
+// stone, for which block it is the surface says; the overworld's fluid is lava under -54, "y < Math.min(-54, seaLevel)", and
+// water above.)
 TEST(Structure, AColumnOfTerrainIsVanillas) {
     const Golden& g = golden();
     const NoiseWorld world(g.worlds[0].seed);
     Sampler sampler(world.noises());
-    std::vector<u16> column(static_cast<usize>(world.height()));
+    std::vector<Filled> column(static_cast<usize>(world.height()));
+    const auto state_at = [&](usize i) -> u32 {
+        if (column[i] == Filled::kEmpty) return world::kAir;
+        if (column[i] == Filled::kSolid) return proto::gen::block::kStone;
+        return world.min_y() + static_cast<i32>(i) < -54 ? proto::gen::block::kLava : proto::gen::block::kWater;
+    };
     u32 whole = 0;
     for (const Golden::Column& c : g.columns) {
         ASSERT_EQ(base_height(world, sampler, c.x, c.z, settings::kWorldSurfaceWg), c.surface) << c.x << ", " << c.z;
@@ -344,13 +351,14 @@ TEST(Structure, AColumnOfTerrainIsVanillas) {
             u32 y = 0;
             for (const auto& [count, state] : c.runs)
                 for (i32 i = 0; i < count; ++i, ++y)
-                    ASSERT_EQ(column[y], state) << c.x << ", " << y + world.min_y() << ", " << c.z << ": "
-                                                << world::block_name(world::block_of(column[y])) << ", vanilla's is "
-                                                << world::block_name(world::block_of(static_cast<u16>(state)));
+                    ASSERT_EQ(state_at(y), state)
+                        << c.x << ", " << y + world.min_y() << ", " << c.z << ": "
+                        << world::block_name(world::block_of(static_cast<u16>(state_at(y)))) << ", vanilla's is "
+                        << world::block_name(world::block_of(static_cast<u16>(state)));
             ASSERT_EQ(y, column.size());
         }
         u64 hash = kFnv;
-        for (const u16 state : column) hash = fnv(hash, state);
+        for (usize i = 0; i < column.size(); ++i) hash = fnv(hash, state_at(i));
         ASSERT_EQ(hash, c.hash) << c.x << ", " << c.z;
     }
     EXPECT_GT(whole, 50u);
