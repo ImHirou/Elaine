@@ -525,7 +525,7 @@ void Sampler::upscaled_volume(const Node& n, float* out, const Volume& v) {
                             column[0] = sheet[0] + (sheet[1] - sheet[0]) * z_inv * static_cast<float>(bz);
                         else
                             for (i32 iy = 0; iy < ny; ++iy) column[iy] = upscaled(wz.at[bz], nz, &sheet[iy * nz], 1);
-                        float* const to = out + v.index(ox + bx, oy, oz + bz);
+                        float* const to = out + v.index(ox + bx, 0, oz + bz) + oy;  // (a cell may begin below the volume)
                         if (y.mode == Upscale::kNearest) {
                             for (i32 by = in_y.from; by <= in_y.to; ++by) to[by] = column[0];
                         } else if (y.mode == Upscale::kLinear) {
@@ -570,7 +570,8 @@ void Sampler::warped_volume(const Node& n, float* out, const Volume& v) {
     const i32 wide = java_add(java_sub(most[0], least[0]), 1), deep = java_add(java_sub(most[1], least[1]), 1),
               high = java_add(java_sub(most[2], least[2]), 1);
     i64 count = 0;
-    const bool counted = !__builtin_mul_overflow(i64{wide}, i64{high}, &count) && !__builtin_mul_overflow(count, i64{deep}, &count);
+    const bool counted =
+        !__builtin_mul_overflow(i64{wide}, i64{high}, &count) && !__builtin_mul_overflow(count, i64{deep}, &count);
     if (!counted || count > INT32_MAX || count > i64{size} * 16 || wide <= 0 || deep <= 0 || high <= 0) {
         for (i32 ix = 0; ix < v.size_x; ++ix)
             for (i32 iz = 0; iz < v.size_z; ++iz)
