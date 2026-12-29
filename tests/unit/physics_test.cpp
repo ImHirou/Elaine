@@ -2,7 +2,7 @@
 // Entity physics against recordings of a vanilla server, and the collision code against itself.
 //
 // tests/unit/data/physics_vectors.bin is what tools/vanilla/physics_probe.py recorded on a vanilla
-// 26.3 server: some hundreds of scenarios - an item thrown at a wall, a primed TNT on slime, an
+// 26.4 server: some hundreds of scenarios - an item thrown at a wall, a primed TNT on slime, an
 // armor stand walking up a slab - each with the blocks it was built of and the state of its
 // entities after every tick, read with /data get under /tick step: position, velocity,
 // OnGround and fall_distance, as the eight bytes of each double. A scenario is replayed here on
@@ -2480,8 +2480,11 @@ TEST(Physics, AFallIsCountedBehindTheBlocksAndByTheFluids) {
 
 TEST(Physics, AClientsFallIsCountedWhereAllIsThere) {
     // updateFallDistanceAndCheckFallDamageForClientControlledEntity: "if (touchingUnloadedChunk()) return" - of its box, and a
-    // block about it. (There is one chunk, from 0 to 16.)
+    // block about it.
     Ground g;
+    i32 beyond = 1;
+    while (g.dim.find(beyond, 0)) ++beyond;
+    const double edge = beyond * 16.0;  // from here on there is nothing
     const phys::Kind& player = phys::living_kind(entity_type::kPlayer);
     const auto falls = [&](double x) {
         phys::Body b;
@@ -2495,10 +2498,10 @@ TEST(Physics, AClientsFallIsCountedWhereAllIsThere) {
         return b.fall_distance;
     };
     EXPECT_EQ(falls(8.5), 3.0);
-    EXPECT_EQ(falls(1.5), 3.0);
-    EXPECT_EQ(falls(1.2), 0.0) << "a tenth of a block of what is about it is in a chunk that is not there";
-    EXPECT_EQ(falls(13.5), 3.0);
-    EXPECT_EQ(falls(14.5), 0.0) << "(its far side is rounded up: Mth.ceil)";
+    EXPECT_EQ(falls(edge - 2.5), 3.0);
+    EXPECT_EQ(falls(edge - 1.2), 0.0) << "a tenth of a block of what is about it is in a chunk that is not there";
+    EXPECT_EQ(falls(edge - 1.5), 0.0) << "(its far side is rounded up: Mth.ceil)";
+    EXPECT_EQ(falls(edge + 4.5), 0.0);
 }
 
 TEST(Physics, WhatFliesFallsAndNoGroundEndsIt) {
