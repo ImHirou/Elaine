@@ -550,3 +550,102 @@ def dispenser_does_what_a_pack_says():
         assert [s[0] for s in sounded(a, "kEntityCowHurt", gun.sounds)] == [BLOCKS_SOURCE] and not sounded(a, "kBlockStonePlace", gun.sounds), a.sounds[gun.sounds:]
         gun.fire("white_wool", "air", placed)
         assert not a.sounds[gun.sounds:], a.sounds[gun.sounds:]
+
+
+# ----------------------------------------------------------------------------- who an ENTITY_DIE is of: what died, and not who broke it
+
+def _broken_by(a: Client, what: str, who: str = "@s", kind: str = "player_attack") -> None:
+    """One hit on whatever has the tag "it", put down to somebody, as a blow of theirs is."""
+    said = run_command(a, f"damage @e[tag=it,limit=1] 10 minecraft:{kind} by {who}")["said"]
+    assert said and said[0].get("translate") == "commands.damage.success", (what, said)
+
+
+@test()
+def catalyst_takes_nothing_of_who_breaks_a_frame_or_a_stand(srv: Server):
+    """BlockAttachedEntity.kill, ArmorStand.kill(level, source): "gameEvent(ENTITY_DIE)", of itself. A catalyst that hears a frame, a painting or a knot go does
+    nothing, for none of them lives; for an armor stand it blooms, and nothing spreads, for that is worth nothing. Who broke them has all their
+    experience still: they leave it when they die."""
+    a, b, _, _ = hurt_start(srv)
+    B = mc.BLOCK
+    catalyst = (8, -60, 14)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    setblock(a, catalyst, "sculk_catalyst")
+    setblock(a, (10, -60, 17), "stone")
+    setblock(a, (12, -60, 14), "oak_fence")
+    run_command(a, "gamemode survival Bob")
+    run_command(a, "experience set Bob 3 levels")
+    b.send("move_player_pos", struct.pack(">dddB", 10.5, -60.0, 15.5, 1))
+    collect(a, ticks=4)
+    lit = B["kSculkCatalyst"] - 1
+    for line, blooms in (('item_frame 10.5 -59.5 16.97 {Facing:2b,Tags:[it]}', False), ('painting 10.5 -59.5 16.97 {facing:0b,variant:"minecraft:kebab",Tags:[it]}', False),
+                         ("leash_knot 12 -60 14 {Tags:[it]}", False), ("armor_stand 10.5 -60 15.5 {Tags:[it]}", True)):
+        what = line.split()[0]
+        run_command(a, f"summon {line}")
+        step_game(a, 1)
+        # (An arrow breaks a stand at once: ALWAYS_KILLS_ARMOR_STANDS.)
+        _broken_by(a, what, "Bob", "arrow" if blooms else "player_attack")
+        got = step_game(a, 2)
+        assert (got.get(catalyst) == lit or a.block_at(catalyst) == lit) == blooms, (what, got)
+        assert cursors_of(a, catalyst) == "[]" and B["kSculk"] not in got.values(), (what, got, cursors_of(a, catalyst))
+        step_game(a, 12)
+        run_command(a, "kill @e[tag=it]")
+        run_command(a, "kill @e[type=item]")
+    # ---- Bob dies there: his twenty-one points go into the ground
+    run_command(a, "kill Bob", ticks=4)
+    got = step_game(a, 3)
+    assert [pos for pos, s in got.items() if s == B["kSculk"]], got
+
+
+@test()
+def shrieker_knows_who_broke_a_frame_or_a_stand(srv: Server):
+    """SculkShriekerBlockEntity.tryGetPlayer, getLastDamagingEntity: a sensor clicks for what died, and the shrieker that hears it shrieks at the player who broke
+    it, though it is gone by then. Broken by nobody, or by who is no player, it stays silent."""
+    a, b, _, _ = hurt_start(srv)
+    B = mc.BLOCK
+    for line in ("tick freeze", "difficulty easy", "gamerule spawn_mobs false"):
+        assert run_command(a, line)["said"], line
+    sensor, shrieker = (8, -60, 20), (8, -60, 23)
+    setblock(a, (10, -60, 21), "stone")
+    run_command(a, f"summon zombie 40.5 -60 40.5 {{NoAI:1b,Silent:1b,PersistenceRequired:1b,Tags:[mob]}}")
+    for line, kind in (('item_frame 10.5 -59.5 20.97 {Facing:2b,Tags:[it]}', "player_attack"), ("armor_stand 10.5 -60 19.5 {Tags:[it]}", "arrow")):
+        for who, shrieks in (("Alice", True), ("@e[tag=mob,limit=1]", False), (None, False)):
+            for at in (sensor, shrieker):
+                setblock(a, at, "air")
+            run_command(a, f"summon {line}")
+            step_game(a, 45)
+            setblock(a, shrieker, "sculk_shrieker")
+            setblock(a, sensor, "sculk_sensor")
+            step_game(a, 3)
+            mark = len(a.level_events)
+            if who:
+                _broken_by(a, line, who, kind)
+            else:
+                run_command(a, "kill @e[tag=it]")
+            got = step_game(a, 12)
+            assert sensor in got, (line, who, "the sensor heard nothing", got)
+            assert ((3007, shrieker) in [e[:2] for e in a.level_events[mark:]]) == shrieks, (line, who, a.level_events[mark:], got)
+            run_command(a, "kill @e[type=item]")
+
+
+@test(gamemode="survival")
+def warden_is_angry_at_who_took_a_frame_down(srv: Server):
+    """Warden.VibrationUser: a frame that goes is heard, for it is nobody that lives, and the warden is angrier at who broke it (getLastDamagingEntity) and goes to
+    where it hung. An armor stand lives and is nobody a warden would hunt (canTargetEntity): it does not hear that one go, whoever broke it."""
+    a = brain_start(srv)
+    x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 10
+    setblock(a, (12, -60, 19), "stone")
+    e = _warden(a, x, y, z, memories=W_NOT_YET + ',"minecraft:sniff_cooldown":{value:{},ttl:100000L}')
+    hers = _warden_int(W_ALICE)
+    step_game(a, 2)
+    for line, kind, anger in (("armor_stand 12.5 -60 17.5 {Tags:[it]}", "arrow", {}), ("item_frame 12.5 -59.5 18.97 {Facing:2b,Tags:[it]}", "player_attack", {hers: 35})):
+        run_command(a, f"summon {line}")
+        step_game(a, 45)
+        assert _warden_anger(a) == {}, (line, _warden_anger(a))
+        a.vibrations.clear()
+        mark = len(a.sounds)
+        _broken_by(a, line, "@s", kind)
+        step_game(a, 8)
+        assert bool(a.vibrations) == bool(anger), (line, a.vibrations)
+        assert ("TendrilClicks" in _warden_heard(a, mark)) == bool(anger), (line, a.sounds[mark:])
+        assert _warden_anger(a) == anger, (line, _warden_anger(a))
+    assert _place(a, e, "disturbance_location") == (12, -60, 18), _brain(a, e)

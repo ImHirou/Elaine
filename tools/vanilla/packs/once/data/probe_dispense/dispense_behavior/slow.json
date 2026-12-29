@@ -1,0 +1,11 @@
+[
+  {"type": "minecraft:place_boat"},
+  {
+    "type": "minecraft:shoot_projectile",
+    "offset": [0.0, 0.5, 0.0],
+    "scale": 1.25,
+    "uncertainty": 0.0,
+    "power": 0.25,
+    "sound": {"sound": "minecraft:entity.cow.hurt", "volume": 0.5, "pitch": 1.5}
+  }
+]

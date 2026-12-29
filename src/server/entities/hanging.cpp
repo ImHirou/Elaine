@@ -335,8 +335,7 @@ void Game::hung_sound(u32 row, u32 sound) {
 }
 
 // BlockAttachedEntity.kill(level, source): "lastDamageSource = source; kill(level)", which is Entity's - "remove(KILLED);
-// gameEvent(ENTITY_DIE)" - behind a frame's removeFramedMap. (That event is of what dies; whoever is angry at one asks it for the
-// source: ServerLevel's getLastDamagingEntity. Here the event names `by` for that.)
+// gameEvent(ENTITY_DIE)" - behind a frame's removeFramedMap. (`by`: that source's entity.)
 void Game::kill_hung(u32 row, u32 by) {
     frame_lets_go(ents_.slot[row], true);
     kill_entity(row, by);

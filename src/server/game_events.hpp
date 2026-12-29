@@ -27,6 +27,9 @@ struct EventSource {
     bool has_player = false;    // SculkShriekerBlockEntity.tryGetPlayer of it: it, or whose shot or whose item it is
     bool living = false;        // it is a LivingEntity (of one read from a tag: not known, and asked of whoever has its uuid)
     entity::Handle entity = 0;  // 0: read from a tag, and looked up by its uuid
+    // SculkShriekerBlockEntity.getLastDamagingEntity, of what hangs, and of an armor stand, as it dies: who broke it (0: nobody).
+    // The event is of what died; a shrieker and a warden ask that for this one, and nobody else does.
+    entity::Handle broken_by = 0;
     Uuid uuid{}, owner{}, player{};
 };
 
