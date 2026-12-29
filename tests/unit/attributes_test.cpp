@@ -177,8 +177,9 @@ TEST(Attributes, AValueIsClampedAsARangedAttributeDoes) {
     EXPECT_EQ(entity::sanitize(attr::kScale, std::numeric_limits<double>::quiet_NaN()), 0.0625);
     EXPECT_EQ(entity::sanitize(attr::kLuck, std::numeric_limits<double>::infinity()), 1024.0);
     EXPECT_EQ(entity::sanitize(attr::kLuck, -std::numeric_limits<double>::infinity()), -1024.0);
-    // Mth.clamp is "value < min ? min : Math.min(value, max)": a negative zero is not under zero.
-    EXPECT_EQ(bits(entity::sanitize(attr::kArmor, -0.0)), bits(-0.0));
+    // Math.clamp is "Math.min(max, Math.max(value, min))", and to Math.max a nought is more than a negative one.
+    EXPECT_EQ(bits(entity::sanitize(attr::kArmor, -0.0)), bits(0.0));
+    EXPECT_EQ(bits(entity::sanitize(attr::kLuck, -0.0)), bits(-0.0));  // (which nothing holds at nought)
 }
 
 TEST(Attributes, AnIdentifierHashesAsJavasDoes) {

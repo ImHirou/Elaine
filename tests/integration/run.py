@@ -79,7 +79,7 @@ def more_dimensions(world: str) -> None:
         return
     os.makedirs(os.path.join(root, "data", "more", "dimension"))
     with open(os.path.join(root, "pack.mcmeta"), "w") as f:
-        json.dump({"pack": {"description": "more", "min_format": 121, "max_format": 121}}, f)
+        json.dump({"pack": {"description": "more", "min_format": 129, "max_format": 129}}, f)
     for name in MORE_DIMENSIONS:
         with open(os.path.join(root, "data", "more", "dimension", name.removeprefix("more:") + ".json"), "w") as f:
             json.dump({"type": "minecraft:overworld", "generator": {"type": "minecraft:flat", "settings": {
@@ -11026,7 +11026,8 @@ def command_tree_and_operators(srv: Server):
         a.commands["children"].keys()
     lst = a.commands["children"]["list"]
     assert lst["executable"] and not lst["restricted"] and list(lst["children"]) == ["uuids"] and lst["children"]["uuids"]["executable"]
-    assert a.commands["children"]["help"]["children"]["command"]["properties"] == {"type": "greedy"}
+    command = a.commands["children"]["help"]["children"]["command"]
+    assert (command["parser"], command["properties"]) == ("kGreedyString", {}), command
     # What is not in the tree is not a command, for this player.
     line = "setblock 8 -60 12 stone"
     got = run_command(a, line)
@@ -12926,7 +12927,7 @@ def time_of_day(srv: Server):
     assert list(tree) == ["set", "add", "pause", "resume", "rate", "query", "of"], list(tree)
     assert list(tree["set"]["children"]) == ["time", "timemarker"] and list(tree["query"]["children"]) == ["time", "timeline", "gametime"]
     assert tree["set"]["children"]["time"]["properties"] == {"min": 0}
-    assert tree["add"]["children"]["time"]["properties"] == {"min": -2147483648}
+    assert tree["add"]["children"]["time"]["properties"] == {}      # (TimeArgument.unboundedTime)
     assert tree["set"]["children"]["timemarker"]["suggestions"] == "minecraft:ask_server"
     assert tree["query"]["children"]["timeline"]["suggestions"] == "minecraft:ask_server"
     clock = tree["of"]["children"]["clock"]
@@ -21063,10 +21064,11 @@ def numbers_in_a_tag(srv: Server):
     def told(tag: str, *paths: str) -> list:
         return [_entity_tag(a, f"@e[tag={tag},limit=1]", path) for path in paths]
 
-    # ---- getBooleanOr: of -0.5 the byte is that of -1, of a half that of 0 - and that of 256 is 0 as well; that of the least int, too.
+    # ---- getBooleanOr: of -0.5 the byte is that of -1, of a half that of 0 - and that of 256 is 0 as well. A fraction is the nearest that
+    # a byte holds (DoubleTag.byteValue: "SignedBytes.saturatedCast((long) Math.floor(value))"): not nought, of the furthest.
     HORNS = ("HasLeftHorn", "HasRightHorn", "IsScreamingGoat")
     for tag, given, want in (("half", ("-0.5d", "0.5d", "256"), ["1b", "0b", "0b"]),
-                             ("far", ("-1e300d", "1e300d", "4294967297L"), ["0b", "1b", "1b"])):
+                             ("far", ("-1e300d", "1e300d", "4294967297L"), ["1b", "1b", "1b"])):
         run_command(a, "summon goat %r %r %r {NoAI:1b,Tags:[%s],%s}" % (
             x + 4, y, z, tag, ",".join(f"{key}:{value}" for key, value in zip(HORNS, given))))
         assert told(tag, *HORNS) == want, (tag, told(tag, *HORNS))
@@ -21218,8 +21220,7 @@ def an_items_shorts_are_kept():
 @test()
 def a_blocks_counters_are_any_int(srv: Server):
     """What counts in a block entity is an int, a tag may say any, and Java's go on from the other end where C++'s are undefined.
-    Java's cast of a fraction stops at an int's ends, and Mth.clamp - "Math.min(Math.max(value, min), max)" - gives the upper end
-    where that is the lesser. The numbers are the jar's ticks, worked out by hand."""
+    Java's cast of a fraction stops at an int's ends, and what cools has no end under nought (Math.max(0, total): 26.4). The numbers are the jar's ticks, worked out by hand."""
     a = wet_start(srv)
     y = -60
     lit = "lit_time_remaining:1000,lit_total_time:1000"
@@ -21242,17 +21243,17 @@ def a_blocks_counters_are_any_int(srv: Server):
         # ...done, and the next takes "(int) Math.ceil((float) 200 / speedMultiplier)";
         ((8, y, 12), "furnace{%s,speed_multiplier:1e-30f,cooking_time_spent:199,cooking_total_time:200,%s}" % (lit, stones),
          {"cooking_time_spent": "0", "cooking_total_time": "2147483647", "Items[{Slot:2b}].id": '"minecraft:stone"'}),
-        # ...and with nothing in it "Mth.clamp(cookingTimer - 2, 0, cookingTotalTime)".
-        ((10, y, 12), "furnace{cooking_time_spent:10,cooking_total_time:-5}", {"cooking_time_spent": "-5"}),
+        # ...and with nothing in it "Math.clamp(cookingTimer - 2, 0, Math.max(0, cookingTotalTime))".
+        ((10, y, 12), "furnace{cooking_time_spent:10,cooking_total_time:-5}", {"cooking_time_spent": "0"}),
         # BrewingStandBlockEntity.serverTick: "(int) Math.ceil(400.0f / speedMultiplier)"
         ((12, y, 12), 'brewing_stand{Fuel:1,speed_multiplier:1e-30f,Items:[%s,{Slot:3b,id:"minecraft:nether_wart",count:1}]}' % bottle,
          {"BrewTime": "2147483647", "total_brew_time": "2147483647", "Fuel": "0"}),
         # CampfireBlockEntity.cookTick: "cookingProgress[slot]++", of one that goes on and of one that is done at once;
         ((4, y, 15), "campfire{%s,CookingTimes:[I;2147483647,5,0,0],CookingTotalTimes:[I;600,-2147483648,0,0]}" % beef(0, 1),
          {"CookingTimes": "[I; -2147483648, 6, 0, 0]", "Items[0].Slot": "0b"}),
-        # ...cooldownTick, of one that is out: the furnace's clamp.
+        # ...cooldownTick, of one that is out: as the furnace's.
         ((6, y, 15), "campfire[lit=false]{%s,CookingTimes:[I;10,0,0,0],CookingTotalTimes:[I;-5,0,0,0]}" % beef(0),
-         {"CookingTimes": "[I; -5, 0, 0, 0]"}),
+         {"CookingTimes": "[I; 0, 0, 0, 0]"}),
         # CrafterBlockEntity.serverTick: "int craftingTicksRemaining = entity.craftingTicksRemaining - 1; if (craftingTicksRemaining < 0)
         # return" - of the least int, of one that is below nought and stays, of one that is more than a byte;
         ((16, y, 12), "crafter{crafting_ticks_remaining:-2147483648}", {"crafting_ticks_remaining": "2147483647"}),
@@ -21894,7 +21895,11 @@ def a_treasure_map_leads_to_the_treasure():
         c.send("set_carried_item", struct.pack(">h", 0))
         collect(c, ticks=3)
         held = bytes(m["colors"])
-        # A second chest of the kind: the same treasure (these maps pass over none), on a map of its own.
+        # A second chest of the kind: the same treasure (these maps pass over none), on a map of its own. A chunk that is here says
+        # itself what it is of (Level.getBiome): the one she stands in has been made an ocean, at the height the sea has.
+        cx, cz = x >> 4, z >> 4
+        srv.console(f"fillbiome {cx * 16} 63 {cz * 16} {cx * 16 + 15} 63 {cz * 16 + 15} minecraft:ocean")
+        srv.typed()
         other = (x, y + 2, z - 1)
         srv.console('setblock %d %d %d chest{LootTable:"minecraft:chests/shipwreck_map",LootTableSeed:6L}' % other)
         srv.typed()
@@ -21906,7 +21911,12 @@ def a_treasure_map_leads_to_the_treasure():
                 break
         again = [s for s in c.window["slots"][:27] if s and s[0] == I["kBuriedTreasureMap"]]
         assert len(again) == 1 and again[0][2]["kMapId"] == 1 and again[0][2]["kMapDecorations"] == components["kMapDecorations"], again
+        menu_click(c, c.window["slots"].index(again[0]), 0, QUICK_MOVE)
+        collect(c, ticks=2)
         close_window(c)
+        collect(c, ticks=12)
+        other_way = [((i % 128 - 64) * 2 - 192, (i // 128 - 64) * 2 + 64) for i, (one, two) in enumerate(zip(before, c.maps[1]["colors"])) if one != two]
+        assert other_way and all(cx * 16 - 2 <= px <= cx * 16 + 17 and cz * 16 - 2 <= pz <= cz * 16 + 17 for px, pz in other_way), other_way
 
         # The server stops and starts: the world knows how many maps it has, and the map shows what it showed.
         assert srv.stop() == 0, srv.read_log()
@@ -30305,7 +30315,8 @@ def who_builds_past_the_world_is_told_how_far_one_may(srv: Server):
     put((stack[0], high - 1, stack[2]), "stone")
     put(stack, "scaffolding")
     for item, count, builds in (("kStick", 1, False), ("kBucket", 1, False), ("kWaterBucket", 1, True), ("kPowderSnowBucket", 1, True),
-                                ("kStone", 64, True), ("kFlintAndSteel", 1, True), ("kFireCharge", 1, True)):     # (what lights a fire, since 26.4)
+                                ("kFlintAndSteel", 1, True), ("kFireCharge", 1, True),      # (what lights a fire, since 26.4)
+                                ("kStone", 64, True)):
         hold(0, item, count)
         said, got = click_on(top)
         assert said == ([HIGH, HIGH] if builds else []), (item, said)
@@ -37475,8 +37486,10 @@ def a_step_is_heard_on_the_block_below(srv: Server):
     assert [s[:2] + s[3:] for s in a.step_sounds[mark:]] == [said[2]], a.step_sounds[mark:]
     (rung,) = chimes()
     assert rung[1] == 5 and rung[2] == a.step_sounds[mark][2] and abs(rung[3] - 0.184) < 1e-6 and 0.5 <= rung[4] <= 0.584 + 1e-6, rung
-    # (Entity.move: the fall it ended first - the thud, the block's, and what they did to it - and the step behind that.)
-    assert len(a.sounds) > 1 and a.sounds[-1] == rung, a.sounds
+    # (Entity.move is the step; the fall it ended is counted behind that, with what the blocks do - applyEffectsFromBlocks -: the
+    # thud, the block's, and what they did to it.)
+    assert [s[0] for s in a.sounds[a.sounds.index(rung):]] == [mc.SOUND[s] for s in (
+        "kBlockAmethystBlockChime", "kEntityHostileBigFall", "kBlockAmethystBlockFall", "kEntityCreeperHurt")], a.sounds
 
 
 @test()

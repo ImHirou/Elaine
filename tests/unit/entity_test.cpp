@@ -1164,6 +1164,71 @@ TEST(Tracker, WhoComesIntoALevelIsShownThereAndThen) {
     w.tracker.set_pending_chunks(nullptr);
 }
 
+// The two halves of a tick (ChunkMap.tick; and ChunkMap.sendEntityChanges, behind the entities' own ticks): who sees whom is
+// looked at ahead of what the entities do, and what they did is told behind it, in the same tick - with who was made by it shown
+// first.
+TEST(Tracker, WhatIsDoneBetweenTheLookAndTheTellingIsToldInThatTick) {
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    const u32 pig = w.add(et::kPig, 4.5, 64, 0.5);
+    w.ticks(4);
+    take(w.client(a).log);
+    u32 told = 0;
+    const auto hear = [&] {
+        w.client(a).feed(*w.bufs[a]);
+        w.client(a).tick();
+    };
+    for (int i = 0; i < 12; ++i) {
+        w.tracker.look(w.outs.data());
+        w.move(pig, w.store.x[pig] + 0.25, 64, 0.5);
+        w.tracker.show_new(w.outs.data());
+        w.tracker.tell(w.outs.data());
+        hear();
+        for (const std::string& what : take(w.client(a).log)) {
+            EXPECT_EQ(what, "pos " + std::to_string(w.store.net_id(pig)));
+            EXPECT_EQ(w.view(a, pig).base[0], w.store.x[pig]) << "where it was a tick ago";
+            ++told;
+        }
+    }
+    EXPECT_EQ(told, 4u);  // (every third tick)
+
+    // Made behind the look, and moved before it is told of: it is added first, and once; what it says of itself comes behind
+    // that.
+    w.tracker.look(w.outs.data());
+    hear();
+    EXPECT_EQ(take(w.client(a).log), Log{});
+    const u32 cow = w.add(et::kCow, 6.5, 64, 0.5);
+    w.move(cow, 6.75, 64, 0.5);
+    EXPECT_FALSE(w.tracker.sees(a, cow));
+    w.tracker.show_new(w.outs.data());
+    EXPECT_TRUE(w.tracker.sees(a, cow));
+    hear();
+    const std::string id = std::to_string(w.store.net_id(cow));
+    Log shown = take(w.client(a).log);
+    ASSERT_GE(shown.size(), 3u);
+    EXPECT_EQ(shown[0], "bundle");
+    EXPECT_EQ(shown[1], "add " + id);
+    EXPECT_EQ(shown.back(), "bundle");
+    w.tracker.tell(w.outs.data());
+    hear();
+    EXPECT_EQ(w.view(a, cow).base[0], 6.75);
+    take(w.client(a).log);
+    // Nobody is shown it a second time: not by the next look, nor by who is made next.
+    for (int i = 0; i < 4; ++i) {
+        w.tracker.look(w.outs.data());
+        w.tracker.show_new(w.outs.data());
+        w.tracker.tell(w.outs.data());
+        hear();
+        for (const std::string& what : take(w.client(a).log)) EXPECT_NE(what, "add " + id);
+    }
+    // And one that is made and gone before anybody was told is nobody's: whoever took its row is not taken for it.
+    const u32 gone = w.add(et::kPig, 8.5, 64, 0.5);
+    w.remove(gone);
+    w.tracker.show_new(w.outs.data());
+    hear();
+    EXPECT_EQ(take(w.client(a).log), Log{});
+}
+
 TEST(Tracker, OnlyWhatMovedIsLookedAtAgain) {
     // Vanilla re-evaluates a pair when the player sends a movement packet or the entity changes
     // section - not when a mob shuffles inside its section.

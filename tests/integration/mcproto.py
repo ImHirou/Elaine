@@ -314,13 +314,6 @@ class Reader:
     def long_array(self) -> list[int]: return [self.u64() for _ in range(self.varint())]
     def remaining(self) -> int: return len(self.d) - self.i
 
-    def nbt_text(self) -> str:
-        """A text component sent as a nameless TAG_String."""
-        tag = self.u8()
-        assert tag == 8, f"expected TAG_String, got tag {tag}"
-        n = struct.unpack(">H", self.take(2))[0]
-        return self.take(n).decode()
-
     def nbt(self):
         """One nameless tag (NbtIo.readAnyTag) as a Python value; None for TAG_End."""
         t = self.u8()
@@ -1178,12 +1171,12 @@ class Client:
         elif name in MOVES and len(payload) != MOVES[name] or name == "accept_teleportation" and len(payload) < 33:
             pass
         elif name in MOVES:
-            if payload[-1] & 1 and self.feet:
-                x, y, z = self.feet            # (as wide as it stands: 0.6f)
+            place = struct.unpack(">ddd", payload[:24]) if name in PLACES else self.feet
+            if payload[-1] & 1 and place and all(abs(v) < 3.2e7 for v in place):
+                x, y, z = place                # (26.4: the server has moved it before it looks - and as wide as it stands: 0.6f)
                 for px in (x - 0.30000001192092896, x + 0.30000001192092896):
                     for pz in (z - 0.30000001192092896, z + 0.30000001192092896):
                         self._under[(int(px // 1), int((y - 9.999999747378752e-06) // 1), int(pz // 1))] = self._pings
-            place = struct.unpack(">ddd", payload[:24]) if name in PLACES else self.feet
             too_far = self._too_far(place) if name in PLACES else ""
             assert not too_far, too_far
             self._moves += 1
@@ -2090,9 +2083,9 @@ class Client:
         if options & COMPRESSION:
             self.threshold = threshold
 
-    def configure(self, view_distance: int = 10, known_packs: list | None = None, chat: int = 0) -> dict:
+    def configure(self, view_distance: int = 10, known_packs: list | None = None, chat: int = 0, introduced: bool = False) -> dict:
         """Run the configuration phase. Returns what the server sent. `chat`: ChatVisiblity - 0
-        everything, 1 system messages only, 2 nothing."""
+        everything, 1 system messages only, 2 nothing. `introduced`: this client has said already what it is and how it is set up."""
         cfg: dict = {"registries": {}, "values": {}, "tags": None}
         r = self.expect("custom_payload")
         assert r.str() == "minecraft:brand"
@@ -2106,10 +2099,11 @@ class Client:
         r.done()
 
         # (ClientHandshakePacketListenerImpl.handleLoginFinished: what it is, which mods it has - none -, how it is set up.)
-        self.send("custom_payload", mc_str("minecraft:brand") + mc_str("vanilla"))
-        self.send("custom_payload", mc_str("minecraft:mod_list") + varint(0))
-        self.send("client_information", mc_str("en_us") + struct.pack(">b", view_distance) + varint(chat) + b"\x01" +
-                  b"\x7f" + varint(1) + b"\x00\x01" + varint(0))
+        if not introduced:
+            self.send("custom_payload", mc_str("minecraft:brand") + mc_str("vanilla"))
+            self.send("custom_payload", mc_str("minecraft:mod_list") + varint(0))
+            self.send("client_information", mc_str("en_us") + struct.pack(">b", view_distance) + varint(chat) + b"\x01" +
+                      b"\x7f" + varint(1) + b"\x00\x01" + varint(0))
         packs = cfg["known_packs"] if known_packs is None else known_packs
         self.send("select_known_packs", varint(len(packs)) + b"".join(mc_str(a) + mc_str(b) + mc_str(c) for a, b, c in packs))
 
@@ -2125,8 +2119,8 @@ class Client:
             elif got == "finish_configuration":
                 r.done()
                 break
-            elif got == "disconnect":
-                raise ConnectionRefusedError(r.nbt_text())
+            elif got == "disconnect":       # (words of the server's own are a string, a key of the language file is a compound)
+                raise ConnectionRefusedError(r.nbt())
             else:
                 raise AssertionError(f"unexpected configuration packet {got}")
         self.send("finish_configuration")
@@ -3146,10 +3140,17 @@ def java_round(v: float) -> int:
 
 
 def pack_degrees(angle: float) -> int:
-    """Mth.packDegrees as a signed byte. Float arithmetic, as the server must do it."""
+    """Mth.packDegrees as a signed byte. Float arithmetic, as the server must do it: what is beyond a float is infinite, what is
+    beyond an int its end, and of what is no number it is nought."""
     import math
-    f32 = lambda v: struct.unpack(">f", struct.pack(">f", v))[0]  # noqa: E731
-    b = math.floor(f32(f32(f32(angle) * 256.0) / 360.0)) & 0xFF
+
+    def f32(v: float) -> float:
+        try:
+            return struct.unpack(">f", struct.pack(">f", v))[0]
+        except OverflowError:
+            return math.copysign(math.inf, v)
+    turns = f32(f32(f32(angle) * 256.0) / 360.0)
+    b = (0 if math.isnan(turns) else math.floor(max(-2.0 ** 31, min(turns, 2.0 ** 31 - 1)))) & 0xFF
     return b - 256 if b >= 128 else b
 
 

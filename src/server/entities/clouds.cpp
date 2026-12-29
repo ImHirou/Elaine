@@ -41,7 +41,7 @@ constexpr i32 kBetweenApplications = 5;                     // TIME_BETWEEN_APPL
 constexpr u32 kEventFireballSplash = 2006;                  // LevelEvent.PARTICLES_DRAGON_FIREBALL_SPLASH
 constexpr double kFireballRange = 4.0;                      // DragonFireball.SPLASH_RANGE
 
-// setRadius: "Mth.clamp(radius, 0.0f, 32.0f)" - of what is no number: nought.
+// setRadius: "Math.clamp(radius, 0.0f, 32.0f)" - of what is no number: nought.
 float held_radius(float radius) { return radius > 0.0f ? std::min(radius, kMaxRadius) : 0.0f; }
 
 }  // namespace

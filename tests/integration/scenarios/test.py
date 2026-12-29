@@ -742,7 +742,8 @@ def test_runs_again_and_beside_one_another():
         assert said_one(a, "test clearthese") == failure(tr("commands.test.clear.error.no_tests"))
         _test_says(a, "test run my:passes 1 false 1 2", "commands.test.summary.all_required_passed")
         assert said_one(a, "execute if block 9 -58 12 test_block[mode=start]") == tr("commands.execute.conditional.pass")
-        assert "0-3. Got value 4" in str(said_one(a, "test run my:passes 1 false 4"))
+        line = "test run my:passes 1 false 4"
+        assert run_command(a, line)["said"] == [failure(tr("argument.integer.big", 3, 4)), here(line, 27)]
 
 
 @test()

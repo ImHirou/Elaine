@@ -51,7 +51,7 @@ def commands264_functions_are_held_to_what_there_is():
     names those of its own pack is. Of a macro that is found out when it is filled in: behind all its lines, and with a word of its own."""
     with _PacksWorld() as w:
         _packs_write(w.path, "p", {
-            "e/advancement/mine.json": {"criteria": {"a": {"trigger": "minecraft:impossible"}}},
+            "e/advancement/mine.json": json.dumps({"criteria": {"a": {"trigger": "minecraft:impossible"}}}),
             "e/function/own.mcfunction": ["advancement grant @s only e:mine"],
             "e/function/none.mcfunction": ["advancement grant @s only e:none"],
             "e/function/recipe.mcfunction": ["recipe give @s e:none"],
@@ -61,10 +61,11 @@ def commands264_functions_are_held_to_what_there_is():
             "e/function/both.mcfunction": ["$loot give @s loot minecraft:blocks/$(what)", "$nonsense $(what)"]})
         srv = w.start()
         a = _packs_op(srv)
-        assert suggestions(a, "/function e:")[2] == ["e:both", "e:fills", "e:long", "e:own"], suggestions(a, "/function e:")
         log = srv.read_log()
+        assert suggestions(a, "/function e:")[2] == ["e:both", "e:fills", "e:long", "e:own"], log
         assert "Failed to load function e:none" in log and "Failed to load function e:recipe" in log and "Failed to load function e:loot" in log, log
-        assert "commands.advancement.grant.one.to.one.success" in str(run_command(a, "function e:own")["said"])
+        run_command(a, "function e:own")        # (its lines say nothing)
+        assert said_one(a, "execute if entity @s[advancements={e:mine=true}]").get("translate") == "commands.execute.conditional.pass_count"
         assert "instantiationFailure" not in str(run_command(a, "function e:fills {what:'stone'}")["said"])
         wrong = str(run_command(a, "function e:fills {what:'coal_ore'}")["said"])
         lacks = " at {minecraft:blocks/coal_ore@minecraft:loot_table}.pools[0].entries[0].children[1].modifier.functions[0]: " \
@@ -125,8 +126,9 @@ def commands264_two_of_them_go_over_the_ground(srv: Server):
     line = "forceload query ^ 32"
     assert run_command(a, line)["said"] == [failure(tr("argument.pos.mixed")), here(line, 16)]
     run_command(a, "forceload remove all")
-    line = "time set 100000d"
-    assert run_command(a, line)["said"] == [failure(tr("argument.time.tick_count_too_high", 2147483647, 2400000000)), here(line, 16)]
+    line = "time add 100000d"           # (`time set` takes that for the name of a marker)
+    got = run_command(a, line)["said"]
+    assert got == [failure(tr("argument.time.tick_count_too_high", 2147483647, 2400000000)), here(line, 16)], got
     assert 16777217 in said_one(a, "time set 16777217")["with"]         # (no float has it)
 
 
@@ -137,7 +139,7 @@ def commands264_a_turned_mob_stays_so_for_a_tick(srv: Server):
     a = _c264_op(srv)
     x, y, z = (int(v) for v in SPAWN)
     run_command(a, f"summon pig {x + 2} {y} {z} {{{NO_SPEED}}}")
-    bowed = lambda: said_one(a, "execute if entity @e[type=pig,x_rotation=44..46]", ticks=1)["translate"] == "commands.execute.conditional.pass_count"
+    bowed = lambda: said_one(a, "execute if entity @e[type=pig,x_rotation=44..46]", ticks=1).get("translate") == "commands.execute.conditional.pass_count"
     run_command(a, "tick freeze")
     run_command(a, "rotate @e[type=pig,limit=1] 90 45")
     assert bowed()

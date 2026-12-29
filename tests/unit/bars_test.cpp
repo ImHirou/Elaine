@@ -79,12 +79,13 @@ TEST(CustomBars, HowFullOneIs) {
     EXPECT_EQ(full(33, 100), 33.0f / 100.0f);
     EXPECT_EQ(full(INT32_MAX, 100), 1.0f);
     EXPECT_EQ(full(INT32_MAX, INT32_MAX), 1.0f);
-    // What no command writes and a file may say: Java's floats divide by nought, and Mth.clamp hands a NaN back.
+    // What no command writes and a file may say: Java's floats divide by nought, and Math.clamp hands a NaN back.
     EXPECT_EQ(full(-5, 100), 0.0f);
     EXPECT_EQ(full(INT32_MIN, INT32_MIN), 1.0f);
     EXPECT_EQ(full(1, 0), 1.0f);
     EXPECT_EQ(full(-1, 0), 0.0f);
     EXPECT_TRUE(std::isnan(full(0, 0)));
+    EXPECT_FALSE(std::signbit(full(0, -5)));  // (a -0.0 divided, and a nought held)
 }
 
 // CustomBossEvent.Packed.CODEC, written out by hand.

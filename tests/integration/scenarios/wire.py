@@ -46,7 +46,7 @@ def an_explosion_throws_nobody_that_sits_on_something(srv: Server):
     _sneak(b, False, a)
     assert b.rides() is None
     run_command(a, "tp Bob 8.5 -60 4.5")
-    settle(b)
+    collect(b, teleports=[])
     run_command(a, f"tp @e[type=oak_boat] 14.3 {AFLOAT} 8.5")
     settle(b)
     assert blast(16.3, -59.2, 8.5) == ([], None)
@@ -56,7 +56,7 @@ def an_explosion_throws_nobody_that_sits_on_something(srv: Server):
 
     # ---- on his own feet he is thrown, by as much as he is told.
     run_command(a, "tp Bob 20.5 -60 4.5")
-    settle(b)
+    collect(b, teleports=[])
     ((thrown, by),), own = blast(21.6, -59.2, 4.5)
     assert thrown == b.entity_id and own == by and by[0] < -0.05, (thrown, by, own)
 
