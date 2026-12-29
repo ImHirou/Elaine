@@ -650,7 +650,8 @@ void Game::tell_of_hit(u32 slot, const DamageSource& source, float original, flo
     const bool blocked = kept.has_value();
     if (row < np) {
         Criteria::entity_hurt_player(*this, row, source, original, damage, blocked);
-        if (blocked && *kept > 0.0f && *kept < kMostCounted) award_stat(row, stat::gen::kDamageBlockedByShield, tenths(*kept));
+        // (Nought of a snowball, too: an objective of it has a score of this player from then on.)
+        if (blocked && *kept < kMostCounted) award_stat(row, stat::gen::kDamageBlockedByShield, tenths(*kept));
     }
     if (const u32 by = player_behind_hit(source); UNLIKELY(by != kNone))
         Criteria::player_hurt_entity(*this, by, row, source, original, damage, blocked);
