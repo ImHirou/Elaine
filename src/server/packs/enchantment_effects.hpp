@@ -197,6 +197,10 @@ struct EnchantmentDoes {
 struct EnchantmentEffects {
     u32 components = 0;                                       // the hooks that ask here
     std::vector<std::shared_ptr<const EnchantmentDoes>> all;  // by number; null: it does nothing
+    // What a block does where the sulfur cube goes that has it in it (SulfurCubeArchetype.locationBasedEffects, as
+    // `location_changed` of level one), by the number of its archetype; null: nothing. Empty where no pack says anything of one:
+    // then the program's rows (gen::mobs::sulfur_cube::kPlaces) know it all.
+    std::vector<std::shared_ptr<const EnchantmentDoes>> cubes;
     // The functions that run_function names, each once: a game looks them up when it takes a library over, and no hit asks for a
     // name. They are the same for as long as the server runs.
     std::vector<std::string> functions;

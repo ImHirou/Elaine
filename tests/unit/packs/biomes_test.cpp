@@ -326,7 +326,7 @@ TEST_F(PackBiomes, WhatIsWrongIsNamed) {
            "Failed to get element x:none from registry minecraft:worldgen/placed_feature");
     expect(biome_of("", "[]", "[\"#x:none\"]"), "Missing tag: 'x:none' in 'minecraft:worldgen/placed_feature'");
     expect(biome_of("", "[]", "{}"), "features: Not a json array");
-    expect(biome_of("", "[]", "[]", ",\"temperature_modifier\":\"warm\""), "Unknown element name:warm");
+    expect(biome_of("", "[]", "[]", ",\"temperature_modifier\":\"warm\""), "Unknown element name: warm");
     expect(biome_of("\"visual/none\":1"), "minecraft:environment_attribute]: minecraft:visual/none");
     expect(biome_of("\"gameplay/fast_lava\":true"),
            "The following attributes cannot be positional: [minecraft:gameplay/fast_lava]");

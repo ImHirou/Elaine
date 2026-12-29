@@ -59,6 +59,9 @@
 #define PROTO_GEN_GAME_EVENTS_HPP \
     "proto/gen/v778/game_events.hpp"  // how far each game event is told, and what muffles it (server/game_events.cpp,
                                       // vibrations.cpp)
+#define PROTO_GEN_BLOCK_SOUNDS_HPP "proto/gen/v778/block_sounds.hpp"  // what a block sounds like (through world/block_sounds.hpp)
+#define PROTO_GEN_DISPENSE_HPP \
+    "proto/gen/v778/dispense.hpp"  // what a dispenser does with an item (through server/redstone/dispense.hpp)
 #define PROTO_GEN_LEASHES_HPP \
     "proto/gen/v778/leashes.hpp"  // who can be put on a lead, and how it is led (server/entities/leashes.cpp)
 #define PROTO_GEN_POI_HPP \

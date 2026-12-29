@@ -656,7 +656,7 @@ bool RecipeReader::custom(Record& in, Draft& d, u8 kind) {
         yyjson_obj_iter each = yyjson_obj_iter_with(shapes);
         while (yyjson_val* const name = yyjson_obj_iter_next(&each)) {
             const auto shape = static_cast<u32>(std::ranges::find(kShapes, text_of(name)) - std::begin(kShapes));
-            if (shape == std::size(kShapes)) return in.no("Unknown element name:" + std::string(text_of(name)) + " (shapes)");
+            if (shape == std::size(kShapes)) return in.no("Unknown element name: " + std::string(text_of(name)) + " (shapes)");
             yyjson_val* const its = member(shapes, kShapes[shape]);
             if (seen >> shape & 1 || !its) continue;  // (a name twice is where it stood first, and says what it said last)
             seen |= 1u << shape;

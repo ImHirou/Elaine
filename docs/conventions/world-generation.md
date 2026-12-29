@@ -43,6 +43,15 @@ same from run to run, user cycles up to 1.8 times as many where somebody else ha
 What reaches from one chunk into another - features - is done in `ChunkGenerator::decorate`, an area of sixteen chunks a
 task, in the order of `world/gen_pipeline.hpp`; a change there is held to `tests/unit/gen_pipeline_test.cpp` (the same
 chunks the long way, by any order of requests, with what is kept thrown away at random).
+**A biome is a block's** (`LevelChunkSection.biomes`, 16 x 16 x 16; before 26.4 it was a cell's of four blocks). The climate is asked for cells, a
+chunk's and a ring around it (`BiomeGrid`), and what they make of the chunk's blocks is worked out once (`upscale_biomes`: each block has the biome
+of the nearest of the eight corners around it, which the seed moves - `CachedChunkBiomeResolver`). From then on **nobody asks for a cell**: a feature
+reads `Region::biome`, a generator `GenChunk::biome_at`, the game `Game::biome_at`. A section of one biome is one number (`Chunk::biome_of`), one of
+several a palette and packed places in it (`world::BiomeSection`, made by `pack_biomes` and by nothing else; `Dimension::put_biomes` where a chunk
+that is there gets others). Who has the climate and no blocks asks for the cell of one: `zoom_cell_of_chunk` in generation (a structure's
+mobs, a carver's top), `zoom_cell` of a place whose chunk is not there (`getUncachedBiome`: a map's shores, `Game::biome_at`). The two are not one: the
+former adds the squares as x, y, z, the latter as z, y, x, and the last bit of a distance decides which of two corners is nearer.
+
 **What can grow**: a data pack brings rows of nearly every table (`docs/data-packs-design.md`, 4), so these are reached by a base (`base::Rows`, `docs/conventions/data-packs.md`, "By a base"): read as an array is,
 with `std::size` for how many there are - the constants beside them (`kStructureCount`, `noise::kCount`, `preset::kCount`) are the jar's own, for a `static_assert` and for what is a constant of the program, as `jar::kPresets` is. What stays a constant is what
 goes by a block or a state, and what only the code names (`WORLDGEN` in `tools/mcgen/gen_live.py`). **A new table is entered there with the change that brings it**, or no pack can have a row of it. A loop that writes blocks takes the base ahead of it (`const auto rows = wg::kX;`): the compiler cannot

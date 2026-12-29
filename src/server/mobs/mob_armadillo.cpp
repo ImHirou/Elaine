@@ -58,8 +58,7 @@ void Game::set_armadillo_state(u32 row, u32 state) {
 // Armadillo.canStayRolledUp: "!isPanicking() && !isInLiquid() && !isLeashed() && !isPassenger() && !isVehicle()"
 bool Game::armadillo_can_stay_rolled_up(u32 row) const {
     const phys::Body& body = movers_[ents_.slot[row]].body;
-    return !panicking(row) && !body.in_water && !(!body.first_tick && body.lava_height > 0) && !leashed(row) &&
-           !ents_.mounted(row);
+    return !panicking(row) && !body.in_water && !phys::is_in_lava(body) && !leashed(row) && !ents_.mounted(row);
 }
 
 // Armadillo.rollUp: it stops where it is (Mob.stopInPlace), its love is over, and it begins to roll.

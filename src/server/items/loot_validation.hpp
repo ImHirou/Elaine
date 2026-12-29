@@ -16,6 +16,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "base/types.hpp"
 #include "server/items/item_modifier.hpp"
@@ -38,14 +39,20 @@ u32 allowed(std::string_view context);
 
 class LootValidation {
   public:
-    // `allowed`: the keys there are. `packs`: whose names it may name, beside the jar's (null: none).
-    LootValidation(u32 allowed, const packs::Library* packs) : allowed_(allowed), packs_(packs) {}
+    // `allowed`: the keys there are. `packs`: whose names it may name, beside the jar's (null: none). `most`: how much is looked
+    // at. (What is named is looked at once, however many of those that are handed to one of these name it: so all tables of a
+    // pack that are of one type are gone through in the time of what they are - loot_problems.)
+    LootValidation(u32 allowed, const packs::Library* packs, i64 most = kWorkOfALine)
+        : allowed_(allowed), packs_(packs), left_(most) {}
 
     void operator()(const LootTable& t);
     void operator()(const LootCondition& c);
     void operator()(const ItemModifier& f);
     void operator()(const LootNumber& n);
     void operator()(const SlotSource& s);
+
+    // Validatable.validateIfConditionCanPass, of one that may be left out: looked at, and whether anything can make it true.
+    bool can_pass(const std::vector<LootCondition>& c);
 
     bool good() const { return why_.empty(); }
     const std::string& why() const { return why_; }  // the first thing that is wrong, in words of our own
@@ -54,7 +61,6 @@ class LootValidation {
     // Boolean: what a condition is whoever asks, in this context.
     enum class Always : u8 { kUnknown, kTrue, kFalse };
     Always always(const LootCondition& c);
-    bool can_pass(const std::vector<LootCondition>& c);  // validateIfConditionCanPass, of one that may be left out
 
     void operator()(const LootEntry& e);
     void operator()(const LootRange& r);
@@ -70,7 +76,7 @@ class LootValidation {
     const packs::Library* packs_;
     std::string why_;
     u32 names_ = 0;            // how many names deep: as far as anything follows them (LootContext::kMostNames)
-    i64 left_ = kWorkOfALine;  // (a pack's files name one another as often as they like: vanilla goes on for as long as it takes)
+    i64 left_;                 // (a pack's files name one another as often as they like: vanilla goes on for as long as it takes)
     std::unordered_set<const void*> seen_;
     std::unordered_map<const LootCondition*, Always> known_;  // of those that are named
 };

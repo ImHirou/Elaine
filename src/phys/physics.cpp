@@ -710,13 +710,16 @@ struct FluidEffects {
     // Whether anything is asked what breaks a fall (Entity.onInsideBlock): something has fallen, or it is a player, who is told.
     bool falls = false;
 };
+// Entity.isOnFire (Blaze's: "isCharged()")
+ALWAYS_INLINE bool on_fire(const Body& b) { return (!b.fire_immune && b.fire_ticks > 0) || UNLIKELY(b.charged); }
 // A step's effects, in the order of InsideBlockEffectType: FREEZE, CLEAR_FREEZE, FIRE_IGNITE (with
 // the fire's hurts after it), LAVA_IGNITE (with the lava's after it), EXTINGUISH (with what powder
 // snow and a cauldron do before it).
 ALWAYS_INLINE void flush(const World& w, const Kind& k, FluidEffects& fx, Body& b) {
     if (fx.snow) {
         b.in_powder_snow = true;  // setIsInPowderSnow(true); the tick of frost is its keeper's to count
-        if (b.freezes != 0xFF) ++b.freezes;
+        // freezeForTicks: "if (canFreeze())", which what is on fire cannot (Entity.canFreeze: "!isOnFire()").
+        if (!on_fire(b) && b.freezes != 0xFF) ++b.freezes;
     }
     if (fx.thaw) b.ignited = true;  // (clearFreeze, whatever it is immune to)
     if (UNLIKELY(fx.fire)) {
@@ -745,7 +748,7 @@ ALWAYS_INLINE void flush(const World& w, const Kind& k, FluidEffects& fx, Body& 
     }
     // "if (e.isOnFire() && ...) level.destroyBlock(pos, false)" of each cell of snow, a cauldron's "handleEntityOnFireInside" -
     // all of a step's, before the fire is out.
-    if ((fx.snow || fx.cauldron) && !((!b.fire_immune && b.fire_ticks > 0) || UNLIKELY(b.charged))) b.melted = fx.melted;
+    if ((fx.snow || fx.cauldron) && !on_fire(b)) b.melted = fx.melted;
     fx.melted = b.melted;
     if (fx.water || fx.snow || fx.cauldron) b.fire_ticks = std::min(0, b.fire_ticks);  // Entity.clearFire
     fx.lava = 0, fx.water = fx.snow = fx.cauldron = fx.thaw = false;
@@ -1021,10 +1024,11 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
                          const double old_pos[3]) {
     // No block in the dimension does anything to an entity in or on it, and there is no fluid
     // about, nor what would break its fall? (What is left of the method then - a fire that is out is counted as out - changes
-    // nothing: nothing here counts a fire below nothing.)
+    // nothing: nothing here counts a fire below nothing.) (World::near is of one way, the last: one that its thought moved as
+    // well, and a player, whose ways its packets say, are asked by the sections, below.)
     const bool falls = UNLIKELY(b.fall_distance != 0) || UNLIKELY(k.player);
     if (LIKELY(!w.blocks.has_entity_blocks() && !w.wet) && LIKELY(!w.names_all) &&
-        LIKELY(!falls || (!k.player && !(w.near & world::Dimension::kFallBlocks))))
+        LIKELY(!falls || (!k.player && count == 1 && !(w.near & world::Dimension::kFallBlocks))))
         return;
     u32 found;
     {
@@ -1111,7 +1115,7 @@ void check_fall_damage(World& w, const Kind& k, const Motion& m, Body& b) {
     // "if (fallDistance > 0) onState.getBlock().fallOn(...)": what the block makes of the fall
     // is its keeper's to work out (what lives alone is hurt by one: Entity.causeFallDamage).
     if ((k.living || UNLIKELY(b.report_landing)) && b.fall_distance > 0) {
-        if (UNLIKELY(b.landed)) b.landed_before = b.landed_distance;  // (a cart's: AbstractMinecart.move counts twice)
+        if (UNLIKELY(b.landed)) b.landed_before = b.landed_distance;
         b.landed = true;
         const BlockXyz under = on_pos(w, m, b, 0.2f);
         b.landed_on = block_at(w, under);
@@ -1809,12 +1813,13 @@ ALWAYS_INLINE void set_rot(float rot[2], float yaw, float pitch) {
     if (std::isfinite(pitch)) rot[1] = clamp_pitch(pitch);
 }
 
-// The look along its way: BlockGetter.clip from where it is to where its velocity would take it.
-ALWAYS_INLINE void look_along(World& w, const Motion& m, const double way[3], Flight& f) {
+// The look along its way: BlockGetter.clip from where it is to where its velocity would take it. (CollisionContext.of(this): how
+// far it has fallen by now powder snow asks.)
+ALWAYS_INLINE void look_along(World& w, const Motion& m, const Body& b, const double way[3], Flight& f) {
     for (u32 a = 0; a < 3; ++a) f.from[a] = m.pos[a], f.to[a] = m.pos[a] + way[a];
     f.block = {};
     if (LIKELY(w.open)) return;  // (no block near, and no border: nothing to hit)
-    f.block = world::clip_to_border(w.blocks, f.from, f.to);
+    f.block = world::clip_to_border(w.blocks, f.from, f.to, b.fall_distance > 2.5);
     if (f.block.hit) f.to[0] = f.block.at[0], f.to[1] = f.block.at[1], f.to[2] = f.block.at[2];
 }
 
@@ -1966,7 +1971,7 @@ void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f) {
     // applyInertia: "isInWater() ? 0.8f : getAirDrag()" - in water as of its last base tick.
     const double inertia = static_cast<double>(b.in_water ? 0.8f : 0.99f);
     m.vel[0] = m.vel[0] * inertia, m.vel[1] = m.vel[1] * inertia, m.vel[2] = m.vel[2] * inertia;
-    look_along(w, m, m.vel, f);
+    look_along(w, m, b, m.vel, f);
 }
 
 void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]) {
@@ -1987,12 +1992,12 @@ void rocket_begin(World& w, Motion& m, Body& b, bool straight, Flight& f) {
         const double faster = b.horizontal_collision ? 1.0 : 1.15;
         m.vel[0] = m.vel[0] * faster + 0.0, m.vel[1] = m.vel[1] * 1.0 + 0.04, m.vel[2] = m.vel[2] * faster + 0.0;
     }
-    rocket_look(w, m, f);
+    rocket_look(w, m, b, f);
 }
 
-void rocket_look(World& w, const Motion& m, Flight& f) {
+void rocket_look(World& w, const Motion& m, const Body& b, Flight& f) {
     look_around(w, kRocket, m);
-    look_along(w, m, m.vel, f);
+    look_along(w, m, b, m.vel, f);
 }
 
 void rocket_move(World& w, Motion& m, Body& b, const double old_pos[3]) {
@@ -2028,9 +2033,9 @@ void hook_cast(Motion& m, float rot[2], const double from[3], float x_rot, float
     set_rot(rot, yaw_of(m.vel), pitch_of(m.vel));
 }
 
-void hook_look(World& w, const Motion& m, Flight& f) {
+void hook_look(World& w, const Motion& m, const Body& b, Flight& f) {
     look_around(w, kHook, m);
-    look_along(w, m, m.vel, f);
+    look_along(w, m, b, m.vel, f);
 }
 
 void hook_stops_short(Motion& m, const double at[3]) {
@@ -2079,7 +2084,7 @@ void hurting_begin(World& w, const Kind& k, Motion& m, Body& b, double power, Fl
     const double inertia = static_cast<double>(b.in_water ? k.liquid_inertia : k.inertia);
     for (u32 a = 0; a < 3; ++a) m.vel[a] = (m.vel[a] + way[a] * power) * inertia;
     look_around(w, k, m);  // (for the velocity it moves by: the power has added to it)
-    look_along(w, m, m.vel, f);
+    look_along(w, m, b, m.vel, f);
 }
 
 void hurting_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]) {
@@ -2182,7 +2187,7 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
         f.block = {};
         return ArrowTick::kFlies;
     }
-    look_along(w, m, movement, f);
+    look_along(w, m, b, movement, f);
     return ArrowTick::kFlies;
 }
 

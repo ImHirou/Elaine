@@ -234,8 +234,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
                 varint(ITEM["kArrow"]) + varint(1) + varint(1) + varint(0) + varint(C["kIntangibleProjectile"]) + mc.nbt({}))},
              {"kChargedProjectiles": [{"id": "minecraft:arrow"}, {"id": "minecraft:arrow", "components": {"minecraft:intangible_projectile": {}}}]}),
             ("data of its own", "kStick", {"kCustomData": mc.nbt(data)}, {"kCustomData": data}),
-            ("what a tooltip hides", "kStick", {"kTooltipDisplay": b"\x01" + varint(2) + varint(C["kLore"]) + varint(C["kDamage"])},
+            ("what a tooltip hides", "kStick", {"kTooltipDisplay": b"\x01\x01" + varint(2) + varint(C["kLore"]) + varint(C["kDamage"])},
              {"kTooltipDisplay": {"hide_tooltip": True, "hidden_components": ["minecraft:lore", "minecraft:damage"]}}),
+            ("a tooltip of long lines", "kStick", {"kTooltipDisplay": b"\x00\x00" + varint(0)}, {"kTooltipDisplay": {"split_lines": False}}),
+            ("a stone that a dispenser lights", "kStone", {"kDispenseBehavior": b"\x08" + struct.pack(">H", 13) + b"minecraft:tnt"}, {"kDispenseBehavior": "minecraft:tnt"}),
+            ("a stone that a dispenser keeps", "kStone", {"kDispenseBehavior": b"\x09\x0a" + struct.pack(">i", 1) + b"\x08" + struct.pack(">H", 4) + b"type"
+                                                                              + struct.pack(">H", 15) + b"minecraft:shear" + b"\x00"},
+             {"kDispenseBehavior": [{"type": "minecraft:shear"}]}),
             ("a bundle with a worn sword in it", "kBundle", {"kBundleContents": varint(1) + varint(ITEM["kDiamondSword"]) + varint(1) + worn},
              {"kBundleContents": [{"id": "minecraft:diamond_sword", "components": {"minecraft:damage": 7}}]}),
             ("a shulker box with stone in its second slot", "kShulkerBox",
@@ -253,7 +258,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
             ("a map", "kFilledMap", {"kMapId": varint(7)}, {"kMapId": 7}),
             # ---- what a stack goes by, of its own
             ("a stone that is eaten", "kStone", {
-                "kConsumable": f32(0.5) + varint(2) + varint(0) + utf8("probe:gulp") + b"\x01" + f32(8.0) + b"\x00" + varint(4) + (
+                "kConsumable": f32(0.5) + varint(2) + b"\x01" + varint(0) + utf8("probe:gulp") + b"\x01" + f32(8.0) + b"\x00" + varint(4) + (
                     varint(0) + varint(1) + varint(0) + varint(1) + varint(100) + b"\x00\x01\x01\x00" + f32(0.25)) + (
                     varint(1) + varint(2) + varint(mc.EFFECT["kPoison"])) + varint(2) + (varint(3) + f32(4.0) + b"\x00"),
                 "kFood": varint(4) + f32(2.5) + b"\x01", "kUseRemainder": varint(ITEM["kDiamondSword"]) + varint(1) + worn},
@@ -296,11 +301,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
                                   {"blocks": "minecraft:stone", "correct_for_drops": False}],
                         "default_mining_speed": mc.Float(2.0), "damage_per_block": 3, "can_destroy_blocks_in_creative": False}}),
             ("a stone that is worn", "kStone", {
-                "kEquippable": varint(6) + varint(0) + utf8("probe:clink") + b"\x00\x01" + utf8("probe:look") + b"\x01" + utf8("probe:eyes") + b"\x01" + varint(3) + varint(
-                    mc.ENTITY_TYPE["kPig"]) + varint(mc.ENTITY_TYPE["kPlayer"]) + b"\x00\x01\x01\x00\x01" + varint(1 + mc.SOUND["kEntityPigAmbient"])},
+                "kEquippable": varint(6) + b"\x01" + varint(0) + utf8("probe:clink") + b"\x00\x01" + utf8("probe:look") + b"\x01" + utf8("probe:eyes") + b"\x01" + varint(3) + varint(
+                    mc.ENTITY_TYPE["kPig"]) + varint(mc.ENTITY_TYPE["kPlayer"]) + b"\x00\x01\x01\x00\x01" + b"\x01" + varint(1 + mc.SOUND["kEntityPigAmbient"])},
              {"kEquippable": {"slot": "body", "equip_sound": {"sound_id": "probe:clink"}, "asset_id": "probe:look", "camera_overlay": "probe:eyes",
                               "allowed_entities": ["minecraft:pig", "minecraft:player"], "dispensable": False, "can_be_sheared": True,
                               "shearing_sound": "minecraft:entity.pig.ambient"}}),
+            ("a stone that is worn and eaten in silence", "kStone", {
+                "kConsumable": f32(1.6) + varint(1) + b"\x00\x01" + varint(0), "kEquippable": varint(4) + b"\x00" * 4 + b"\x01\x01\x01\x00\x00" + b"\x00"},
+             {"kConsumable": {}, "kEquippable": {"slot": "head"}}),
         ]
         said = lambda mark: [name for name, _ in b.log[mark:] if name in MENU]   # noqa: E731
         for label, item, wire, values in cases:

@@ -66,8 +66,11 @@ BlockState with_state(BlockState s, u32 state) {
 }
 
 bool pale_oak_log(BlockState s) { return world::is(s, logs::kPaleOakLogs); }
-// "...&& neighbour.getValue(AXIS) == axis". (A block of that tag that has no axis is a crash in vanilla: here it is no log.)
-bool lies_along(BlockState log, u32 axis) { return world::property_value(log, "axis") == axis; }
+// "...&& neighbour.getValueOrElse(AXIS, axis) == axis": a block of that tag that has no axis lies along any.
+bool lies_along(BlockState log, u32 axis) {
+    const u32 its = world::property_value(log, "axis");
+    return its == world::kNoId || its == axis;
+}
 
 // MultifaceBlock.hasFace, of a clump of resin: down, east, north, south, up, waterlogged, west - a face that is there is `true`.
 bool has_clump(BlockState s, const BlockInfo& resin, u32 dir) {

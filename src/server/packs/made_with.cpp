@@ -122,8 +122,9 @@ bool make_with_level_type(const Settings& s, const Resources* packs, WorldInfo& 
         if (name.empty()) return wrong("Not a valid resource location: " + std::string(text_of(key)));
         if (!there.insert(name).second) return wrong("Duplicate entry for key: '" + name + "'");
         if (name == kOverworld) {
-            // (Said here, for a pack's `dimension/` may be ahead of it, and nobody look at it until that goes. Level.isDebug is
-            // the whole world's: nothing is put there, nothing ticks, everybody watches.)
+            // (Said here, for a pack's `dimension/` may be ahead of it, and nobody look at it until that goes. Such a world
+            // begins as no other does - frozen at every start, at noon, with rules of its own and everybody looking on:
+            // MinecraftServer.setupDebugLevel -, and that is not here.)
             if (const std::string_view by = text_of(member(member(stem, "generator"), "type"));
                 full_name(by) == "minecraft:debug")
                 return wrong("This server has no world whose overworld is minecraft:debug");

@@ -82,8 +82,7 @@ u32 Game::bed_other_half(BlockState state, const BlockInfo& info) {
 // AbstractBedBlock.getStateForPlacement: the foot, the way its player looks. (That the block beyond
 // it gives way was asked before: Game::place_block.)
 BlockState Game::bed_for_placement(u32 pi, const BlockInfo& block) const {
-    return static_cast<BlockState>(block.default_state +
-                                   (horizontal_direction(ents_.yaw[pi]) - world::kNorth) * props::bed::kFacingStride);
+    return static_cast<BlockState>(block.default_state + (placer_looks(pi) - world::kNorth) * props::bed::kFacingStride);
 }
 
 // AbstractBedBlock.setPlacedBy: the head, beyond the foot (setBlockAndUpdate).

@@ -82,8 +82,9 @@ void read_loot(const Reading& r, Library& out) {
     out.loot = std::move(loot);
     std::vector<std::string> problems;
     if (!loot_problems(out, problems))
-        r.problems.wrong("loot_table", "what one of these names is not there, or comes back to it");
-    for (const std::string& problem : problems) LOG_WARN("Found loot table element validation problem in %s", problem.c_str());
+        r.problems.wrong("loot_table",
+                         "what one of these names is not there, or comes back to it, or it asks for what its type does not give");
+    for (const std::string& problem : problems) LOG_WARN("Found a validation problem in loot data: %s", problem.c_str());
 }
 
 }  // namespace server::packs

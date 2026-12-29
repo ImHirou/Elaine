@@ -396,8 +396,10 @@ def more_cases() -> list[tuple]:
     add("glider", "kGlider", b"")
     add("enchantments", "kEnchantments", varint(2) + varint(0) + varint(1) + varint(5) + varint(3), "kDiamondSword")
     add("stored enchantments", "kStoredEnchantments", varint(1) + varint(2) + varint(1), "kEnchantedBook")
-    add("tooltip display", "kTooltipDisplay", b"\x01" + varint(2) + varint(C["kLore"]) + varint(C["kDamage"]))
-    add("tooltip display: nothing hidden", "kTooltipDisplay", b"\x00" + varint(0))
+    # split_lines, hide_tooltip, what is hidden
+    add("tooltip display", "kTooltipDisplay", b"\x01\x01" + varint(2) + varint(C["kLore"]) + varint(C["kDamage"]))
+    add("tooltip display: nothing hidden", "kTooltipDisplay", b"\x01\x00" + varint(0))
+    add("tooltip display: lines as they are", "kTooltipDisplay", b"\x00\x00" + varint(0))
     add("potion", "kPotionContents", b"\x01" + varint(5) + b"\x00" + varint(0) + b"\x00", "kPotion")
     # an effect: id, then amplifier, duration, ambient, show particles, show icon, no hidden effect
     effect = varint(0) + varint(2) + varint(600) + b"\x01\x00\x01\x00"
@@ -544,7 +546,7 @@ def acting_cases() -> list[tuple]:
         return struct.pack(">f", v)
 
     no_patch = varint(0) + varint(0)
-    eat = varint(1 + mc.SOUND["kEntityGenericEat"])
+    eat, no_sound = b"\x01" + varint(1 + mc.SOUND["kEntityGenericEat"]), b"\x00"      # (a sound is there or not)
     speed, poison = varint(mc.EFFECT["kSpeed"]), varint(mc.EFFECT["kPoison"])
 
     # ---- consumable: seconds, ItemUseAnimation, sound, crumbs, ConsumeEffects
@@ -553,7 +555,7 @@ def acting_cases() -> list[tuple]:
     add("consumable: as it is by default", "kConsumable", consumable())
     add("consumable: what an apple says anyway", "kConsumable", consumable(), "kApple")
     add("consumable: all of it", "kConsumable", consumable(
-        0.5, 2, varint(0) + utf8("probe:gulp") + b"\x01" + f32(8.0), b"\x00",
+        0.5, 2, b"\x01" + varint(0) + utf8("probe:gulp") + b"\x01" + f32(8.0), b"\x00",
         varint(0) + varint(2) + speed + varint(1) + varint(100) + b"\x00\x01\x01\x00" + poison + varint(0) + varint(0xFFFFFFFF) + b"\x01\x00\x00\x00" + f32(0.25),
         varint(1) + varint(2) + poison, varint(1) + varint(3) + poison + speed, varint(1) + varint(1), varint(2),
         varint(3) + f32(16.0) + b"\x01", varint(3) + f32(4.0) + b"\x00", varint(4) + varint(1 + mc.SOUND["kEntityPigAmbient"]),
@@ -566,7 +568,8 @@ def acting_cases() -> list[tuple]:
     add("consumable: -0.0 s", "kConsumable", consumable(-0.0))
     add("consumable: NaN s", "kConsumable", consumable(float("nan")))
     add("consumable: an animation that is none", "kConsumable", consumable(1.0, 12))
-    add("consumable: a sound that is none", "kConsumable", consumable(1.0, 1, varint(4000)))
+    add("consumable: a sound there is not", "kConsumable", consumable(1.0, 1, b"\x01" + varint(4000)))
+    add("consumable: without a sound", "kConsumable", consumable(1.6, 1, no_sound))
     add("consumable: an effect of no kind", "kConsumable", consumable(1.6, 1, eat, b"\x01", varint(5)))
     add("consumable: a chance of two", "kConsumable", consumable(1.6, 1, eat, b"\x01", varint(0) + varint(0) + f32(2.0)))
     add("consumable: a leap of nought", "kConsumable", consumable(1.6, 1, eat, b"\x01", varint(3) + f32(0.0) + b"\x01"))
@@ -676,6 +679,26 @@ def acting_cases() -> list[tuple]:
             + b"\x00\x01" + varint(1) + utf8("age") + b"\x00\x01" + utf8("2") + b"\x00\x00\x00\x00")
         add(f"can {name}: nothing", f"kCan{name}", varint(0))
         add(f"can {name}: anything", f"kCan{name}", varint(1) + b"\x00\x00\x00\x00\x00")
+    # ---- dispense_behavior: a tag - the name of a list of the registry's, or a list written out
+    def tag_utf8(s: str) -> bytes:
+        return struct.pack(">H", len(s)) + s.encode()
+    drop = b"\x08" + tag_utf8("type") + tag_utf8("minecraft:drop_item") + b"\x00"
+    shot = (b"\x08" + tag_utf8("type") + tag_utf8("minecraft:shoot_projectile")
+            + b"\x09" + tag_utf8("offset") + b"\x06" + struct.pack(">i3d", 3, 0.0, 0.5, -1.0) + b"\x06" + tag_utf8("scale") + struct.pack(">d", 0.7)
+            + b"\x05" + tag_utf8("uncertainty") + f32(6.0) + b"\x05" + tag_utf8("power") + f32(1.1))
+    heard = (b"\x0a" + tag_utf8("sound") + b"\x08" + tag_utf8("sound") + tag_utf8("minecraft:entity.pig.ambient") + b"\x05" + tag_utf8("volume") + f32(1.0)
+             + b"\x0a" + tag_utf8("pitch") + b"\x08" + tag_utf8("type") + tag_utf8("minecraft:uniform") + b"\x05" + tag_utf8("min_inclusive") + f32(0.5)
+             + b"\x05" + tag_utf8("max_exclusive") + f32(1.5) + b"\x00\x00")
+
+    def behaviours(*each: bytes) -> bytes:
+        return b"\x09\x0a" + struct.pack(">i", len(each)) + b"".join(each)
+    add("dispense behavior", "kDispenseBehavior", b"\x08" + tag_utf8("minecraft:tnt"))
+    add("dispense behavior: what a stone says anyway", "kDispenseBehavior", b"\x08" + tag_utf8("minecraft:default"))
+    add("dispense behavior: none there is", "kDispenseBehavior", b"\x08" + tag_utf8("minecraft:no_such"))
+    add("dispense behavior: a list", "kDispenseBehavior", behaviours(shot + b"\x00", shot + heard + b"\x00", drop))
+    add("dispense behavior: nothing at all", "kDispenseBehavior", b"\x09\x00" + struct.pack(">i", 0))
+    add("dispense behavior: a projectile without its power", "kDispenseBehavior", behaviours(shot[:-12] + b"\x00"))
+    add("dispense behavior: a number", "kDispenseBehavior", b"\x03" + struct.pack(">i", 1))
     # ---- block_transformer: what it does to a block
     add("block transformer", "kBlockTransformer", varint(1))
     add("block transformer: an axe's own", "kBlockTransformer", varint(0), "kIronAxe")
@@ -696,7 +719,7 @@ def acting_cases() -> list[tuple]:
     add("damage resistant: a tag there is not", "kDamageResistant", varint(0) + utf8("minecraft:no_such_tag"))
     add("damage resistant: a type there is not", "kDamageResistant", varint(2) + varint(4000))
     # ---- equippable: the slot's id, equip sound, asset, overlay, wearers, five flags, shearing sound
-    put_on, snip = varint(1 + mc.SOUND["kItemArmorEquipGeneric"]), varint(1 + mc.SOUND["kItemShearsSnip"])
+    put_on, snip = b"\x01" + varint(1 + mc.SOUND["kItemArmorEquipGeneric"]), b"\x01" + varint(1 + mc.SOUND["kItemShearsSnip"])
 
     def equippable(slot: int, sound: bytes = put_on, look: bytes = b"\x00", eyes: bytes = b"\x00", whom: bytes = b"\x00",
                    five: bytes = b"\x01\x01\x01\x00\x00", shorn: bytes = snip) -> bytes:
@@ -706,8 +729,9 @@ def acting_cases() -> list[tuple]:
         add(f"equippable: slot {slot}", "kEquippable", equippable(slot))
     add("equippable: a slot that is none", "kEquippable", equippable(8), "kDirt")
     add("equippable: all of it", "kEquippable", equippable(
-        4, varint(0) + utf8("probe:clink") + b"\x00", b"\x01" + utf8("probe:look"), b"\x01" + utf8("probe:eyes"), b"\x01" + varint(3) + pig + player,
-        b"\x00\x00\x00\x01\x01", varint(0) + utf8("probe:off") + b"\x01" + f32(4.0)))
+        4, b"\x01" + varint(0) + utf8("probe:clink") + b"\x00", b"\x01" + utf8("probe:look"), b"\x01" + utf8("probe:eyes"), b"\x01" + varint(3) + pig + player,
+        b"\x00\x00\x00\x01\x01", b"\x01" + varint(0) + utf8("probe:off") + b"\x01" + f32(4.0)))
+    add("equippable: without a sound", "kEquippable", equippable(4, no_sound, shorn=no_sound))
     add("equippable: for one", "kEquippable", equippable(4, whom=b"\x01" + varint(2) + pig))
     add("equippable: for nobody", "kEquippable", equippable(4, whom=b"\x01" + varint(1)))
     add("equippable: for a tag", "kEquippable", equippable(7, whom=b"\x01" + varint(0) + utf8("minecraft:can_equip_saddle")))

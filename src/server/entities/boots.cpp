@@ -151,7 +151,9 @@ void Game::run_boots(u32 row) {
     for (const combat::Disk& disk : combat::kDisks) {
         const u32 level = level_of(disk.enchantment);
         if (level == 0 || rides || !stands_on_ground(row)) continue;
-        lay_disk(row, disk, level);
+        lay_disk(row,
+                 static_cast<i32>(std::clamp(item::level_value(disk.radius, static_cast<i32>(level)), disk.least, disk.most)),
+                 disk.offset, static_cast<BlockState>(disk.state), disk.event);
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }
     // "is_flying": LivingEntity.isFallFlying, or a player's abilities.
@@ -189,20 +191,18 @@ void Game::run_boots(u32 row) {
 // Math.min(height - 1, 0), dist)))" - one layer, its height being 1 -, what is nearer than the radius to where it stands,
 // sideways. Under a mob nothing freezes while mobs may not grief ("entity instanceof Mob && !MOB_GRIEFING"). (An enchantment's
 // level is 255 at the most, and the radius sixteen: some eight hundred blocks, of a stack that a command made.)
-void Game::lay_disk(u32 row, const combat::Disk& disk, u32 level) {
+void Game::lay_disk(u32 row, i32 reach, const signed char (&offset)[3], BlockState state, u32 event) {
     if (spared_by_rule(row)) return;
     const double x = ents_.x[row], z = ents_.z[row];
-    const BlockPos centre{floor_int(x) + disk.offset[0], floor_int(ents_.y[row]) + disk.offset[1], floor_int(z) + disk.offset[2]};
+    const BlockPos centre{floor_int(x) + offset[0], floor_int(ents_.y[row]) + offset[1], floor_int(z) + offset[2]};
     const u32 slot = ents_.slot[row];
-    const i32 reach =
-        static_cast<i32>(std::clamp(item::level_value(disk.radius, static_cast<i32>(level)), disk.least, disk.most));  // Clamped
     for (i32 dz = -reach; dz <= reach; ++dz) {
         for (i32 dx = -reach; dx <= reach; ++dx) {
             const BlockPos pos{centre.x + dx, centre.y, centre.z + dz};
             const double ox = static_cast<double>(pos.x) + 0.5 - x, oz = static_cast<double>(pos.z) + 0.5 - z;  // distToCenterSqr
             if (ox * ox + oz * oz >= static_cast<double>(reach * reach) || !freezes_over(pos)) continue;
-            if (!set_block(pos, static_cast<BlockState>(disk.state))) continue;
-            game_event(disk.event, pos, ents_.by_slot(slot));
+            if (!set_block(pos, state)) continue;
+            game_event(event, pos, ents_.by_slot(slot));
         }
     }
 }
