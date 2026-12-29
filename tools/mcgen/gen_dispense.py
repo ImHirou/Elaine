@@ -52,6 +52,7 @@ def emit(hdr: str, data, game: dict, static_regs: dict, of: dict[str, list[str]]
                         f"{cdouble(step.get('scale', 0.0))}, {drawn(sound['volume'] if sound else 0.0, where)}, {drawn(sound['pitch'] if sound else 0.0, where)}}},  "
                         f"// {name.split(':', 1)[1]}: {kind.split(':', 1)[1]}\n")
         lists.append(f"    {{{first}, {len(rows) - first}}},  // {name.split(':', 1)[1]}\n")
+    named = "".join(f'    "{n}",\n' for n in sorted(types, key=types.get))
     # ---- what flies: every item whose class is a ProjectileItem
     shots = []
     for name in sorted(items, key=items.get):
@@ -63,8 +64,12 @@ def emit(hdr: str, data, game: dict, static_regs: dict, of: dict[str, list[str]]
         if flies:
             shots.append(f"    {{{items[name]}, Shot::{SHOT_AS[kind]}}},  // {name.split(':', 1)[1]}\n")
     return "".join([hdr, """
+#include <string_view>
+
 namespace proto::gen::dispense {
 
+// minecraft:dispense_behavior_type, by number: what item::Dispense and its names (item/dispense_behavior.hpp) are held to.
+inline constexpr std::string_view kTypeNames[""", str(len(types)), "] = {\n", named, """};
 inline constexpr unsigned short kNoSound = """ + str(NO_SOUND) + """;
 // FloatProvider, as server/packs/float_provider.hpp has it: its kind, and up to four numbers.
 struct Drawn {

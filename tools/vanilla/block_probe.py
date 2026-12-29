@@ -1514,7 +1514,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              ticks=400, until=became([at(2, 0, 3)]), about=[at(2, 0, 3)])
         step("the console fills a row of three", lambda: fill(at(-3, 0, 3), at(-1, 0, 3), "minecraft:frosted_ice"), ticks=4)
         step("the console sets one, and one beside it", ticks=4,
-             action=lambda: (setblock(at(0, 0, 6), "minecraft:frosted_ice"), setblock(at(1, 0, 6), "minecraft:frosted_ice")))
+             action=lambda: (setblock(at(0, 0, 6), "minecraft:frosted_ice"), lock.sync(), setblock(at(1, 0, 6), "minecraft:frosted_ice")))
         plate = [at(x, 0, z) for x in (-5, -4, -3) for z in (6, 7, 8)]
         step("the console fills three by three", lambda: fill(at(-5, 0, 6), at(-3, 0, 8), "minecraft:frosted_ice"), ticks=4)
         step("...and all of it is water in the end", ticks=1200, until=became(plate), about=plate)
@@ -1532,7 +1532,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         speed(0)
         hotbar("kIcicle", "kIceCrystal")
         summon = lambda kind, x, more="": console(f"summon minecraft:{kind} {at(x, 3, 3)[0] + 0.5} {at(x, 3, 3)[1]} {at(x, 3, 3)[2] + 0.5} "
-                                                  f"{{Silent:1b,attributes:[{{id:\"minecraft:movement_speed\",base:0.0d}}]{more}}}")
+                                                  f"{{Silent:1b,DeathLootTable:\"minecraft:empty\",attributes:[{{id:\"minecraft:movement_speed\",base:0.0d}}]{more}}}")
         ice = lambda: fill(at(-3, 2, 3), at(3, 2, 3), "minecraft:brittle_ice")
         clear = lambda: (console("kill @e[type=!minecraft:player]"), lock.sync(), console("kill @e[type=minecraft:item]"),
                          fill(at(-5, 1, 1), at(5, 8, 6), "minecraft:air"), fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block"))
@@ -1547,6 +1547,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(0, 7, 4), "minecraft:stone"), lock.sync(),
                              [(setblock(at(0, y, 4), "minecraft:icicle[vertical_direction=down]"), lock.sync()) for y in (6, 5, 4)]))
         step("what they hang from goes: they fall, and break on the ground", ticks=40, shown=True, action=lambda: setblock(at(0, 7, 4), "minecraft:air"))
+        hung = lambda x, over, count: (setblock(at(x, 8, 4), over), lock.sync(),
+                                       [(setblock(at(x, 7 - k, 4), "minecraft:icicle[vertical_direction=down]"), lock.sync()) for k in range(count)])
+        # (Two, of which one may fall: which of several is ticked first is chance.)
+        step("with random ticks, beside a light: the first of two stays, and the other falls", ticks=400,
+             action=lambda: (console("kill @e[type=minecraft:item]"), hung(0, "minecraft:stone", 2), setblock(at(2, 6, 4), "minecraft:glowstone"),
+                             speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: blocks.get(at(0, 6, 4)) == 0, about=[at(0, 7 - k, 4) for k in range(2)])
+        step("the light goes; under packed ice one grows, by itself, to five", ticks=4000,
+             action=lambda: (speed(0), clear(), lock.sync(), hung(0, "minecraft:packed_ice", 1), speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: blocks.get(at(0, 3, 4), 0) != 0, about=[at(0, 7 - k, 4) for k in range(5)])
+        step("...and no further", ticks=1500, about=[at(0, y, 4) for y in range(1, 8)])
+        step("the light of day and no more: random ticks are over", lambda: speed(0), ticks=4, loose=True)
         step("the console clears the place", action=clear, ticks=6, loose=True)
         speed(rest_speed)
 
@@ -2671,8 +2683,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (pig(-4, 3, "near"), lock.sync(), console("kill @e[tag=near]")),
              until=lambda blocks: blocks.get(at(0, 1, 3)) == mc.BLOCK["kSculkCatalyst"] and blocks.get(at(-4, 0, 3)) == mc.BLOCK["kSculk"],
              about=[at(0, 1, 3), at(-4, 0, 3)], chance=True)
+        # ---- what somebody broke dies in its own name (26.4): B has thirty levels, and none of them is the catalyst's
+        broken = lambda what, x, tags, blow: (
+            console("kill @e[type=minecraft:item]"), console(f"experience set {name_b} 30 levels"),
+            console("summon minecraft:{} {} {} {} {{Tags:[it]{}}}".format(what, at(x, 0, 0)[0] + 0.5, at(0, 1, 0)[1], at(0, 0, 3)[2] + 0.5, tags)), lock.sync(),
+            console(f"damage @e[tag=it,limit=1] 10 minecraft:{blow} by {name_b}"))
+        step("B breaks an armor stand by it: it blooms, and nothing spreads", lambda: broken("armor_stand", 3, "", "arrow"), ticks=14, chance=True)
+        step("B breaks a cushion by it: nothing", lambda: broken("cushion", 3, "", "player_attack"), ticks=14, chance=True)
         step("the console clears the place", ticks=6, loose=True,
-             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-6, 1, 1), at(5, 6, 8), "minecraft:air"),
+             action=lambda: (console(f"experience set {name_b} 0 levels"), console("kill @e[type=minecraft:item]"), fill(at(-6, 1, 1), at(5, 6, 8), "minecraft:air"),
                              fill(at(-6, 0, 1), at(5, 0, 8), "minecraft:grass_block")))
         speed(rest_speed)
 
@@ -2964,6 +2983,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("a snowball of B's lands by a sensor: the shrieker hears that click, for B", ticks=110, heard=True,
              action=lambda: (setblock(at(1, 1, 5), "minecraft:sculk_sensor"), setblock(at(0, 2, 6), "minecraft:stone"), b.select(2), b.look(0.0, 0.0),
                              lock.sync(), b.c.send("use_item", mc.varint(0) + mc.varint(905) + struct.pack(">ff", 0.0, 0.0))))
+        for what, blow in (("armor_stand", "arrow"), ("cushion", "player_attack")):
+            step(f"B breaks a {what} by the sensor: the shrieker shrieks for B, who is not what died", ticks=110, heard=True, chance=True,
+                 action=lambda: (console("summon minecraft:{} {} {} {} {{Tags:[it]}}".format(what, at(3, 0, 0)[0] + 0.5, at(0, 1, 0)[1], at(0, 0, 5)[2] + 0.5)), lock.sync(),
+                                 console(f"damage @e[tag=it,limit=1] 10 minecraft:{blow} by {name_b}")))
         step("the console takes the sensor and the stone", ticks=4,
              action=lambda: (setblock(at(1, 1, 5), "minecraft:air"), lock.sync(), setblock(at(0, 2, 6), "minecraft:air")))
         step("the console sets one that may summon, and a sensor beside it", ticks=6, heard=True,

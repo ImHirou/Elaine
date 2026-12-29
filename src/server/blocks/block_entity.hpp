@@ -62,12 +62,11 @@ struct Chest {
     float progress = 0, progress_o = 0;
     // Of the block entities that are a few stacks and a few numbers (Game::numbered): a chiseled bookshelf's
     // lastInteractedSlot [kLastSlot]; a jukebox's ticksSinceSongStarted [kSongTicks], the song that plays, + 1
-    // [kSong: 0 while none does], and playlistPosition [kPlaylist: -1 where there is none, which kHasPlaylist says]; a campfire's cookingProgress [kCookProgress ..] and cookingTime [kCookTotal ..],
-    // a number a stack.
-    // A brewing stand's four numbers as its menu has them (BrewingStandBlockEntity.dataAccess: brewTime, fuel,
-    // totalBrewTime, totalFuel), then the reagent it brews with (`ingredient`: an item), which of its three bottle
-    // slots held something at its last tick (lastPotionCount, a bit each) and its speedMultiplier, a float's bits.
-    // A lectern's page [kPage] and how many its book has [kPageCount].
+    // [kSong: 0 while none does], and playlistPosition [kPlaylist: -1 where there is none, which kHasPlaylist says]; a campfire's
+    // cookingProgress [kCookProgress ..] and cookingTime [kCookTotal ..], a number a stack. A brewing stand's four numbers as its
+    // menu has them (BrewingStandBlockEntity.dataAccess: brewTime, fuel, totalBrewTime, totalFuel), then the reagent it brews
+    // with (`ingredient`: an item), which of its three bottle slots held something at its last tick (lastPotionCount, a bit each)
+    // and its speedMultiplier, a float's bits. A lectern's page [kPage] and how many its book has [kPageCount].
     enum : u32 {
         kLastSlot = 0,
         kSongTicks = 0,
@@ -305,6 +304,9 @@ struct Sign {
     bool allow_op = false;  // allow_op_features: the click commands of its lines are run
     bool alive = false;
 };
+
+// SignText.asMutable().asImmutable(), of a text as Sign::text has it: what a filter made of its lines is the lines again.
+void drop_filtered_lines(base::ByteBuf& text);
 
 // The signs somebody may write on just now, so that a tick need not look at every sign there is. One is among them once,
 // however often it is clicked, and no longer than it has an editor.

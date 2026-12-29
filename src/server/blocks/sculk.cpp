@@ -400,9 +400,8 @@ i32 Game::death_experience(u32 row) {
 
 // CatalystListener.handleGameEvent, of ENTITY_DIE (Game::post_game_event: within eight blocks, block to block, and the nearest
 // first): what the dead would have left of experience becomes charges half a block over where it lay, it leaves none - so the
-// next that hears of it does nothing (wasExperienceConsumed) - and the catalyst blooms. `row`: who died - or, of an armor stand
-// that somebody broke, that one, as vanilla has it (ArmorStand.kill: "gameEvent(ENTITY_DIE, attributedTo != null ? attributedTo
-// : this)"): what it would have left, and will leave none of.
+// next that hears of it does nothing (wasExperienceConsumed) - and the catalyst blooms. `row`: who died, whoever did it - an
+// armor stand too, which is worth nothing, and for which it blooms all the same. What hangs is nobody that lives.
 void Game::catalyst_hears_death(u32 gadget, u32 row, double x, double y, double z) {
     if (row == kNone || !living(row)) return;
     if (vitals_of(row).experience_taken) return;

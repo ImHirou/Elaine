@@ -85,16 +85,16 @@ extern const Tables kOwn;  // the program's
 extern constinit thread_local const Tables* t_tables;
 inline const Tables& tables() { return *t_tables; }
 
-std::string_view id(u32 advancement);                   // "minecraft:story/mine_stone"
-u32 find(const proto::Identifier& id);                  // ServerAdvancementManager.get; kNone
+std::string_view id(u32 advancement);                     // "minecraft:story/mine_stone"
+u32 find(const proto::Identifier& id);                    // ServerAdvancementManager.get; kNone
 u32 find(const Tables& of, const proto::Identifier& id);  // ...among those of a Library that nobody has taken over yet
-u32 find(std::string_view id);                          // ...of a text that may leave the namespace out
-u32 parent(u32 advancement);                            // kNone: it is a root
-bool shown(u32 advancement);                            // it has a display
-u32 criterion(u32 advancement, std::string_view name);  // the number of its criterion of that name; kNone
-std::string_view criterion_name(u32 criterion);         // "get_stone"
-trigger::Trigger trigger_of(u32 criterion);             // what it listens to
-u32 of(u32 criterion);                                  // whose it is
+u32 find(std::string_view id);                            // ...of a text that may leave the namespace out
+u32 parent(u32 advancement);                              // kNone: it is a root
+bool shown(u32 advancement);                              // it has a display
+u32 criterion(u32 advancement, std::string_view name);    // the number of its criterion of that name; kNone
+std::string_view criterion_name(u32 criterion);           // "get_stone"
+trigger::Trigger trigger_of(u32 criterion);               // what it listens to
+u32 of(u32 criterion);                                    // whose it is
 struct Range {
     u32 first, count;
 };

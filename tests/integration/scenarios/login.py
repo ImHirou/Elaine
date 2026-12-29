@@ -393,7 +393,8 @@ def login_a_mistake_in_a_file_leaves_its_entry_inert():
         x, y, z = (int(v) for v in SPAWN)
         run_command(a, f'summon cow {x + 2} {y} {z} {{variant:"x:mine",sound_variant:"x:mine",NoAI:1b}}')
         w.stop()
-        _ground_pack(w.path, "p", {path: {} for path in LOGIN_ONE_OF_EACH})
+        # (An empty file says too little of any of them, but of how a cow sounds: each of its sounds may be left out - the next scenario.)
+        _ground_pack(w.path, "p", {path: {"hurt_sound": 5} if "cow_sound" in path else {} for path in LOGIN_ONE_OF_EACH})
         a, config = _login_in(w)
         log = w.srv.read_log()
         for (kind, name), path in zip(_login_kinds(), LOGIN_ONE_OF_EACH):
@@ -409,6 +410,27 @@ def login_a_mistake_in_a_file_leaves_its_entry_inert():
         # Nobody comes as what is wrong.
         e = _mob(a, "kCow", f"summon cow {x + 2} {y} {z + 2}")
         assert _login_variant(a, e, mc.COW_DATA) is None, e.data
+        w.stop()
+
+
+@test()
+def login_a_cow_whose_sounds_are_left_out_is_silent():
+    """CowSoundVariant.CODEC, 26.4: each of its sounds is an optionalFieldOf. A file that says none of them is no mistake: a client is told
+    of it as it is, and a cow of that kind is hurt and killed without a word."""
+    with _PacksWorld() as w:
+        _ground_pack(w.path, "p", {"x/cow_sound_variant/mute.json": {}})
+        a, config = _login_in(w)
+        assert config["registries"]["minecraft:cow_sound_variant"][-1] == "x:mute"
+        assert config["values"]["minecraft:cow_sound_variant"] == {"x:mute": {}}, config["values"]["minecraft:cow_sound_variant"]
+        assert "is left out" not in w.srv.read_log()
+        x, y, z = (int(v) for v in SPAWN)
+        for voice, says in (("x:mute", []), ("minecraft:classic", [mc.SOUND["kEntityCowHurt"], mc.SOUND["kEntityCowDeath"]])):
+            run_command(a, f'summon cow {x + 2} {y} {z} {{sound_variant:"{voice}",NoAI:1b,Silent:0b}}')
+            mark = len(a.heard)
+            run_command(a, "damage @e[type=cow,limit=1] 1 generic")
+            run_command(a, "kill @e[type=cow]")
+            heard = [s[0] for s in a.heard[mark:]]
+            assert [s for s in heard if s in (mc.SOUND["kEntityCowHurt"], mc.SOUND["kEntityCowDeath"])] == says, (voice, heard)
         w.stop()
 
 

@@ -650,7 +650,8 @@ void Game::tell_of_hit(u32 slot, const DamageSource& source, float original, flo
     const bool blocked = kept.has_value();
     if (row < np) {
         Criteria::entity_hurt_player(*this, row, source, original, damage, blocked);
-        if (blocked && *kept > 0.0f && *kept < kMostCounted) award_stat(row, stat::gen::kDamageBlockedByShield, tenths(*kept));
+        // (Nought of a snowball, too: an objective of it has a score of this player from then on.)
+        if (blocked && *kept < kMostCounted) award_stat(row, stat::gen::kDamageBlockedByShield, tenths(*kept));
     }
     if (const u32 by = player_behind_hit(source); UNLIKELY(by != kNone))
         Criteria::player_hurt_entity(*this, by, row, source, original, damage, blocked);
@@ -937,11 +938,20 @@ void Game::kill(u32 row) {
         kill_entity(row, kNone);
 }
 
-// Entity.kill, ArmorStand.kill(level, attributedTo): "remove(KILLED); gameEvent(ENTITY_DIE, attributedTo != null ? attributedTo :
-// this)" - told while it is still here: who listens asks of it no more than vanilla does of one that is gone.
+// Entity.kill: "remove(KILLED); gameEvent(ENTITY_DIE)" - told while it is still here: who listens asks of it no more than vanilla
+// does of one that is gone. `by`: who broke what hangs, or an armor stand, whose kill(level, source) keeps the source as its last
+// (setLastDamageSource) for whoever asks: the event itself is never the breaker's.
 void Game::kill_entity(u32 row, u32 by) {
     const u32 slot = ents_.slot[row];
-    game_event_of(events::kEntityDie, row, by != kNone ? by : row);
+    if (UNLIKELY(listeners_.any())) {
+        EventSource source = event_source(row);
+        if (by != kNone) {
+            source.broken_by = ents_.handle(by);
+            if (by < players_.size()) source.has_player = true, source.player = ents_.uuid[by];
+            if (living(row)) vitals_of(row).last_damage_by = source.broken_by;  // (what an enchantment makes of its experience)
+        }
+        post_game_event(events::kEntityDie, ents_.x[row], ents_.y[row], ents_.z[row], row, world::Section::kNoState, &source);
+    }
     remove_entity(slot);
 }
 
@@ -1094,25 +1104,26 @@ constexpr u8 kFallWater = 1, kFallLadder = 2, kFallVines = 3, kFallWeepingVines 
 
 // LivingEntity.causeFallDamage: a fall of so far hurts by the blocks past what is safe
 // (calculateFallDamage), with the thud of its kind - a small one, or a big one for more than
-// four points - and with the sound of the block it fell on (playBlockFallSound).
-void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type) {
+// four points - and with the sound of the block it fell on (playBlockFallSound). True: it hurts - whether that hurt anybody or
+// not.
+bool Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type) {
     const u32 kind = ents_.type[row], slot = ents_.slot[row];
     const dmg::Entity& e = dmg::kEntity[kind];
-    if (UNLIKELY(kind == entity_type::kTntMinecart) && tnt_cart_fell(row, distance)) return;  // MinecartTNT.causeFallDamage
-    if (const auto fn = hooks_of(kind).fell; UNLIKELY(fn != nullptr) && !fn(*this, row, distance)) return;
+    if (UNLIKELY(kind == entity_type::kTntMinecart) && tnt_cart_fell(row, distance)) return false;  // MinecartTNT.causeFallDamage
+    if (const auto fn = hooks_of(kind).fell; UNLIKELY(fn != nullptr) && !fn(*this, row, distance)) return false;
     if (UNLIKELY(kind == entity_type::kCreeper))
         creeper_fell(row, distance);  // Creeper.causeFallDamage: its fuse is shorter for it
-    if (e.flags & dmg::kFallImmune) return;
+    if (e.flags & dmg::kFallImmune) return false;
     if (UNLIKELY(entity::is_horse(kind))) return horse_fell(row, distance, modifier, type);  // AbstractHorse.causeFallDamage
     // Entity.causeFallDamage: who sits on it falls as far, and is hurt first - which of what does not live, a cart, is all.
     if (UNLIKELY(ents_.mounted(row))) {
         const entity::Handle self = ents_.handle(row);
         fall_to_passengers(row, distance, modifier, type);
-        if ((row = ents_.resolve(self)) == kNone) return;
+        if ((row = ents_.resolve(self)) == kNone) return false;
     }
-    if (UNLIKELY(!living(row))) return;
+    if (UNLIKELY(!living(row))) return false;
     // Player.causeFallDamage: "if (abilities.mayfly) return false" - not even the thud.
-    if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return;
+    if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return false;
     // ..."if (fallDistance >= 2.0) awardStat(Stats.FALL_ONE_CM, (int) Math.round(fallDistance * 100.0))": whatever comes of it.
     if (row < players_.size() && distance >= 2.0) award_stat(row, stat::gen::kFallOneCm, stat::hundredths(distance));
     // LivingEntity.causeFallDamage: under an impulse - a mace's blow, a burst of wind - a fall counts
@@ -1129,7 +1140,7 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
     // Goat.calculateFallDamage: "super.calculateFallDamage(fallDistance, damageModifier) - 10"; Frog's: "... - 5"
     if (UNLIKELY(kind == entity_type::kGoat)) damage = java_sub(damage, 10);
     if (UNLIKELY(kind == entity_type::kFrog)) damage = java_sub(damage, 5);
-    if (damage <= 0) return;
+    if (damage <= 0) return false;
     if (row < players_.size()) reset_impulse(row);
     const entity::Cold* cold = ents_.cold(row);
     if (!(cold && (cold->bits & entity::cold::kSilent))) {
@@ -1139,6 +1150,7 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
         play_block_fall_sound(row, but);
     }
     hurt(row, entity::damage_of(type), static_cast<float>(damage));
+    return true;
 }
 
 // LivingEntity.playBlockFallSound: the block under it, as that sounds when it is landed on. (Of what is silent, nothing:
@@ -1152,6 +1164,24 @@ void Game::play_block_fall_sound(u32 row, u32 but) {
 }
 
 // Block.fallOn, of the block `state` and what lives: what the block makes of the fall.
+// LivingEntity.checkFallDamage, ahead of Block.fallOn: who comes down harder than it may without harm throws up chips of what it
+// comes down on - from under its middle, or from the side of the block that is nearest to that, where another holds it up.
+void Game::raise_dust(u32 row, world::BlockState on, BlockPos at, double fell) {
+    // calculateFallPower: "fallDistance + 1.0E-6 - getAttributeValue(SAFE_FALL_DISTANCE)"
+    const double power =
+        static_cast<double>(floor_int(fell + 1.0E-6 - ents_.attrs.value(ents_.slot[row], attr::kSafeFallDistance)));
+    if (LIKELY(!(power > 0.0)) || world::is_air(on)) return;
+    double x = ents_.x[row], z = ents_.z[row];
+    const double y = ents_.y[row];
+    if (at.x != floor_int(x) || at.z != floor_int(z)) {
+        const double dx = x - at.x - 0.5, dz = z - at.z - 0.5;
+        const double most = std::max(std::fabs(dx), std::fabs(dz));
+        x = at.x + 0.5 + dx / most * 0.5, z = at.z + 0.5 + dz / most * 0.5;
+    }
+    const double scale = std::min(0.20000000298023224 + power / 15.0, 2.5);
+    send_particles(gen::particle::kBlock, x, y, z, static_cast<i32>(150.0 * scale), 0.0, 0.0, 0.0, 0.15000000596046448, 0, on);
+}
+
 void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distance, bool carefully) {
     const gp::Material& on = gp::kMaterials[gp::kState[state] >> gp::kMaterialShift];
     // ShelfMushroomBlock.bounceOn: what comes down on it and is thrown up again is heard to. (Vanilla tells the
@@ -1169,18 +1199,31 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             break;
         }
         case gp::kFallTurtleEgg: {  // TurtleEggBlock.fallOn: an egg may break under what is no zombie, then Block's
-            const u32 type = ents_.type[row];
-            const bool zombie = type == entity_type::kZombie || type == entity_type::kHusk || type == entity_type::kDrowned ||
-                                type == entity_type::kZombieVillager || type == entity_type::kZombifiedPiglin;
-            if (!zombie) trample_egg(row, at, 3);
+            // ("if (!(entity instanceof Zombie))")
+            if (!std::binary_search(std::begin(gen::mobs::kZombies), std::end(gen::mobs::kZombies), ents_.type[row]))
+                trample_egg(row, at, 3);
             cause_fall_damage(row, distance * static_cast<double>(1.0f - on.fall_reduction), 1.0f, dmg::kFall);
             break;
         }
         case gp::kFallHay: cause_fall_damage(row, distance, 0.2f, dmg::kFall); break;
-        case gp::kFallHoney:  // (its slide sound is not sent)
+        case gp::kFallHoney: {
+            // HoneyBlock.fallOn: the slide first, and of a fall that hurts the block's own sound behind it - which
+            // playBlockFallSound has made once already.
+            const auto heard = [&](u32 sound, float volume, float pitch) {  // Entity.playSound; Player's: to all but itself
+                const bool player = row < players_.size();
+                const entity::Cold* cold = ents_.cold(row);
+                if (player || !(cold && (cold->bits & entity::cold::kSilent)))
+                    play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], volume, pitch,
+                               player ? row : kNone);
+            };
+            heard(gen::sound::kBlockHoneyBlockSlide, 1.0f, 1.0f);
             entity_event(row, kEventHoneyFall);
-            cause_fall_damage(row, distance, 0.2f, dmg::kFall);
+            const entity::Handle self = ents_.handle(row);
+            if (!cause_fall_damage(row, distance, 0.2f, dmg::kFall) || (row = ents_.resolve(self)) == kNone) break;
+            const world::BlockSounds& its = world::sounds_of(state);
+            heard(its.fall, its.volume * 0.5f, its.pitch * 0.75f);
             break;
+        }
         case gp::kFallSlime:  // "if (!entity.isSuppressingBounce()) entity.causeFallDamage(fallDistance, 0.0f, fall())"
             // (Of everybody: it hurts nobody, but a horse and a breeze are heard to land, a creeper's fuse is shorter for it, a
             // cart of TNT goes off - and who rides falls as far.)
@@ -1385,6 +1428,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         }
         for (const double fell : landings) {
             if (!(fell > 0.0)) continue;
+            raise_dust(row, landed_on, landed_at, fell);
             fall_on(row, landed_on, landed_at, fell, carefully);
             if ((row = ents_.resolve(self)) == kNone) return false;
         }

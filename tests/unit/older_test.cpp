@@ -97,6 +97,8 @@ TEST(Older, TheNamesOfThisVersionAreThoseItWasWrittenBy) {
 }
 
 TEST(Older, EveryVersionBeforeThisOneIsRead) {
+    std::string err;
+    EXPECT_TRUE(older::all_worked_out(err)) << err;
     const older::Numbers* old = nullptr;
     EXPECT_TRUE(older::numbers_of(proto::gen::kWorldVersion, old));
     EXPECT_EQ(old, nullptr);

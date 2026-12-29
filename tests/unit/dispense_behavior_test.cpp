@@ -3,6 +3,8 @@
 // file have it as, what a stack says, and what is no behaviour.
 #include <gtest/gtest.h>
 
+#include <limits>
+
 #include "item/codec.hpp"
 #include "item/dispense_behavior.hpp"
 #include "proto/registries.hpp"
@@ -44,6 +46,29 @@ TEST(DispenseBehavior, AClientsBytes) {
     EXPECT_EQ(kept(comp::kDispenseBehavior, {3, 0, 0, 0, 1}).verdict, Verdict::kMalformed);
     EXPECT_EQ(kept(comp::kDispenseBehavior, {}).verdict, Verdict::kMalformed);
     EXPECT_EQ(kept(comp::kDispenseBehavior, Bytes(egg.begin(), egg.end() - 1)).verdict, Verdict::kMalformed);
+}
+
+// Numbers that no text says, in a client's bytes: a range asks by Float.compareTo - no NaN -, a uniform draw by "max <= min",
+// which a NaN is not.
+TEST(DispenseBehavior, WhatIsNoNumber) {
+    const auto shot = [](float uncertainty, float low, float high) {
+        const Bytes three = Bytes{9} + text16("offset") + Bytes{6, 0, 0, 0, 3} + Bytes(24, 0);
+        const Bytes heard = Bytes{10} + text16("sound") + field(8, "sound") + text16("minecraft:entity.pig.ambient") +
+                            field(5, "volume") + f32(1.0f) + Bytes{10} + text16("pitch") + field(8, "type") +
+                            text16("minecraft:uniform") + field(5, "min_inclusive") + f32(low) + field(5, "max_exclusive") +
+                            f32(high) + Bytes{0, 0};
+        return kept(comp::kDispenseBehavior, Bytes{9, 10, 0, 0, 0, 1} + field(8, "type") + text16("minecraft:shoot_projectile") +
+                                                 three + field(6, "scale") + Bytes(8, 0) + field(5, "uncertainty") +
+                                                 f32(uncertainty) + field(5, "power") + f32(1.0f) + heard + Bytes{0})
+            .verdict;
+    };
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(shot(0.0f, 1.0f, 2.0f), Verdict::kOk);
+    EXPECT_EQ(shot(-0.0f, 1.0f, 2.0f), Verdict::kOk);  // (FloatTag.valueOf: a nought in a tag has no sign)
+    EXPECT_EQ(shot(nan, 1.0f, 2.0f), Verdict::kMalformed);
+    EXPECT_EQ(shot(0.0f, 2.0f, 2.0f), Verdict::kMalformed);
+    EXPECT_EQ(shot(0.0f, nan, 2.0f), Verdict::kOk);
+    EXPECT_EQ(shot(0.0f, 1.0f, nan), Verdict::kOk);
 }
 
 TEST(DispenseBehavior, AsTags) {

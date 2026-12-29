@@ -82,6 +82,10 @@ struct ChunkParts {
 // where `now` is, if it is neither of the two.
 constexpr i32 lowest_unsaid(u32 sections, i32 now) { return sections == 24 ? -4 : sections == 16 ? 0 : now; }
 
+// Chunk::keep, what an import kept of a chunk, begins with one of these (server/save/import.hpp) - and with more, where the chunk
+// has nothing below y 0 yet: 32 bytes are behind it then, the columns that stay empty.
+inline constexpr u8 kKeptAsImported = 1, kKeptAndParted = 2, kNothingBeneath = 0x80;
+
 // Appends the chunk to `out`. The chunk is only read. `lowest`: its dimension's min_section. `cells`: the biomes of its cells of
 // four blocks (blocks_of_cells), where nothing is known of its blocks': they are written as 26.3 wrote them, and what they make
 // of the blocks is found when the chunk is read, with those around it.
@@ -137,20 +141,24 @@ struct LoadedChunk {
 // something in it changes, its file has it all (LoadedChunk::other_height).
 //
 // A generator that makes chunks in stages (ChunkGenerator::staged) is not run from here. Where
-// the blocks are its to make, `out` has everything but them and says so (`unmade`): the caller has
-// the chunk made (world/gen_pipeline.hpp) and hands it to made_chunk.
+// the blocks are its to make - all of them, or those beneath a chunk of a world that had none there -, `out` has everything but
+// them and says so (`unmade`): the caller has the chunk made (world/gen_pipeline.hpp) and hands it to made_chunk.
 //
-// One whose file has the biomes of its cells (has_cells) is made with what is known of those around it, `around`, and is to be
-// written once it was: from then on its blocks have their biomes for good, whatever comes to lie beside them.
+// One whose file has the biomes of its cells (has_cells) is made with what is known of those around it, `around`. Who asked for
+// that has the chunk written then (world::ChunkStore): from then on its blocks have their biomes, whatever comes to lie beside
+// them.
 bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, ChunkGenerator& gen, LoadedChunk& out,
                 std::string& err, const CellsAround* around = nullptr);
 bool has_cells(std::span<const u8> blob);
+// Whether these are the bytes of a chunk of a version of the game, or of this server, that this one does not know: whole, it may
+// be, and to be read by a server of that version.
+bool of_unknown_version(std::span<const u8> blob);
 // The cells that the chunk at (cx + dx, cz + dz) has beside the one at (cx, cz), out of its bytes, whichever version they are of:
 // of one that has its blocks' biomes a cell's is that of a block that went by it. A chunk that cannot be read, or has no blocks,
 // is none that is known.
 void cells_from(std::span<const u8> blob, i32 dx, i32 dz, i32 cx, i32 cz, const Layout& l, i64 zoom_seed, CellsAround& out);
 // The blocks of a chunk load_chunk left unmade - what the generator's stages made of it, which is
-// empty afterwards - and what follows from them.
+// empty afterwards - and what follows from them. Of one that had blocks, and nothing below y 0: those that lie there.
 void made_chunk(GenChunk& made, const Layout& l, LoadedChunk& out);
 
 }  // namespace world

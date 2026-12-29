@@ -54,6 +54,20 @@ layouts to look at besides, is `docs/conventions/what-is-kept-on-disk.md`, "File
 
 ## 4. Find what changed
 
+The protocol is the smaller part: behaviour changes in classes that no packet and no table names. Compare **every class of
+the server's jar**, and give each one that differs a verdict (ported, mechanical, not ours, left - and why): what is not on a
+list is not looked at, and a list that says "the same" without having been compared is where the bugs are.
+
+```sh
+python3 tools/mcgen/cdiff.py --old OLD --new NEW --names --from classes.txt   # which of a list differ
+python3 tools/mcgen/cdiff.py --old OLD --new NEW <class>...                  # how (--codec: the wire codec alone)
+```
+
+The libraries beside the jar change too (authlib, DataFixerUpper, gson, netty: a header of a request, a text of an error,
+what a strict reader takes): compare those whose version moved, as far as the server's jar uses them. What breaks first are
+the extractors and generators (`gamedata`, `generate`): a name or a field of the jar that is gone stops them, and the fix is
+to find out what took its place, never to skip the line. Then:
+
 ```sh
 diff <(grep -h constexpr src/proto/gen/vOLD/packet_ids.hpp) <(grep -h constexpr src/proto/gen/vNEW/packet_ids.hpp)
 diff src/proto/gen/vOLD/registries.hpp src/proto/gen/vNEW/registries.hpp | grep '^[<>] namespace'
@@ -63,7 +77,7 @@ diff src/proto/gen/vOLD/registries.hpp src/proto/gen/vNEW/registries.hpp | grep 
 - **Layout changes are silent.** For *every* packet struct in `src/proto/packets.hpp`, compare the codec between
   versions:
   ```sh
-  for v in OLD NEW; do python3 tools/mcgen/mcgen.py --version $v codec <class> > /tmp/$v.txt; done; diff /tmp/OLD.txt /tmp/NEW.txt
+  python3 tools/mcgen/cdiff.py --old OLD --new NEW --codec <class>...
   ```
   Do the same for the nested types each packet uses and for `LevelChunkSection`, `PalettedContainer`,
   `ClientboundLevelChunkPacketData`, `ClientboundLightUpdatePacketData`, `ByteBufCodecs` (new or changed
@@ -75,7 +89,15 @@ diff src/proto/gen/vOLD/registries.hpp src/proto/gen/vNEW/registries.hpp | grep 
   registry really has no vanilla entries or its data directory is not named after its key
   (`unzip -l .cache/mc/NEW/server-inner.jar | grep 'data/minecraft/'`).
 
-## 5. Verify
+## 5. What is of a version
+
+Recordings and golden files are of the version that made them - the unit tests' `physics_*.bin`, `walks`, `paths`, the dragon's
+flights, the goldens of world generation: a change of behaviour (or of a number table) makes them disagree until a server of
+NEW has recorded them anew. A test that fails for its own number, not for the server, is changed with the jar read, not to what
+the server says. And a server of NEW upgrades its own worlds for good: keep a copy of the worlds that OLD made before it is started
+on them.
+
+## 6. Verify
 
 ```sh
 python3 tools/mcgen/mcgen.py check                       # the directory current.hpp names is what its lock says

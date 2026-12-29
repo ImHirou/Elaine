@@ -130,9 +130,8 @@ class KeptLines {
     // ...by its name, for another game: which has read it, so it is one.
     Line find(const LineName& name);
     // CommandFunction.instantiate: a function of the packs there are now, by its place among them. `arguments`: a compound, or no
-    // tag at all. None: it is a macro, and cannot be filled in - FunctionInstantiationException, whose message is `why` -, or
-    // `thrown` is what vanilla's own code throws there, which nobody catches.
-    Body function(u32 index, nbt::Tag arguments, text::Text& why, std::string& thrown);
+    // tag at all. None: it is a macro, and cannot be filled in - FunctionInstantiationException, whose message is `why`.
+    Body function(u32 index, nbt::Tag arguments, text::Text& why);
     // The tree of commands, or the packs, may be others than they were: what was read of the old ones is let go of then. (Whoever
     // is asked for a line looks by itself. The game does when it is given other packs: one that runs no line would keep the old
     // ones.)

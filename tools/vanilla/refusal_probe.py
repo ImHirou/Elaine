@@ -8,11 +8,13 @@
     refusal_probe.py diff <vanilla.json> <ours.json>
 
 A case is a connection of its own. It goes as far as the state the case is about, sends one packet - one that is cut
-short, goes on behind its end or holds what there is not, or an answer to what nobody asked - and, in play, a ping
-behind it. The record is what came of it: the words of the disconnect, "closed" without any, or "stays": the ping was
-answered. (Beside them stand packets that look as wrong and that vanilla skips, and the longest that it takes.)
+short, goes on behind its end or holds what there is not, or an answer to what nobody asked - and, in play, asks for
+its statistics behind it. The record is what came of it: the words of the disconnect, "closed" without any, or "stays":
+those were sent. (Beside them stand packets that look as wrong and that vanilla skips, and the longest that it takes.)
 
-Nothing here waits for a tick: vanilla decodes on its network's thread, and answers a ping there. Every case joins
+Nothing here waits for a time. Vanilla decodes on its network's thread and answers a ping there, but what a handler
+throws it finds out in the tick that handles the packet - which is the server's thread, and the one that sends the
+statistics, behind it. (With a ping for them, a player whom the next tick puts out had "stayed".) Every case joins
 under a name of its own, made of the first that compare.py hands over.
 
 Reading the diff:
@@ -165,7 +167,7 @@ def outcome(c: mc.Client) -> list:
             return ["told", json.loads(r.str())]
         if got == "disconnect":
             return ["told", r.nbt()]
-        if got == "pong_response":
+        if got == "award_stats":
             return ["stays"]
         if got == "keep_alive":
             c.send("keep_alive", r.take(8))
@@ -200,7 +202,7 @@ def record(port: int, out: str, name: str, console: str, only: list[str]) -> Non
         if state == "handshake":
             c.state = "login"      # (what is said to it is said in the state it asked for)
         if c.state == "play":
-            data += c.frame("ping_request", struct.pack(">q", i))
+            data += c.frame("client_command", varint(1))      # REQUEST_STATS
         c.send_raw(data)
         if packet == "login_acknowledged":  # (what it would have switched on is, before it is asked whether it was its turn)
             c.threshold = 256

@@ -169,7 +169,7 @@ its lines, and what one of them calls (`canSeeSkyFromBelowWater`, `getNearestPla
 change in `spawn_rules.cpp` (`check_spawn_rules`, `spawn_walk_value`, `mob_may_spawn`), enter the digest. A kind
 draws what its method draws, in its order - a coin and a draw of four for a bat, fifteen or forty for a drowned, ten and
 the slime chunk's own `java.util.Random` for a slime. What a spawner does not ask is asked of `SpawnReason`: a spawner
-skips the block below (`checkMobSpawnRules`), the sky of a surface monster and of a stray, a drowned's and a
+skips the block below (`checkMobSpawnRules`), the sky of a surface monster and of a stray and a frostbite (which are asked for none in `#spawns_cold_variants_underground`), a drowned's and a
 guardian's water at its feet, an endermite's and a silverfish's player near, and a skeleton horse's grass. A trial spawner is one
 (`EntitySpawnReason.isSpawner`) and asks nothing of the light besides (`ignoresLightRequirements`): of a monster's rule, a drowned's
 and `Animal.checkAnimalSpawnRules` - a rabbit's rule and its like, which look at the light themselves, ask it whoever makes one.
@@ -320,6 +320,9 @@ what a client is not told.
   come is asked of the rule then, and not again as it is turned back on.
 - `slimes_come_in_a_swamp_by_the_moon`: a flat world whose chunks are given a swamp while the server is away, over nothing but
   four floors at the edges of the heights a slime may come in there; by a full moon and by a new one.
+- `frostbites_and_strays_come_under_the_sky`: on frozen peaks and in ice caves (`/fillbiome`), on open ground, under a roof and in a drift
+  of powder snow - where a stray may come and a frostbite may not (`EntityType.immuneTo`). On both servers, with a snowy plain:
+  `compare.py mob_probe -k cold_spawns` - who comes at all is compared, how many of each is printed (`--keep`: `mob_probe.<server>.out`).
 - `a_monster_spawns_by_the_light_of_its_dimension`: spawners in the nether and in the end, beside a torch and away from it -
   the light each dimension lets a monster stand in, and the one it does not. `mobs_spawn_in_the_nether`: nothing where there
   is nothing, and the wastes' own on a floor right about where the world's spawn is in the overworld.

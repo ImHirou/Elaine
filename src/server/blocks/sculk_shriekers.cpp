@@ -79,7 +79,8 @@ bool Game::shriekers_mind(u32 who, const EventSource* source) {
     return player_behind(who) != kNone;
 }
 
-// VibrationUser.onReceiveVibration: "tryShriek(level, tryGetPlayer(projectileOwner != null ? projectileOwner : sourceEntity))"
+// VibrationUser.onReceiveVibration: "tryShriek(level, tryGetPlayer(projectileOwner != null ? projectileOwner : sourceEntity))".
+// (Of what a player broke, that hung or was an armor stand, tryGetPlayer is that player: `has_player`, for it is gone by now.)
 void Game::shrieker_hears(BlockPos pos, const Vibration& heard) {
     const EventSource& s = heard.source;
     const u32 owner = s.has_owner ? ents_.find(s.owner) : kNone;

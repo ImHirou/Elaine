@@ -419,16 +419,19 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     // makeBrain(packed))" - of a kind that thinks with one.
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].brain != mobs::kNoBrain)
         out.has_brain = read_brain_tag(tag, out.memories);
-    // A monster's class (server/mobs/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors", and its
-    // drowningTracker's "InWaterTime" and "DrownedConversionTime"; Skeleton's tracker; Bogged's "sheared"; Creeper's
+    // A monster's class (server/mobs/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors", its drowningTracker's
+    // "InWaterTime" and "DrownedConversionTime", its freezingTracker's "FreezingTime" and "FrostbiteConversionTime" - of one that
+    // has no use for a tracker nothing is read (Game::monster_loaded) -; Skeleton's tracker; Bogged's "sheared"; Creeper's
     // "powered", "ignited", "Fuse" and "ExplosionRadius"; Endermite's "Lifetime".
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassMonster)) {
         const mobs::ClassMask classes = mobs::kMobs[mob].classes;
         if (classes & mobs::kClassZombie) {
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
             if (flag(tag, "CanBreakDoors")) c.monster |= cold::kBreaksDoors;
-            out.affliction_time = number(tag, "InWaterTime", 0);              // ConversionTracker.readAdditionalSaveData:
-            out.conversion_time = number(tag, "DrownedConversionTime", -1);   // "getIntOr(..., 0)", "(..., -1)"
+            out.affliction_time = number(tag, "InWaterTime", 0);             // ConversionTracker.readAdditionalSaveData:
+            out.conversion_time = number(tag, "DrownedConversionTime", -1);  // "getIntOr(..., 0)", "(..., -1)"
+            out.freezing_time = number(tag, "FreezingTime", 0);
+            out.frostbite_time = number(tag, "FrostbiteConversionTime", -1);
             if (classes & mobs::kClassZombifiedPiglin) read_anger(tag, out);  // ZombifiedPiglin.readAdditionalSaveData
         } else if (classes & mobs::kClassSkeleton) {  // its freezingTracker's "FreezingTime", "StrayConversionTime"
             out.affliction_time = number(tag, "FreezingTime", 0);
@@ -682,7 +685,7 @@ void Game::keep_untold(const entity::Cold& had, u32 type, EntityTag& t) {
     c.bits |= had.bits & cold::kEffectAmbience;
     // ("if (input.getBooleanOr("ignited", false)) ignite()": a creeper that is lit no tag puts out.)
     c.monster |= had.monster & (cold::kAggressive | cold::kIgnited | cold::kSwelling | cold::kClimbing | cold::kConverting |
-                                cold::kCreepy | cold::kStaredAt | cold::kCharged | cold::kStanding);
+                                cold::kFreezing | cold::kCreepy | cold::kStaredAt | cold::kCharged | cold::kStanding);
     c.horse |= had.horse & (entity::horse::kStanding | entity::horse::kOpenMouth);
     c.mount |= had.mount & (entity::mount::kDash | entity::mount::kSuffocating);
     c.boost_time = had.boost_time;
@@ -833,9 +836,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const u8 state_before = as_it_was ? as_it_was->state : u8{0};
     const bool was_baby = as_it_was && (as_it_was->monster & cold::kBabyZombie) != 0;
     const bool live = t.live;
-    const MonsterTag monster{t.cold.monster, t.creeper_fuse, t.creeper_radius, t.affliction_time, t.conversion_time,
-                             t.anger_end,    t.anger_time,   t.angry_at,       t.has_anger_end,   t.has_anger_time,
-                             t.has_angry_at, t.lifetime,     was_baby};
+    const MonsterTag monster{t.cold.monster,  t.creeper_fuse,   t.creeper_radius, t.affliction_time, t.conversion_time,
+                             t.freezing_time, t.frostbite_time, t.anger_end,      t.anger_time,      t.angry_at,
+                             t.has_anger_end, t.has_anger_time, t.has_angry_at,   t.lifetime,        was_baby};
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {

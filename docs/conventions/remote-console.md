@@ -100,7 +100,8 @@ no command is run there" (`command-execution.md`, "Who does not answer").
 ## Where this differs from vanilla
 
 - A packet in two pieces, and two in one, are read; vanilla reads once a packet and hangs up on both. So does a line of more than 1446 bytes there.
-- An answer is never cut through a letter: vanilla sends a '?' for each half.
+- An answer is never cut through a letter: vanilla sends a '?' for each half. (Of one message a mebi of letters is said, as in vanilla: `text::Text::plain`. An answer is as
+  many messages as there are.)
 - Each connection's answer is its own. (Vanilla has one buffer for all: two lines at once may read one another's.)
 - The door, above.
 - A query's token runs out (vanilla means to and compares two different clocks: `RequestChallenge.before`), the ident is the question's own and any

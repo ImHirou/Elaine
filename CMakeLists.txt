@@ -738,6 +738,7 @@ if(MC_TESTS)
       tests/unit/proxy_test.cpp
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
+      tests/unit/import_beneath_test.cpp
       tests/unit/reactor_cipher_test.cpp
       tests/unit/reactor_wake_test.cpp
       tests/unit/dimensions_test.cpp
@@ -747,6 +748,7 @@ if(MC_TESTS)
       tests/unit/older_test.cpp
       tests/unit/older_cells_test.cpp
       tests/unit/older_files_test.cpp
+      tests/unit/unread_test.cpp
       tests/unit/store_test.cpp
       tests/unit/poi_test.cpp
       tests/unit/player_data_test.cpp

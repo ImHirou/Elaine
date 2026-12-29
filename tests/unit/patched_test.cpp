@@ -1262,8 +1262,9 @@ TEST(PatchedTransformer, ByItsNumberAndItsName) {
     EXPECT_EQ(of("{id:stick,components:{block_transformer:axe}}"), item::transformer_of(ItemStack(it::kIronAxe, 1)));
     EXPECT_EQ(of("{id:stick,components:{block_transformer:hoe}}"), item::transformer_of(ItemStack(it::kIronHoe, 1)));
     EXPECT_EQ(of("{id:stick,components:{block_transformer:shovel}}"), item::transformer_of(ItemStack(it::kIronShovel, 1)));
-    EXPECT_EQ(of("{id:stick,components:{block_transformer:honeycomb}}"), item::transformer_of(ItemStack(it::kHoneycomb, 1)));
-    EXPECT_NE(item::transformer_of(ItemStack(it::kHoneycomb, 1)), 0u);
+    // (Honeycomb has none of its own: a player waxes by HoneycombItem.useOn, and the file is there for what a dispenser does.)
+    EXPECT_EQ(of("{id:stick,components:{block_transformer:honeycomb}}"), bt::kHoneycomb + 1);
+    EXPECT_EQ(item::transformer_of(ItemStack(it::kHoneycomb, 1)), 0u);
     EXPECT_NE(item::transformer_of(ItemStack(it::kIronAxe, 1)), item::transformer_of(ItemStack(it::kIronHoe, 1)));
     EXPECT_EQ(of("{id:iron_axe,components:{damage:1}}"), item::transformer_of(ItemStack(it::kIronAxe, 1)));
     EXPECT_EQ(of("{id:iron_axe,components:{\"!block_transformer\":{}}}"), 0u);
@@ -1324,7 +1325,7 @@ TEST(PatchedNoCodec, IsSteppedOverOnTheWayIntoATag) {
 // What is gone through with every bite, and hashed with a click, has a bound where it is read.
 TEST(PatchedConsumable, AListOfEffectsHasAnEnd) {
     const auto eats = [](u32 n, const Bytes& each) {
-        Bytes b = be32(0.05f) + vi(1) + vi(0) + str("a:b") + Bytes{0, 1} + vi(n);
+        Bytes b = be32(0.05f) + vi(1) + Bytes{1} + vi(0) + str("a:b") + Bytes{0, 1} + vi(n);
         for (u32 i = 0; i < n; ++i) b = std::move(b) + each;
         return b;
     };

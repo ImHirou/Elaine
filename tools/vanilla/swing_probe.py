@@ -39,8 +39,8 @@ Reading the diff:
     own (2019 / 2020), which is how the script counts - B lets go when it has seen so many, and
     what it sends is read one to three ticks later. So the runs of those events are shown as one
     row, and every case ends in the middle of a stage of the cracks. A block that is let go of
-    too early goes a tick later, and the others are shown cracks of a stage that is the low byte
-    of a tick count ("counted on", whatever it was). Beside a build or a test run a bot is late by
+    too early is counted on by the server's loops, and such a case lasts until it has gone, every
+    stage of its cracks told. Beside a build or a test run a bot is late by
     more than that now and then, and a step ends a stage further on: run it again.
   * Eating: how loud and how high a bite sounds is each server's own draw, and so is where a
     chorus fruit takes its eater - the rows say which sound, that it went, and what of the teleport is an
@@ -158,19 +158,27 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     def step(name: str, actions=None, ticks: int = 8, b_alive: bool = True, runs: bool = False, chance: bool = False,
              told: bool = False):
         """`actions`: what B does at the start of which client tick - one callable for
-        tick 0, or {tick: callable}. Then log what arrived. `runs`: the game takes ticks in it.
+        tick 0, or {tick: callable}. Then log what arrived. `runs`: the game takes ticks in it. {"munch": callable} is done as soon as
+        A has heard B eat, once: a client tick is one loop of the server or two, by how soon it answers, and a munch comes with
+        every fourth - so what breaks a meal off is done behind the first, and not at a tick of the client's. How many follow
+        before the server has read it is not compared.
         `chance`: how much health it takes is a draw of the server's. `told`: each time B is told its health while it is on
         a cooldown is a row."""
         if only and section[0] not in only and section[0] != "setup":
             return
         if callable(actions):
             actions = {0: actions}
-        actions = actions or {}
+        actions = dict(actions or {})
+        munch = actions.pop("munch", None)
+        broken = munch is not None
         mark_a, mark_b = len(a.log), len(b.log)
         ends = {"A": [], "B": []}   # how much of its log each has had by the end of each tick
         for i in range(ticks):
             if i in actions:
                 actions[i]()
+            if munch and any(kind == "sound" and mc.Reader(bytes.fromhex(h)).varint() - 1 in EATING for kind, h in a.log[mark_a:]):
+                munch()
+                munch = None
             if not b_alive:
                 lock.leave(b)
             elif b in lock.bots:
@@ -179,7 +187,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             ends["A"].append(len(a.log) - mark_a)
             ends["B"].append(len(b.log) - mark_b)
         lock.sync()
-        steps.append({"step": name, "part": section[0], "runs": runs, "chance": chance, "told": told, "ends": ends,
+        steps.append({"step": name, "part": section[0], "runs": runs, "chance": chance, "told": told, "broken": broken, "ends": ends,
                       "A": a.log[mark_a:], "B": b.log[mark_b:]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
@@ -194,6 +202,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             return
         mark_a, mark_b = len(a.log), len(b.log)
         start()
+        since = len(b.log)
         for until, action in zip(then[::2], then[1::2]):
             since, marks, had, quiet = len(b.log), 0, 0, 0
             # (A block that should be gone is told no more of: three ticks without a word behind the first.)
@@ -207,11 +216,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                     raise SystemExit(f"{name}: {mining_ticks(since)} ticks of mining in {marks} loops, {until} were to come")
             if action:
                 action()
+        # What the server counts on by itself it counts by its loops, of which nobody is told: the step lasts until the block has
+        # gone, or it would be cracked on into the next ones, on either server as far as it has got.
+        if goes := getattr(start, "goes", None):
+            went, marks = mc.pack_block_pos(*goes()).hex() + "00", 0
+            while not any(kind == "block_update" and h == went for kind, h in b.log[since:]):
+                b.tick_end()
+                lock.mark()
+                marks += 1
+                if marks > 600:
+                    raise SystemExit(f"{name}: the block is there still, {marks} loops after its miner let go")
         for _ in range(ticks):
             b.tick_end()
             lock.mark()
         lock.sync()
-        steps.append({"step": name, "section": "mine", "late": getattr(start, "late", False),
+        steps.append({"step": name, "section": "mine",
                       "A": a.log[mark_a:], "B": b.log[mark_b:]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
@@ -373,9 +392,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     def spot(dx: int, what: str) -> tuple:
         return stands(dx, -2, what)
 
-    def hold(what: str, until: int, slot: int, end: str = "stop", dx: int = 0, late: bool = False):
+    def hold(what: str, until: int, slot: int, end: str = "stop", dx: int = 0, goes: bool = False):
         """B mines a block of `what` with what is in hotbar `slot` for `until` ticks, then ends it.
-        `late`: it says "done" too early, and the server counts on by itself (the diff is told)."""
+        `goes`: it says "done" too early, and the server counts on by itself, until the block has gone."""
         at = {}
 
         def start():
@@ -385,19 +404,22 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.sync()
             # (In one write: the arm swings in the tick the block is begun in, on either server.)
             b.c.send_together(b.destroy_packet(START_DESTROY, at["pos"]), ("punch",))
-        start.late = late
+        if goes:
+            start.goes = lambda: at["pos"]
         return start, until, {"stop": lambda: b.stop_destroy(at["pos"]), "abort": lambda: b.abort_destroy(at["pos"]),
                               "none": None}[end]
 
     def at_once(what: str, slot: int, dx: int = 0):
-        """...or lets go in the tick it began: too early, and the block goes a tick later."""
+        """...or lets go in the tick it began: too early, and the block goes when its time is up."""
+        at = {}
+
         def start():
-            pos = spot(dx, what)
+            pos = at["pos"] = spot(dx, what)
             lock.sync()
             b.select(slot)
             lock.sync()
             b.c.send_together(b.destroy_packet(START_DESTROY, pos), b.destroy_packet(STOP_DESTROY, pos))
-        start.late = True
+        start.goes = lambda: at["pos"]
         return (start,)
 
     PICK, DIAMOND, SHEARS, SWORD, SILK, WORN, LASTING, FAST, HAND = range(9)
@@ -412,7 +434,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # of it and stage 7: the server takes the word of a client that says it is done.
     mine("stone by hand, held until it gives: nothing drops", *hold("stone", 107, HAND))
     mine("stone by hand, given up at a quarter", *hold("stone", 36, HAND, "abort"))
-    mine("stone by hand, called done at a quarter: it goes a tick later", *hold("stone", 36, HAND, late=True))
+    mine("stone by hand, called done at a quarter: it goes in its time", *hold("stone", 36, HAND, goes=True))
     mine("a torch: at once, and it drops", *hold("torch", 0, HAND, "none"))
     mine("a log by hand", *hold("oak_log", 48, HAND))
     mine("obsidian with a diamond pickaxe: the pickaxe wears", *hold("obsidian", 154, DIAMOND))
@@ -476,10 +498,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("...and mining fatigue II in its place", lambda: (lock.console(f"effect clear {name_b}"),
                                                            lock.console(f"effect give {name_b} mining_fatigue 600 1")))
     mine("glass by hand under mining fatigue II", *hold("glass", 79, HAND))
-    mine("...called done at a third: it is not", *hold("glass", 36, HAND, late=True))
+    mine("...called done at a third: it goes in its time", *hold("glass", 36, HAND, goes=True))
     step("B's effects are taken off", lambda: lock.console(f"effect clear {name_b}"))
     step("the console makes B an adventurer to mine", lambda: lock.console(f"gamemode adventure {name_b}"))
-    mine("an adventurer mines nothing", *hold("stone", 0, HAND, "stop", late=True))
+    mine("an adventurer mines nothing", *hold("stone", 0, HAND, "stop"))
     step("the console makes B creative to mine", lambda: lock.console(f"gamemode creative {name_b}"))
     mine("a creative sword breaks nothing", *hold("stone", 0, SWORD, "none"))
     mine("a creative pickaxe breaks at once, drops nothing and does not wear", *hold("stone", 0, PICK, "none"))
@@ -562,7 +584,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     rest()
     step("a fist that has not rested: a fifth of a point", tired_hit)
     rest()
-    step("a hit within the cooldown of another: nothing more", {0: hit, 3: tired_hit}, ticks=10)
+    # (An arm that has begun to swing begins anew when it is more than half done - SwingState.startIfAble: four of its player's ticks -,
+    # and a client tick is one of those or two: the second hit is dealt when the first swing is over on either server.)
+    step("a hit within the cooldown of another: nothing more", {0: hit, 8: tired_hit}, ticks=15)
     rest()
     step("an iron sword, rested: six, and a sweep of nobody", {0: lambda: b.select(SWORD_), 20: hit}, ticks=28)
     rest()
@@ -818,15 +842,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # A cake is eaten where it stands (CakeBlock.eat): a slice a click, by who may eat.
     cake = above(ground(-1, -2))
     step("the console stands a cake", lambda: lock.console("setblock {} {} {} minecraft:cake".format(*cake)))
-    step("a creative player takes a slice", lambda: (b.select(6), b.use_on(cake)))
+    # (What is in a hand is told in its player's own tick, behind the level's: another slot and what is done with it, sent one behind the
+    # other, are read in one loop or in two, and are told in the one order or the other. So the hand first, and then the rest.)
+    step("a creative player takes a slice", {0: lambda: b.select(6), 3: lambda: b.use_on(cake)}, ticks=11)
     step("...and with the off hand none", lambda: b.use_on(cake, hand=1))
     step("the console makes B a survivor to eat", lambda: lock.console(f"gamemode survival {name_b}"))
     step("full: an apple is not begun", lambda: (b.select(0), b.use()), ticks=12)
     step("...and no slice taken", lambda: (b.select(6), b.use_on(cake)))
     step("the console takes the block under the cake", lambda: lock.console(
         "setblock {} {} {} minecraft:air".format(cake[0], cake[1] - 1, cake[2])))
-    step("...and puts it back", lambda: (lock.console("setblock {} {} {} minecraft:grass_block".format(cake[0], cake[1] - 1, cake[2])),
-                                         b.select(0)))
+    step("...and puts it back", {0: lambda: lock.console("setblock {} {} {} minecraft:grass_block".format(cake[0], cake[1] - 1, cake[2])),
+                                 3: lambda: b.select(0)}, ticks=11)
     step("a golden apple can always be eaten: regeneration and four hits in store",
          {0: lambda: (b.select(3), b.use()), 40: unseen}, ticks=46)
     step("a stew leaves its bowl where it was, and its eater seeing in the dark", {0: lambda: (b.select(1), b.use()), 40: unseen}, ticks=46)
@@ -838,11 +864,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # A totem in a hand, and a hit that would be the end: one point of health, the totem gone, and what it gives.
     step("a totem keeps death off", {0: lambda: b.select(8), 3: lambda: lock.console(f"damage {name_b} 100"), 10: unseen}, ticks=16)
     step("the console heals B again", lambda: lock.console(f"effect give {name_b} instant_health 1 5"), ticks=6)
-    step("another slot ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.select(0)}, ticks=45)
-    step("letting go ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.action(RELEASE_USE)}, ticks=45)
+    step("another slot ends it", {0: lambda: (b.select(3), b.use()), "munch": lambda: b.select(0)}, ticks=45)
+    step("letting go ends it", {0: lambda: (b.select(3), b.use()), "munch": lambda: b.action(RELEASE_USE)}, ticks=45)
     step("throwing one of four away does not: another is eaten",
-         {0: lambda: (b.select(3), b.use()), 10: lambda: b.action(DROP_ONE), 40: unseen, 44: lambda: lock.console("kill @e[type=minecraft:item]")}, ticks=50)
-    step("the other hand ends it", {0: b.use, 10: lambda: b.action(SWAP_HANDS)}, ticks=45)
+         {0: lambda: (b.select(3), b.use()), "munch": lambda: b.action(DROP_ONE), 40: unseen, 44: lambda: lock.console("kill @e[type=minecraft:item]")}, ticks=50)
+    step("the other hand ends it", {0: b.use, "munch": lambda: b.action(SWAP_HANDS)}, ticks=45)
     step("eaten with the off hand", {0: lambda: b.use(1), 40: unseen}, ticks=46)
     step("an adventurer eats too", {0: lambda: lock.console(f"gamemode adventure {name_b}"), 3: lambda: b.use(1), 44: unseen}, ticks=50)
     # Chorus fruit: somewhere else within eight blocks - where is each server's own draw - told to
@@ -1149,7 +1175,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 elif name == "add_entity_motion":       # ...and whom it throws how
                     rows.append((name, f"{ids.get(r.varint(), 'itself')} " + " ".join(f"{v:.3f}" for v in mc.read_lp_vec3(r))))
                 elif name == "level_particles":
-                    particle, _, _ = r.varint(), r.bool(), r.bool()
+                    particle = r.varint()
+                    if particle == mc.PARTICLE["kBlock"]:       # (BlockParticleOption: the dust of a landing behind a smash)
+                        particle = f"block {r.varint()}"
+                    r.bool(), r.bool()
                     at = (r.f64() - bx, r.f64(), r.f64() - bz)
                     spread = (r.f32(), r.f32(), r.f32(), r.f32(), r.f32(), r.f32())
                     rows.append((name, f"{particle} at {at[0]:.3f} {at[2]:.3f} by " + " ".join(f"{v:g}" for v in spread)
@@ -1205,7 +1234,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if holder - 1 in EATING:
                     volume, pitch = r.f32(), r.f32()
                     assert volume in (0.5, 1.0) and 0.6 <= pitch <= 1.4, (volume, pitch)
-                    rows.append((name, f"{EATING[holder - 1]} source {source}"))
+                    row = (name, f"{EATING[holder - 1]} source {source}")
+                    # (A meal that is broken off: how many munches there were by then hangs on how soon the client was heard.)
+                    if not (st.get("broken") and rows and rows[-1] == row):
+                        rows.append(row)
                 elif source in (SOURCE_BLOCKS, SOURCE_PLAYERS):
                     rows.append((name, f"event {holder - 1} source {source} volume {r.f32():g} pitch {r.f32():g}"))
             elif name == "block_update":
@@ -1233,11 +1265,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 pos = mc.unpack_block_pos(r.u64())
                 stage = r.u8()
                 if near(pos):
-                    # A block that is counted on after its miner let go is shown at a stage that is the
-                    # low byte of a tick count: whatever it is, after the first.
                     shown = "stage %d" % stage if stage < 10 else "none" if stage == 255 else "over"
-                    if st.get("late") and any(row[0] == name for row in rows):
-                        shown = "counted on"
                     rows.append((name, f"{ids.get(eid, eid)} {shown}"))
             elif name in OF_MINING and st.get("section") != "mine" and not hits:
                 continue    # (what the steps of the arm were never held to: see OF_MINING)

@@ -179,11 +179,15 @@ struct CreeperOwn {       // Creeper
 struct SkeletonOwn {     // AbstractSkeleton
     u8 attack_interval;  // RangedBowAttackGoal.attackIntervalMin, as reassessWeaponGoal last set it: by the difficulty then
 };
-// A ConversionTracker: Zombie's drowningTracker (what a husk's eyes under water count to), Skeleton's
-// freezingTracker. Whether it converts now is shown, and is the entity's (cold::kConverting).
+// A ConversionTracker: Zombie's drowningTracker (what a husk's eyes under water count to) and its freezingTracker, Skeleton's
+// freezingTracker. Whether it converts now is shown, and is the entity's (cold::kConverting; of a zombie that freezes
+// cold::kFreezing).
 struct ConversionOwn {
     i32 affliction;  // afflictionTime: the ticks it has been afflicted for; -1 after a tick that it was not
     i32 conversion;  // conversionTime: what is left of the conversion, while it converts
+};
+struct ZombieOwn {  // Zombie
+    ConversionOwn drowns, freezes;
 };
 struct ArmadilloOwn {    // Armadillo
     i32 scute_time;      // scuteTime: the ticks of its mind until it sheds a scute
@@ -295,6 +299,9 @@ struct RangedState {
     u64 target;        // target: whom canUse last found it after (an entity handle), kept while its way is walked
     i32 attack_time1;  // attackTime + 1: -1 as it is made
     i32 see_time;      // seeTime
+    // What its last search for a way found: it asks for one with every tick in which it goes on, and where it cannot get to its
+    // target that would be a look at all it can reach, each time (nav_move_to_entity_again).
+    ai::NavAsked asked;
 };
 struct HorseOwn {        // AbstractHorse
     i32 eating_counter;  // eatingCounter: the ticks it has grazed for (that it does is shown: Cold::horse)
@@ -342,7 +349,7 @@ struct OwnOf {
 MOBS_OWN(AgeableMob, AgeableOwn)
 MOBS_OWN(Animal, AnimalOwn)
 MOBS_OWN(Chicken, ChickenOwn)
-MOBS_OWN(Zombie, ConversionOwn)
+MOBS_OWN(Zombie, ZombieOwn)
 MOBS_OWN(Creeper, CreeperOwn)
 MOBS_OWN(AbstractSkeleton, SkeletonOwn)
 MOBS_OWN(Skeleton, ConversionOwn)
@@ -619,6 +626,9 @@ struct Goals {
     static bool ranged_can_continue(T& t, const Row& row, void* state);
     static void ranged_stop(T& t, const Row& row, void* state);
     static void ranged_tick(T& t, const Row& row, void* state);
+    // ...of one whose least and most interval are asked for each time, and that goes on walking where it can shoot (`stops`:
+    // stopWhenInRange)
+    static void ranged_tick_by(T& t, const Row& row, void* state, i32 least, i32 most, bool stops);
     static bool move_towards_can_use(T& t, const Row& row, void* state);
     static bool move_towards_can_continue(T& t, const Row& row, void* state);
     static void move_towards_start(T& t, const Row& row, void* state);

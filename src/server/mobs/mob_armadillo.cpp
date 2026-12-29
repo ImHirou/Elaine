@@ -40,6 +40,8 @@ constexpr i32 kRollingTicks = 10, kUnrollingTicks = 30, kScaredTicks = 50;  // a
 
 // Entity.playSound(sound, volume, pitch): where it is, by its kind's source - unless it is silent.
 void Game::mob_play_sound(u32 row, u32 sound, float volume, float pitch) {
+    if (UNLIKELY(sound == mobs::kNoSound))
+        return;  // (a sound variant's that a data pack made without: "ifPresent(this::playSound)")
     const entity::Cold* cold = ents_.cold(row);
     if (cold && (cold->bits & entity::cold::kSilent)) return;
     play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], volume, pitch);
@@ -206,7 +208,7 @@ void Game::armadillo_step(MobTick& t) {
     const double x = t.self.x, y = t.self.y, z = t.self.z;
     std::vector<ItemStack> shed = mob_loot(t.row, gen::loot::kArmadilloShed);
     const bool any = !shed.empty();
-    for (ItemStack& stack : shed) spawn_item(std::move(stack), x, y, z, 10);  // "this::spawnAtLocation"
+    for (ItemStack& stack : shed) spawn_at_location(std::move(stack), x, y, z);  // "this::spawnAtLocation"
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return;
     // "playSound(SoundEvents.ARMADILLO_SCUTE_DROP, 1.0f, (random.nextFloat() - random.nextFloat()) * 0.2f + 1.0f)"
     if (any) {
@@ -255,7 +257,7 @@ bool Game::brush_off_scute(u32 row, const ItemStack& tool, u32 by) {
     if (Behaviors::is_baby(*this, row)) return false;
     const u32 slot = ents_.slot[row];
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-    for (ItemStack& stack : mob_loot(row, gen::loot::kArmadilloBrush, &tool, by)) spawn_item(std::move(stack), x, y, z, 10);
+    for (ItemStack& stack : mob_loot(row, gen::loot::kArmadilloBrush, &tool, by)) spawn_at_location(std::move(stack), x, y, z);
     if ((row = ents_.by_slot(slot)) != kNone) mob_play_sound(row, gen::sound::kEntityArmadilloBrush, 1.0f, 1.0f);
     if (row != kNone) game_event_of(events::kEntityInteract, row);
     return true;

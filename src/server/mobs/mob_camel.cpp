@@ -268,7 +268,7 @@ Game::Used Game::camel_interact(u32 pi, u32 row, u32 hand) {
 
 // AbstractHorse.causeFallDamage: it is heard to land from over a block, whatever that does to it, and - behind the hurt -
 // so is the block. LivingEntity's own two thuds are not.
-void Game::horse_fell(u32 row, double distance, float modifier, u32 type) {
+bool Game::horse_fell(u32 row, double distance, float modifier, u32 type) {
     const entity::Cold* cold = ents_.cold(row);
     const bool llama = entity::is_llama(ents_.type[row]);  // Llama.causeFallDamage: it is not, and a fall of six blocks hurts it
     if (distance > 1.0 && !llama) {
@@ -278,16 +278,17 @@ void Game::horse_fell(u32 row, double distance, float modifier, u32 type) {
     const u32 slot = ents_.slot[row];
     const i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
                                            ents_.attrs.value(slot, attr::kFallDamageMultiplier));
-    if (damage <= 0) return;
+    if (damage <= 0) return false;
     if (!llama || distance >= 6.0) {
         const entity::Handle self = ents_.handle(row);
         hurt(row, entity::damage_of(type), static_cast<float>(damage));
-        if ((row = ents_.resolve(self)) == kNone) return;
+        if ((row = ents_.resolve(self)) == kNone) return true;
         fall_to_passengers(row, distance, modifier, type);  // (behind its own hurt, and of a fall that hurts it alone)
-        if ((row = ents_.resolve(self)) == kNone) return;
+        if ((row = ents_.resolve(self)) == kNone) return true;
     }
     cold = ents_.cold(row);
     if (!(cold && (cold->bits & entity::cold::kSilent))) play_block_fall_sound(row, kNone);
+    return true;
 }
 
 // ---------------------------------------------------------------------------- its tag

@@ -2,7 +2,7 @@
 // Steering against walks a vanilla server's mobs took: the ground navigation, the four controls and
 // phys::living_move, replayed with no game.
 //
-// tests/unit/data/walks.bin is what tools/vanilla/mob_probe.py recorded on a vanilla 26.3 server (`compare.py
+// tests/unit/data/walks.bin is what tools/vanilla/mob_probe.py recorded on a vanilla 26.4 server (`compare.py
 // mob_probe -k walk --keep <dir>`, then `mob_probe.py emit-walks`): a cow (a pig, a chicken) on a plot of a flat world, a
 // fixture in its way - a slab, a block to jump, a fence, ice, honey, a maze - and a player with its food in
 // a hand at the other end. A TemptGoal draws nothing, so the walk is a function of the blocks: where the mob

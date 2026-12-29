@@ -17,6 +17,7 @@
 // this player reach, which items lie next to this one.
 //
 // What is NOT here: water and lava (an item floats in one and burns in the other), hoppers.
+#include "item/tool.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
@@ -59,6 +60,12 @@ Box item_box(const entity::Store& e, u32 row) {  // EntityDimensions.makeBoundin
 u32 Game::spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay, u64 age) {
     const double vx = random_double() * 0.2 - 0.1, vz = random_double() * 0.2 - 0.1;
     return spawn_item(std::move(stack), x, y, z, vx, 0.2, vz, pickup_delay, age);
+}
+
+// "if (itemStack.isEmpty() || itemStack.isBroken()) return null; ... entity.setDefaultPickUpDelay()"
+u32 Game::spawn_at_location(ItemStack stack, double x, double y, double z) {
+    if (UNLIKELY(item::broken(stack))) return kNone;
+    return spawn_item(std::move(stack), x, y, z, 10);
 }
 
 // new ItemEntity(level, x, y, z, stack, vx, vy, vz) + Level.addFreshEntity: a random yaw, and

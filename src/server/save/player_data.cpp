@@ -482,4 +482,11 @@ u32 player_dimension(std::span<const u8> bytes) {
     return dimension_from_file(bytes[1]);
 }
 
+bool player_is_newer(std::span<const u8> bytes) {
+    constexpr u8 kSaysDataVersion = 23;  // ...and of no version before
+    if (bytes.empty() || bytes[0] < kSaysDataVersion) return false;
+    if (bytes[0] > record::kPlayerVersion) return true;
+    return bytes.size() >= 4 && (u32{bytes[2]} << 8 | bytes[3]) > u32{proto::gen::kWorldVersion};
+}
+
 }  // namespace server

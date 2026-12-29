@@ -303,7 +303,7 @@ KeptLines::Function& KeptLines::known(u32 index) {
     return *at;
 }
 
-KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why, std::string& thrown) {
+KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why) {
     look();
     Function* const at = &known(index);
     if (LIKELY(at->templates.empty())) return at->plain;
@@ -334,6 +334,11 @@ KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why, st
     // substituteAndParse: every line of it is read now, and one that cannot be read is all of them.
     Body made = lines_of(index, f.id + "/" + std::to_string(macros::hash_of(at->parameters)));
     std::string words, invalid;
+    // "catch (Exception e)", around all of it: what is no command is another error, which goes by.
+    const auto cannot = [&](std::string message) {
+        why = Text::translatable("commands.function.error.validation").arg(f.id).arg(std::move(message));
+        return Body();
+    };
     for (usize i = 0, macro = 0; i < f.lines.size(); ++i) {
         if (!f.lines[i].starts_with('$')) {
             made->lines[i] = at->plain->line(static_cast<u32>(i));
@@ -341,8 +346,7 @@ KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why, st
         }
         cmd::Error wrong;
         if (const u32 units = macros::fill(at->templates[macro++], values, words); UNLIKELY(units != 0)) {
-            thrown = macros::too_long(units, words);  // IllegalStateException
-            return {};
+            return cannot(macros::too_long(units, words));  // CommandFunction.checkCommandLineLength: IllegalStateException
         }
         made->lines[i] = keep(words, library_->functions->level, false, wrong);
         if (made->lines[i]) continue;
@@ -353,12 +357,7 @@ KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why, st
         why = Text::translatable("commands.function.error.parse").arg(f.id).arg(words).arg(cmd::error_text(wrong, words));
         return {};
     }
-    if (UNLIKELY(!invalid.empty())) {
-        why = Text::translatable("commands.function.error.validation")
-                  .arg(f.id)
-                  .arg("Failed to validate function '" + f.id + "': " + invalid);
-        return {};
-    }
+    if (UNLIKELY(!invalid.empty())) return cannot("Failed to validate function '" + f.id + "': " + invalid);
     filled.push_back({std::move(values), made});
     return made;
 }

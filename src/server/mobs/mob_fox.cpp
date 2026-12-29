@@ -265,7 +265,7 @@ struct ClassCode<Fox> {
             if (is(g, row, fox::kSits) && (in_water || is(g, row, fox::kSleeps))) set(g, row, fox::kSits, false);
             if (UNLIKELY(is(g, row, fox::kFaceplanted)) && g.random_float() < 0.2f) {
                 const BlockPos pos{floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
-                g.level_event(2001, pos, static_cast<i32>(g.world_.block(pos.x, pos.y, pos.z)));
+                g.destroy_block_event(row, pos, g.world_.block(pos.x, pos.y, pos.z));
             }
         }
         FoxOwn& o = own_of(m);
@@ -362,7 +362,7 @@ struct ClassCode<Fox> {
         const ItemStack held = g.equipment(row, eq::kMainhand);
         if (held.empty()) return;
         const u32 slot = g.ents_.slot[row];
-        g.spawn_item(held, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], 10);  // spawnAtLocation
+        g.spawn_at_location(held, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]);  // spawnAtLocation
         g.equip_in_world(g.ents_.by_slot(slot), eq::kMainhand, ItemStack());
     }
 

@@ -88,18 +88,21 @@ void finish_chunk(GenChunk& g, LoadedChunk& out) {
     }
     // Block entities are the game's records, written by the game: it is handed what generation
     // made of them as it lies (ChunkParts::made_block_entities).
-    if (!g.block_entities.empty()) {
-        usize bytes = 0;
-        for (const GenBlockEntity& e : g.block_entities) bytes += 8 + e.len;
-        u8* p = static_cast<u8*>(out.arena.alloc(bytes));
-        out.parts.made_block_entities = {p, bytes};
-        for (const GenBlockEntity& e : g.block_entities) {
-            store_le<u32>(p, e.at);
-            store_le<u32>(p + 4, e.len);
-            if (e.len) std::memcpy(p + 8, g.tags.data() + e.tag, e.len);
-            p += 8 + e.len;
-        }
+    if (!g.block_entities.empty()) out.parts.made_block_entities = made_block_entities(g, out.arena);
+}
+
+std::span<const u8> made_block_entities(const GenChunk& g, ChunkArena& arena) {
+    usize bytes = 0;
+    for (const GenBlockEntity& e : g.block_entities) bytes += 8 + e.len;
+    u8* p = static_cast<u8*>(arena.alloc(bytes));
+    const std::span<const u8> made{p, bytes};
+    for (const GenBlockEntity& e : g.block_entities) {
+        store_le<u32>(p, e.at);
+        store_le<u32>(p + 4, e.len);
+        if (e.len) std::memcpy(p + 8, g.tags.data() + e.tag, e.len);
+        p += 8 + e.len;
     }
+    return made;
 }
 
 }  // namespace world

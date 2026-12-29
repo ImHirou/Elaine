@@ -299,10 +299,7 @@ class Menu {
     bool jukebox() const { return kind_ == Kind::kChest && jukebox_; }
     // How many of Containers::numbers' numbers the open menu shows (ContainerData.getCount).
     u32 numbers_shown() const {
-        return kind_ == Kind::kBrewing                       ? 4
-               : kind_ == Kind::kLectern || jukebox() ? 1
-               : kind_ == Kind::kBeacon                      ? 3
-                                                             : 0;
+        return kind_ == Kind::kBrewing ? 4 : kind_ == Kind::kLectern || jukebox() ? 1 : kind_ == Kind::kBeacon ? 3 : 0;
     }
     // BeaconMenu.paymentSlot: what was paid with, while the menu is open.
     ItemStack& payment() { return table_[0]; }

@@ -1,6 +1,6 @@
 # Data packs: what a world's packs hold, who has it, and what a reload does
 
-A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26), and every kind of file that vanilla 26.3 reads out of one is read here ("What is read"); what of a kind is refused or left out stands with
+A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26), and every kind of file that vanilla 26.4 reads out of one is read here ("What is read"); what of a kind is refused or left out stands with
 the kind, and under "Where this differs from vanilla". Why it is built as it is, and what was counted for it: `docs/data-packs-design.md`.
 
 This file goes from what holds for all kinds to each by itself: which packs there are and what lies over what; when each kind is read, and how a reader is written ("A kind of its own"); the numbers of what packs bring, and what is left when a pack goes; tags; how the program's tables come to
@@ -410,9 +410,10 @@ What an animal is one of and sounds like, what a block makes of a sulfur cube, p
 - What one is made as where a filter has taken the jar's default is the first there is (`Variants::made_as`; `VariantUtils.getDefaultOrAny`), and is said to clients: they have the jar's still.
 - **A sound that a pack has written out** (`{"sound_id": "x:growl", "range": 40}`, which is how a pack has a sound of its own) has a number behind those of the registry (`proto/sounds.hpp`), so a row of a table has a sound in two bytes whichever it is. A reader takes it by `sounds_of(out).of(record, key)`;
   who sends one writes it by `put_sound` and asks `sound_range` how far it is heard. `cb::Sound` and `cb::SoundEntity` do.
+  A field that need not be there (`Optional<Holder<SoundEvent>>`: what an animal's variant and an archetype say) is taken by `if_there`: without it it is `kSilent`, and whoever plays one asks (`mob_play_sound`, `make_sound` do).
 - **How a block sounds** (`block_sound_set/`, `read/block_sounds.cpp`; 26.4): which set a block has is code (`gen::block_sound::kOf`), what is in a set is a row (`kSets`) of up to five sounds, a volume and a pitch. **Whoever plays one asks `world::sounds_of(state)`** (`world/block_sounds.hpp`); a sound that
   is not there - a set may leave out any, and some blocks have no set - is `kNoSound`, over which `Game::play_sound` passes. A client is told of the sets and plays what it breaks and hits by itself. One whose file is wrong is heard as nothing.
-- **What a dispenser does** (`dispense_behavior/`, `read/dispense.cpp`; 26.4) no client is told: `redstone.md`. An entry whose file is wrong is a list of nothing, and its items stay in the dispenser with a click.
+- **What a dispenser does** (`dispense_behavior/`, `read/dispense.cpp`; 26.4): `redstone.md`. A client is told of the lists, though the server alone goes by them. An entry whose file is wrong is a list of nothing, and its items stay in the dispenser with a click.
 - **A block may be of several archetypes of a sulfur cube**, and a cube takes what all of them say. Such an item has a row of its own, behind those of the registry. Whether a cube swallows it is the tag's to say (`Swallowed::swallowed`), and what is swallowed may be of none.
   What it gives the cube's attributes goes the way of what is worn (`change_worn_modifiers`), under the bound that all have who give an entity any (`entity::Attributes::kMostWeight`): an archetype over it is a mistake, and so is the one with which an item comes to be. (Of `scale`: a client shows the cube so large, and to the server it is as large as ever, as with a stack that gives it.)
 - One of these whose file is wrong: an animal looks like the first of the jar's and sounds like the classic one; a song is over at once, a horn is silent; a chat type reads as a player's word does; an archetype is of no item; a dialog is none that anybody can name.

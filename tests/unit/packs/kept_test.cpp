@@ -518,7 +518,7 @@ TEST_F(PackLeaves, AChunkHasPlainsWhereABiomeIsGone) {
         const world::Chunk& c = r.chunk();
         EXPECT_TRUE(c.dirty);  // (so that it is forgotten there as well)
         EXPECT_EQ(c.biome[0], kPlains);
-        EXPECT_EQ(c.biome[1], kBiomes);  // b's, which has moved up
+        EXPECT_EQ(c.biome[1], kBiomes);   // b's, which has moved up
         EXPECT_EQ(c.biomes[2].count, 3);  // (each once: what was a's and what was plains are one)
         for (u32 i = 0; i < world::kSectionVolume; ++i)
             ASSERT_EQ(c.biome_at(2, i), (std::array<u16, 4>{kPlains, kDesert, kPlains, kBiomes})[i % 4]) << i;

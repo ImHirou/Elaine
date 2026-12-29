@@ -27,6 +27,7 @@
 #include <cmath>
 #include <utility>
 
+#include "base/clamp.hpp"
 #include "item/food.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
@@ -310,10 +311,10 @@ void Game::effects_come_along(u32 pi) {
     effects_dirty(pi);
 }
 
-// LivingEntity.setAbsorptionAmount: "internalSetAbsorptionAmount(Mth.clamp(absorption, 0.0f, getMaxAbsorption()))".
+// LivingEntity.setAbsorptionAmount: "internalSetAbsorptionAmount(Math.clamp(absorption, 0.0f, getMaxAbsorption()))".
 void Game::set_absorption(u32 row, float absorption) {
     const float most = static_cast<float>(ents_.attrs.value(ents_.slot[row], attr::kMaxAbsorption));
-    ents_.set_absorption(row, absorption < 0.0f ? 0.0f : std::min(absorption, most));
+    ents_.set_absorption(row, base::java_clamp(absorption, 0.0f, most));
 }
 
 // MobEffect.applyEffectTick, by the class of the effect. False: the effect is over (and is taken

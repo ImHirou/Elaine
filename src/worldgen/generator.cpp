@@ -347,8 +347,8 @@ void NoiseGenerator::locate(Search& search) {
     };
     if (search.radius == -2) {
         // MapItem.renderBiomePreviewMap's first loop: the biome at the sea's level of each point of the
-        // map (LevelReader.getBiome: BiomeManager's cell, and - of a chunk that is not there, which is
-        // every chunk of a place nobody has been to - the generator's biome for it).
+        // map, as it is of a chunk that is not there (LevelReader.getUncachedBiome: BiomeManager's cell), which is
+        // every chunk of a place nobody has been to. Of one that is there Game::found_map asks the chunk.
         const i32 scale = 1 << search.zoom;
         const i32 start_x = map_center(search.at[0], search.zoom) / scale - 64,
                   start_z = map_center(search.at[2], search.zoom) / scale - 64;

@@ -5,7 +5,7 @@
 //   finalizeSpawn         one in thirty has a zombified piglin on it, one in ten of the others a young one of its own
 //   and elsewhere: canStandOnFluid, getLiquidCollisionShape, checkFallDamage (gen_physics.LAVA_WALKERS: phys::Kind::lava_walker,
 //     world::Who::lava), createNavigation (ai/navigation.cpp), getWalkTargetValue (Goals::walk_value), StriderGoToLavaGoal
-//     (goals_blocks.cpp), getAmbientSound (Game::play_ambient_sound), canUseSlot and getEquipSound (pickup.cpp),
+//     (goals_blocks.cpp), getAmbientSound (Game::play_ambient_sound), canUseSlot and getSaddleEquipSound (pickup.cpp),
 //     checkStriderSpawnRules and checkSpawnObstruction (spawn_rules.cpp), playStepSound (gen_steps), and all of it that is of who
 //     sits on it: mobInteract, tickRidden, boost (mounts.cpp), its seat, its driver, where one gets off (gen_riding).
 //
@@ -78,7 +78,10 @@ void Game::strider_before(u32 slot, u32 row, const ai::Mind& m) {
     const phys::Body& body = movers_[slot].body;
     const auto warm = [&] {
         const i32 x = floor_i(ents_.x[row]), z = floor_i(ents_.z[row]);
-        if (body.lava_height > 0 || world::is(world_.block(x, floor_i(ents_.y[row]), z), mobs::kStriderWarm)) return true;
+        // "getFluidHeight(FluidTags.LAVA) > 0.0"
+        if (phys::fluid_height_of(body, world::fluid::kInLava) > 0 ||
+            world::is(world_.block(x, floor_i(ents_.y[row]), z), mobs::kStriderWarm))
+            return true;
         // getBlockStateOnLegacy: Entity.getOnPos(0.2f) - in the column of the block that holds it up, if one does. (One that is
         // that block itself, as a fence is, is no lava.)
         const i32 y = floor_i(ents_.y[row] - static_cast<double>(0.2f));

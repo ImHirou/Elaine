@@ -393,7 +393,8 @@ TEST(Fly, WhatTravelsFlyingDoesNotFall) {
 }
 
 // omnidirectionalAirMover: the air holds a bee up as it does sideways. It falls like all others, unless it has no gravity - and
-// no fall of it is counted (checkFallDamage is empty).
+// how far is counted as of them (Entity.updateFallDistanceAndCheckFallDamage: that nothing comes of it is checkFallDamage's,
+// which is empty).
 TEST(Fly, ABeeFallsSlower) {
     Sky sky;
     const phys::Kind bee = phys::living_kind(entity_type::kBee), wither = phys::living_kind(entity_type::kWither);
@@ -403,8 +404,8 @@ TEST(Fly, ABeeFallsSlower) {
     EXPECT_EQ(m.vel[1], -0.08 * static_cast<double>(0.91f));
     EXPECT_EQ(w.vel[1], -0.08 * static_cast<double>(0.98f));
     tick(sky, bee, m, b), tick(sky, wither, w, wb);
-    EXPECT_EQ(b.fall_distance, 0.0);
-    EXPECT_GT(wb.fall_distance, 0.0);
+    EXPECT_EQ(b.fall_distance, kHigh - m.pos[1]);
+    EXPECT_EQ(wb.fall_distance, kHigh - w.pos[1]);
     phys::Motion h{{0.5, kHigh, 0.5}, {0, 0, 0}};
     phys::Body hovers;
     hovers.no_gravity = true;

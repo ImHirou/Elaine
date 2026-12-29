@@ -1016,7 +1016,8 @@ TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
     EXPECT_EQ(std::vector<u8>(mixed.chunk.made_entities.bytes, mixed.chunk.made_entities.bytes + mixed.chunk.made_entities.len),
               want);
     EXPECT_TRUE(kept_is(mixed, {all + 1, 1}));
-    EXPECT_FALSE(mixed.chunk.dirty);  // (nothing of it is made yet: on disk it is what it was)
+    // (Nothing of it is made yet: on disk it is what it was. That its cells are to be written as blocks is the store's to say.)
+    EXPECT_FALSE(mixed.chunk.dirty);
     // An import's alone are not touched; nor is what is kept by a version nobody knows.
     LoadedChunk imported, unknown;
     version_4(imports, 1, imported);
@@ -1858,7 +1859,9 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
     proto::Reader r(lc.parts.block_entities.data(), lc.parts.block_entities.size());
     // (the version that knows what redstone, a sculk catalyst and a jukebox keep, and a crafter's time to the last bit; the
     // import writes none of it)
-    EXPECT_EQ(r.u8v(), 8);
+    // ...and says of which data version its numbers are.
+    EXPECT_EQ(r.u8v(), 9);
+    EXPECT_EQ(r.be16(), proto::gen::kWorldVersion);
     ASSERT_EQ(r.varint(), 4u);
     const auto stack = [&]() -> std::pair<u32, u32> {
         const u32 count = r.varint();

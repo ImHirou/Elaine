@@ -146,11 +146,13 @@ def components_a_stone_is_worn(srv: Server):
     run_command(a, "clear Bob")
     bx, by, bz = int(SPAWN[0]) + 4, int(SPAWN[1]), int(SPAWN[2])
     b.send("move_player_pos", struct.pack(">dddB", bx - 0.5, by, bz + 0.5, 1))
-    for says, worn in (("false", False), ("true", True)):
-        run_command(a, f'setblock {bx} {by} {bz} dispenser[facing=west]{{Items:[{{Slot:0b,id:"minecraft:stone",count:1,components:{{equippable:{{slot:"head",dispensable:{says}}}}}}}]}}')
+    # (What a dispenser does with a stack is `dispense_behavior`, and a stone's own knows nothing of wearing: 26.4.)
+    for says, does, worn in (("false", "equipment", False), ("true", "default", False), ("true", "equipment", True)):
+        run_command(a, f'setblock {bx} {by} {bz} dispenser[facing=west]{{Items:[{{Slot:0b,id:"minecraft:stone",count:1,components:{{'
+                       f'equippable:{{slot:"head",dispensable:{says}}},dispense_behavior:"{does}"}}}}]}}')
         run_command(a, f"setblock {bx} {by + 1} {bz} redstone_block")
         settle(a, b, ticks=10)
-        assert (HEAD in bob.equipment) == worn, (says, bob.equipment)
+        assert (HEAD in bob.equipment) == worn, (says, does, bob.equipment)
         run_command(a, f"fill {bx} {by} {bz} {bx} {by + 1} {bz} air")
         run_command(a, "kill @e[type=item]")
         run_command(a, "clear Bob")
