@@ -326,7 +326,7 @@ WorldRows::Tested WorldRows::tested(Record& its, u32 deep) {
         made.row = {all ? ft::RuleOp::kAllOf : ft::RuleOp::kAnyOf, append(its, rule_lists_, std::span<const u16>(rows)),
                     static_cast<i32>(rows.size())};
     } else {
-        its.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:rule_test]: " + type);
+        its.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:rule_test_type]: " + type);
     }
     return made;
 }

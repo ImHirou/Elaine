@@ -614,9 +614,6 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         if "CropBlock" in self.classes[name] and of["class"] in ("CropBlock", "PotatoBlock", "CarrotBlock", "BeetrootBlock"):
             # CropBlock.canSurvive, which none of these has another of: on farmland, in the light.
             return ("kCrop", named(sets.block_tag("minecraft:supports_crops"), "crops stand on"), 0, 0), True
-        if cls == "MushroomBlock":
-            return ("kMushroom", named(sets.block_tag("minecraft:overrides_mushroom_light_requirement"), "a mushroom needs no dark on"),
-                    named(sets.facts["solid_render"], "of whole blocks that let no light through"), 0), True
         if cls == "FireBlock":
             # FireBlock.canSurvive: on a face that holds it, or beside what burns (canBurn: a block of igniteOdds,
             # in a state that is not waterlogged).
@@ -1757,11 +1754,10 @@ struct NoiseProvider {
 // BlockState.canSurvive. kAll: each of kSurvivePairs[a .. a + b) holds - the block at its offset is in
 // its set. kSugarCane: the block below is of set a, or of set b with a block of set c on one of its
 // four sides. kSmallDripleaf: the block below is of set a, or the place holds a block of set b and
-// the block below is of set c. kMushroom: the block below is of set a, or it is dark enough and
-// that block is of set b. kFire: the block below is of set a, or one of the six beside it is of set b.
+// the block below is of set c. kFire: the block below is of set a, or one of the six beside it is of set b.
 // kUnported: a class that waits for its code. kByRule (a data pack's): whatever the state is, the rule of its block
 // (world/stay.hpp).
-enum class SurviveOp : u8 { kAlways, kNever, kAll, kSugarCane, kSmallDripleaf, kMushroom, kCrop, kFire, kUnported, kByRule };
+enum class SurviveOp : u8 { kAlways, kNever, kAll, kSugarCane, kSmallDripleaf, kCrop, kFire, kUnported, kByRule };
 struct Survive {
     SurviveOp op;
     u32 a, b, c;
