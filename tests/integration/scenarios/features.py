@@ -756,7 +756,8 @@ def features_what_is_saved():
             settle(one[0])
             before = _features_memory(srv)
             clients = one + _features_crowd(srv, 1, 101)
-            settle(clients[-1])
+            time.sleep(0.5)     # (a few ticks: what they are sent is dropped unread, so no answer can be waited for)
+            still_here(clients)
             memory = (_features_memory(srv) - before) / 100
             joined = _features_join_bytes(srv, "Late")
             clients += _features_crowd(srv, 101, 499, clients)
@@ -841,7 +842,8 @@ def _features_tick(srv: Server, clients: list, walks: bool, seconds: int = 11) -
         begun = time.time()
         if walks:
             for i, c in enumerate(clients):
-                x, z = SPAWN[0] - 8 + i % 23 * 0.6875 + tick % 4 * 0.25, SPAWN[2] - 8 + i // 23 * 0.6875
+                # (None of them further than ten blocks from where all of them begin: no packet takes anybody further.)
+                x, z = SPAWN[0] - 7 + i % 23 * 0.625 + tick % 4 * 0.25, SPAWN[2] - 6.5 + i // 23 * 0.59375
                 c.send("move_player_pos", struct.pack(">dddB", x, SPAWN[1], z, 1))
         still_here(clients)
         time.sleep(max(0.0, 0.05 - (time.time() - begun)))

@@ -131,8 +131,13 @@ class _PacksWorld:
 
     def __exit__(self, kind, *_):
         try:
-            if self.srv:
-                self.srv.stop() if kind else self.stop()
+            if self.srv and kind:       # (what went wrong may be the server's end: its log would be gone with the world)
+                code = self.srv.stop()
+                print(f"---- server exit code {code}, its log (tail) ----")
+                print("\n".join(self.srv.read_log().splitlines()[-60:]))
+                os.unlink(self.srv.log.name)
+            elif self.srv:
+                self.stop()
         finally:
             shutil.rmtree(self.path, ignore_errors=True)
 
