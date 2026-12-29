@@ -26,6 +26,11 @@
 //   kept     a store that writes nothing (`writes` false: a world that is run and not changed, by many servers at once it may be)
 //            keeps what is saved for as long as it runs (`kept_`): the chunk is read from those bytes when it is asked for again.
 //            Of all of them the kMostKept bytes that were saved last.
+//   unread   what cannot be read is somebody's all the same, and is not written over before it is kept: the bytes of a chunk that
+//   is
+//            broken, or a part of one (put_aside), go into a file of their own first, in `unreadable/` beside the regions. A
+//            chunk of a version of the game that this server does not know is whole: it stays where it is, for a server of that
+//            version, and is not saved here (`left_`) - nor is one whose bytes could not be put aside.
 //   made     a generator that makes chunks in stages has its own way through the workers
 //            (world/gen_pipeline.hpp): a chunk whose blocks are its to make waits here, with
 //            whatever else was read of it, until they come.
@@ -36,6 +41,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -113,6 +119,13 @@ class ChunkStore {
     // Keep these bytes (encode_chunk's) as the chunk at (cx, cz); they replace what was waiting.
     void save(i32 cx, i32 cz, std::span<const u8> bytes);
 
+    // These bytes, `what` of the chunk at (cx, cz), are none that this server can read all of: they are kept in a file of their
+    // own before the chunk is written without them. The same bytes are kept once.
+    void put_aside(i32 cx, i32 cz, const char* what, std::span<const u8> bytes);
+    // So much at the most, in files and in bytes, since the server started; of what is more the chunk is left as it is.
+    static constexpr u32 kMostAside = 4096;
+    static constexpr usize kMostAsideBytes = usize{256} << 20;
+
     // Whatever was saved of that chunk is in its file: nothing of it waits, or is with a worker. (True as well of a region that
     // cannot be opened: what is saved there is dropped, tick() says so in the log, and nobody is to wait for it.)
     bool written(i32 cx, i32 cz);
@@ -182,6 +195,7 @@ class ChunkStore {
     struct OpenJob;
     struct WriteJob;
     struct SyncJob;
+    struct AsideJob;
 
     Region& region(i32 rx, i32 rz);
     Region* find_region(i32 rx, i32 rz);
@@ -192,6 +206,9 @@ class ChunkStore {
     void look_around(LoadJob* job);
     void hand_out(LoadJob* job);
     void drop_queued(LoadJob* job);
+    void keep_unread(LoadJob& job, std::span<const u8> bytes) const;
+    void not_read(LoadJob& job);
+    void leave(i32 cx, i32 cz);
     void start_open(Region& r, bool create);
     void start_write(Region& r);
     void wait_again(Region& r, const Item& it);
@@ -211,6 +228,8 @@ class ChunkStore {
     static void write_done(base::Task& t);
     static void sync_work(base::Task& t);
     static void sync_done(base::Task& t);
+    static void aside_work(base::Task& t);
+    static void aside_done(base::Task& t);
 
     base::Workers& workers_;
     Layout layout_;
@@ -225,6 +244,10 @@ class ChunkStore {
     u64 written_ = 0;
     u64 saves_ = 0, flush_to_ = 0;  // how many times save() was called; as many as that were there at the last flush()
     u32 failures_ = 0;
+    std::unordered_set<u64> left_;  // chunks that are not saved, by place
+    u32 aside_ = 0, unknown_ = 0;   // files made in `unreadable/`; chunks of a version that is not known
+    usize aside_bytes_ = 0;
+    u32 asides_out_ = 0;                          // ...that a worker makes: nothing is written meanwhile
     bool sync_wanted_ = false, syncing_ = false;  // of a flush where the writes themselves do not sync
     std::vector<Region*> writing_;                // regions with a write out
     std::unordered_map<u64, Region*> regions_;    // looked at once per chunk loaded or saved, never per tick

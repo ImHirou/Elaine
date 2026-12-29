@@ -220,12 +220,16 @@ bool RegionFile::write(std::span<const Put> batch, bool sync, std::string& err) 
     return true;
 }
 
+bool region_stored(base::File fd, const RegionEntry& e, std::vector<u8>& stored, std::string& err) {
+    stored.resize(e.bytes);
+    if (pread_all(fd, stored.data(), stored.size(), static_cast<u64>(e.sector) * kRegionSector)) return true;
+    err = "short read";
+    return false;
+}
+
 bool region_read(base::File fd, const RegionEntry& e, std::vector<u8>& raw, std::string& err) {
-    std::vector<u8> stored(e.bytes);
-    if (!pread_all(fd, stored.data(), stored.size(), static_cast<u64>(e.sector) * kRegionSector)) {
-        err = "short read";
-        return false;
-    }
+    std::vector<u8> stored;
+    if (!region_stored(fd, e, stored, err)) return false;
     if (crc32_of(stored) != e.crc) {
         err = "checksum does not match";
         return false;

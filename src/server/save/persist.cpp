@@ -422,13 +422,15 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
     const u32 count = r.varint();
     if (!r.ok || !known) {
         LOG_ERROR("chunk %d, %d: its block entities are of a version this server does not read", c.x, c.z);
+        world_.store().put_aside(c.x, c.z, "block-entities", bytes);
         return;
     }
+    Unread unread;
     const auto keep = [&](std::span<const u8> tag) { return keep_tag(tag); };
     const auto stacks = [&](ItemStack* to, u32 n) {
         for (u32 i = 0; i < n; ++i) {
             // A stack this server would not take from a client it does not take from a file: the slot is empty.
-            if (item::read_kept(r, to[i], of.old) != item::Verdict::kOk) to[i] = {};
+            unread.stack(r, to[i], of.old, "a block entity");
         }
     };
     base::ByteBuf held;  // (the tag of the one that is read)
@@ -649,7 +651,11 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             r.ok = false;
         }
     }
-    if (!r.ok) LOG_ERROR("chunk %d, %d: its block entities end too early; the rest is lost", c.x, c.z);
+    if (UNLIKELY(!r.ok)) unread.add("they end too early");
+    if (UNLIKELY(unread.count)) {
+        LOG_ERROR("chunk %d, %d: not all of its block entities can be read (%u: %s)", c.x, c.z, unread.count, unread.first.c_str());
+        world_.store().put_aside(c.x, c.z, "block-entities", bytes);
+    }
 }
 
 // One goes without a word: nothing of it is spilled, and whoever has it open has it no more.
@@ -938,12 +944,20 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
     Of of;
     if (!read_of(r, kEntitiesVersion, of)) {
         LOG_ERROR("chunk %d, %d: its entities are of a version this server does not read", c.x, c.z);
+        world_.store().put_aside(c.x, c.z, "entities", bytes);
         return;
     }
+    Unread unread;
+    unread_ = &unread;
     u32 slot;
     read_from_ = ents_.size();  // (what is made stands behind what there is)
     while (r.ok && r.remaining() && read_group(r, of, nullptr, slot)) {}
-    if (!r.ok) LOG_ERROR("chunk %d, %d: its entities end too early; the rest is lost", c.x, c.z);
+    unread_ = nullptr;
+    if (UNLIKELY(!r.ok || r.remaining())) unread.add(r.ok ? "there is no room for more, or nobody knows how to go on" : "they end too early");
+    if (UNLIKELY(unread.count)) {
+        LOG_ERROR("chunk %d, %d: not all of its entities can be read (%u: %s)", c.x, c.z, unread.count, unread.first.c_str());
+        world_.store().put_aside(c.x, c.z, "entities", bytes);
+    }
     // An arrow that was read before who shot it: whoever comes to see it is told whose it is, though it lies there and asks
     // no more (Projectile.getAddEntityPacket).
     for (u32 row = read_from_; row < ents_.size(); ++row)
@@ -963,6 +977,8 @@ bool Game::read_entity(Reader& r, const Of& of, const Placed* at, u32& slot, i64
     slot = kNone;
     twin_read_ = false;
     {
+        Unread nobodys;  // (of one that comes from another dimension, or with a player)
+        Unread& unread = unread_ ? *unread_ : nobodys;
         const u8 version = of.version, record = r.u8v();
         const u32 type = older::now(of.old, Kind::kEntityType, r.varint());
         const Uuid uuid = r.uuid();
@@ -1002,13 +1018,13 @@ bool Game::read_entity(Reader& r, const Of& of, const Placed* at, u32& slot, i64
         if (record == kShot) {
             shot_flags = r.u8v();
             if (shot_flags & kShotOwner) shot_owner = r.uuid();
-            if (item::read_kept(r, stack, of.old) != item::Verdict::kOk) stack = {};
+            unread.stack(r, stack, of.old, "what flies");
             if (arrow_kind(shot_kind(type))) {
                 shot_life = static_cast<i16>(r.be16());
                 shot_shake = r.u8v(), shot_pickup = r.u8v();
                 shot_damage = r.f64();
                 shot_state = older::state(of.old, r.varint());
-                if (item::read_kept(r, weapon, of.old) != item::Verdict::kOk) weapon = {};
+                unread.stack(r, weapon, of.old, "an arrow's weapon");
             } else if (type == entity_type::kShulkerBullet) {
                 bullet_flags = r.u8v();
                 if (bullet_flags & 1) bullet_target = r.uuid();
@@ -1017,10 +1033,9 @@ bool Game::read_entity(Reader& r, const Of& of, const Placed* at, u32& slot, i64
                 for (double& d : bullet_steer) d = r.f64();
             }
         } else if (record == kItem) {
-            const item::Verdict v = item::read_kept(r, stack, of.old);
+            unread.stack(r, stack, of.old, "an item that lies there");
             age = static_cast<i16>(r.be16()), delay = static_cast<i16>(r.be16());
             health = version >= 7 ? static_cast<i16>(r.be16()) : static_cast<i8>(r.u8v());
-            if (v != item::Verdict::kOk) stack = {};
         } else if (record == kTnt) {
             fuse = r.be16();
         } else if (record == kFalling) {
@@ -1037,7 +1052,11 @@ bool Game::read_entity(Reader& r, const Of& of, const Placed* at, u32& slot, i64
         }
         std::span<const u8> told = version >= 3 ? r.bytes(r.varint()) : std::span<const u8>{};
         std::span<const u8> attributes = version >= 4 && record == kOther ? r.bytes(r.varint()) : std::span<const u8>{};
-        if (!r.ok || type >= entity_type::kCount || ents_.full()) return false;
+        if (!r.ok || ents_.full()) return false;
+        if (UNLIKELY(type >= entity_type::kCount)) {  // (of what flies the rest is another for each: nobody knows where it ends)
+            unread.add("an entity is of no type there is");
+            return record != kShot;
+        }
         base::ByteBuf held[2];  // (what of these two is other than it was)
         if (UNLIKELY(of.old)) {
             told = now_of(of, nbt::upgrade::What::kEntity, entity_type::kNames[type], told, held[0]);

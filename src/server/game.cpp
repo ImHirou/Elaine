@@ -1205,13 +1205,14 @@ void Game::admit(Traveller& t) {
     const bool gone = t.closed || !t.kicks.empty() || routed_.gone(t.conn);
     JoinInfo info;
     const bool known = decode_join(t.join.data(), static_cast<u32>(t.join.size()), info);
-    // PlayerList.loadPlayerData. A file that cannot be read is not half taken: the player starts
-    // anew, and the file is replaced when it is next saved.
+    // PlayerList.loadPlayerData. A file that cannot be read is not half taken: the player starts anew, and the file is set aside
+    // before it is next saved (PlayerDataStorage.backup: "_corrupted_").
     PlayerData data;
     const bool has_data = t.has_file && known && !gone && read_player(t.file, data);
     if (t.has_file && known && !gone && !has_data) {
         LOG_WARN("what is kept of %s cannot be read: it joins as a new player", info.name.c_str());
         t.has_file = false;
+        box_.send_as(kHub, MailKind::kNotRead, Save{info.uuid.hi, info.uuid.lo});
         if ((t.waits = newcomer_waits(t))) return;  // (...and as one it waits for its place, among the arrivals)
     }
     Strays& kept = t.kept;
@@ -1442,6 +1443,7 @@ void Game::begin_at_spawn(PlayerData& d, const std::string& name, const Placed& 
 
 // `saved`: what is kept of this player from its last visit, null for a first one.
 void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
+    record::Unread unread;  // of its file
     const u32 ri = t.conn.reactor, seat = t.seat;
     Player made;
     if (UNLIKELY(!has_.advancements)) made.records.advancements = Advancements::none();
@@ -1519,6 +1521,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
             if (bytes.empty() || into.load(bytes)) return;
             LOG_ERROR("the %s of %s cannot be read: they begin anew", what, p.name.c_str());
             into = {};
+            unread.add(what);
         };
         // What the options leave out is not read, and kept for its next file (Records::Kept).
         if (LIKELY(has_.statistics)) keep(p.records.stats, saved->stats, "statistics");
@@ -1686,7 +1689,16 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     if (saved && UNLIKELY(!saved->vehicle.empty())) {
         Placed at;
         at.x = x, at.y = y, at.z = z, at.yaw = yaw, at.pitch = pitch;
+        unread_ = &unread;
         bring_vehicle(pi, saved->vehicle, saved->moved ? &at : nullptr, saved->ahead);
+        unread_ = nullptr;
+    }
+    // The file as it was is set aside, for the next one is without that. (Who comes from another dimension has none that a disk holds.)
+    if (UNLIKELY(unread.count && !t.session)) {
+        LOG_ERROR("not all of what is kept of %s can be read (%u: %s)", p.name.c_str(), unread.count, unread.first.c_str());
+        auto file = std::make_unique<Bytes>();
+        file->data = t.file;
+        box_.send_as(kHub, MailKind::kNotRead, Save{p.uuid.hi, p.uuid.lo}, {}, std::move(file));
     }
 }
 
@@ -1699,10 +1711,14 @@ u32 Game::make_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 a
     attach = r.uuid();
     if (!r.ok || !known) {
         LOG_ERROR("what %s rode is of a version this server does not read", players_[pi].name.c_str());
+        if (unread_) unread_->add("what it rode");
         return kNone;
     }
     u32 slot = kNone;
-    if (!read_group(r, of, at, slot, ahead)) LOG_ERROR("what %s rode ends too early", players_[pi].name.c_str());
+    if (!read_group(r, of, at, slot, ahead)) {
+        LOG_ERROR("what %s rode ends too early", players_[pi].name.c_str());
+        if (unread_) unread_->add("what it rode");
+    }
     return slot;
 }
 

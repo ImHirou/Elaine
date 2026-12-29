@@ -140,11 +140,15 @@ struct LoadedChunk {
 // the blocks are its to make, `out` has everything but them and says so (`unmade`): the caller has
 // the chunk made (world/gen_pipeline.hpp) and hands it to made_chunk.
 //
-// One whose file has the biomes of its cells (has_cells) is made with what is known of those around it, `around`, and is to be
-// written once it was: from then on its blocks have their biomes for good, whatever comes to lie beside them.
+// One whose file has the biomes of its cells (has_cells) is made with what is known of those around it, `around`. Who asked for
+// that has the chunk written then (world::ChunkStore): from then on its blocks have their biomes, whatever comes to lie beside
+// them.
 bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, ChunkGenerator& gen, LoadedChunk& out,
                 std::string& err, const CellsAround* around = nullptr);
 bool has_cells(std::span<const u8> blob);
+// Whether these are the bytes of a chunk of a version of the game, or of this server, that this one does not know: whole, it may
+// be, and to be read by a server of that version.
+bool of_unknown_version(std::span<const u8> blob);
 // The cells that the chunk at (cx + dx, cz + dz) has beside the one at (cx, cz), out of its bytes, whichever version they are of:
 // of one that has its blocks' biomes a cell's is that of a block that went by it. A chunk that cannot be read, or has no blocks,
 // is none that is known.
