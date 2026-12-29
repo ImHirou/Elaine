@@ -3,6 +3,7 @@
 itself"): eaten, worn, mined with, whatever its item is. `compare.py records_probe -k components_eaten`, ...
 
 Whoever uses one is B, in survival; A stands by and hears. What is drawn - how loud and how high a bite is, where a leap ends - is left out."""
+import math
 import struct
 
 import mcproto as mc
@@ -26,6 +27,10 @@ class Bench:
         p.console(f"effect clear {p.b.name}")
         p.console(f"gamemode survival {p.b.name}")
         p.console(f"tp {p.b.name} {self.home[0]} {self.home[1]} {self.home[2]}")
+        # (Who stands in water that a part before has left is heard to swim, now and then.)
+        x, y, z = (math.floor(v) for v in self.home)
+        for _ in range(2):
+            p.console(f"fill {x - 9} {y} {z - 9} {x + 9} {y + 2} {z + 9} air replace water")
         # (A player heals, and in a peaceful world is fed, by ticks of its own, one a loop of the server: so not at all, and full to begin with.)
         p.console("gamerule natural_health_regeneration false")
         p.console(f"effect give {p.b.name} saturation 1 20 true")
@@ -364,7 +369,7 @@ def waited(p) -> list:
             ("less than a tick", f"coal[{at_once},use_cooldown={{seconds:0.01}}] 9", 3), ("for ever", f"clay[{at_once},use_cooldown={{seconds:3e38}}] 9", 3), ("...again", "", 3),
             ("three years", f"flint[{at_once},use_cooldown={{seconds:107000000}}] 9", 3), ("...again", "", 3),
             ("eaten in a while", "apple[consumable={consume_seconds:0.2},food={nutrition:1,saturation:1,can_always_eat:true},use_cooldown={seconds:0.5}] 9", 20),
-            ("a snowball", "snowball[use_cooldown={seconds:0.5}] 9", 1), ("a second", "", 12), ("a third", "", 1), ("a pearl with none", "ender_pearl[!use_cooldown] 9", 1),
+            ("a snowball", "snowball[use_cooldown={seconds:2}] 9", 1), ("a second", "", 45), ("a third", "", 1), ("a pearl with none", "ender_pearl[!use_cooldown] 9", 1),
             ("a hat", "diamond[equippable={slot:head},use_cooldown={seconds:0.5}]", 12), ("a horn", "goat_horn[instrument=ponder_goat_horn,use_cooldown={seconds:0.5,cooldown_group:'probe:horn'}]", 3),
             ("a book", "written_book[written_book_content={title:x,author:y,pages:[]},use_cooldown={seconds:0.5}]", 12),
             ("a bucket", "milk_bucket[use_cooldown={seconds:0.5}]", 45), ("a bow with nothing to shoot", "bow[use_cooldown={seconds:0.5}]", 12)):
