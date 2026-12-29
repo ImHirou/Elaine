@@ -50175,9 +50175,36 @@ def who_steers_is_not_set_back(srv: Server):
 
 
 @test()
+def a_horse_gallops_while_its_rider_has_it_go(srv: Server):
+    """AbstractHorse.playStepSound: from the sixth step on that it takes with somebody on it a horse is heard to gallop, every third step -
+    counted anew where its rider does not have it go ahead (tickRidden: "if (!input.forward() || input.backward()) gallopSoundCounter = 0"):
+    that one is heard to walk, however far it goes."""
+    a, b = riding_start(srv, "Bob")
+    x, y, z = SPAWN
+    horse = _mob(a, "kHorse", f"summon horse {x + 2} {y} {z + 2} {{Tame:1b,{SADDLED},OnGround:1b}}")
+    settle(b)
+    assert gets_on(b, b.entities[horse.id])
+    run_command(a, "tick unfreeze")
+    at, put = x + 2, []
+    for keys, way, gallops in ((1, 0.25, True), (0, -0.25, False), (3, 0.25, False), (1, -0.25, True)):       # (forward; none; forward and backward)
+        b.send("player_input", bytes([keys]))
+        collect(b, 2, teleports=put)
+        mark, stepped = len(a.sounds), len(a.step_sounds)
+        for _ in range(60):
+            at += way
+            yaw = -90.0 if way > 0 else 90.0
+            b.send_together(("move_player_rot", struct.pack(">ffB", yaw, 0.0, 0)), ("move_vehicle", mc.move_vehicle(at, y, z + 2, yaw, 0.0, True)))
+            collect(b, 1, teleports=put)
+        settle(a)
+        heard = [s[0] for s in a.sounds[mark:] + a.step_sounds[stepped:]]
+        assert not put and heard.count(mc.SOUND["kEntityHorseStepWood"]) >= 3, (keys, put, heard)     # (whatever it goes on)
+        assert (heard.count(mc.SOUND["kEntityHorseGallop"]) > 0) == gallops, (keys, heard)
+
+
+@test()
 def what_was_ridden_is_kept_with_its_saddle():
-    """A pig, a strider and a camel are in their chunk again after a restart, saddled, and are got on; what ran for its stick, and
-    how long a camel has to wait, no file keeps."""
+    """A pig, a strider and a camel are in their chunk again after a restart, saddled, and are got on; what ran for its stick has as
+    long to run as it had (ItemBasedSteering.save), and how long a camel has to wait no file keeps."""
     world = tempfile.mkdtemp(prefix="world-mounts-")
     srv = None
     kinds = ("pig", "strider", "camel")
@@ -50193,7 +50220,8 @@ def what_was_ridden_is_kept_with_its_saddle():
         assert gets_on(a, pig)
         use(a, 1, 0.0, 0.0)
         collect(a, 3, teleports=[])
-        assert boosted(a, pig) is not None
+        ran = boosted(a, pig)
+        assert ran is not None and 140 <= ran <= 700, pig.data
         gets_off(a)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -50202,7 +50230,7 @@ def what_was_ridden_is_kept_with_its_saddle():
         for kind in kinds:
             (one,) = of_type(a, "k" + kind.capitalize()).values()
             assert one.equipment == {SADDLE: plain("kSaddle")}, (kind, one.equipment)
-            assert D_BOOST not in one.data or kind == "camel", one.data
+            assert kind == "camel" or boosted(a, one) == (ran if kind == "pig" else None), (kind, ran, one.data)
             hold(a, 1)
             run_command(a, f"tp @s @e[tag={kind},limit=1]")
             assert gets_on(a, one), kind

@@ -100,7 +100,8 @@ struct ClassCode<Frostbite> {
 
     // shouldDoRangedAttack: with a ball in its hand, of one who is within sixteen blocks: further off than five - than three,
     // while it does already -, and nearer where it cannot hit them and there is no way that leads to them. (The way it is on, or
-    // where it is on none one that is looked for: which is what its navigation goes by from then on when a block of it changes.)
+    // where it is on none one that is looked for: which is what its navigation goes by from then on when a block of it changes.
+    // Its own navigation, "this.navigation": one that sits on a chicken steers that by the chicken's, and has no way of its own.)
     static bool should_shoot(T& t) {
         Game& g = t.g;
         if (!holds_ice(g, t.row)) return false;
@@ -113,8 +114,8 @@ struct ClassCode<Frostbite> {
             return true;
         if (g.within_melee_range(t, target)) return false;
         const BlockPos stands{floor_int(g.ents_.x[target]), floor_int(g.ents_.y[target]), floor_int(g.ents_.z[target])};
-        ai::Nav& nav = t.way().nav;
-        ai::Path* const found = nav.path ? nullptr : ai::nav_create_path(t.way(), t.goer(), t.env, stands, 0);
+        const ai::Nav& nav = t.mind.nav;
+        ai::Path* const found = nav.path ? nullptr : ai::nav_create_path(t.mind, t.self, t.env, stands, 0);
         const ai::Path* const path = nav.path ? nav.path : found;
         // "path != null && path.getTarget().equals(target.blockPosition()) && !path.canReach()"
         const bool no_way =
