@@ -405,7 +405,8 @@ def land_what_looks_for_ground_finds_it_from_any_height(srv: Server):
     got = run_command(a, "place feature minecraft:ice_spike")
     assert got["said"] == [tr("commands.place.feature.success", "minecraft:ice_spike", 8, 19000000, 8)], got["said"]
     ice = [p for p, state in got["blocks"].items() if state == mc.BLOCK["kPackedIce"]]
-    assert len(ice) > 10 and min(p[1] for p in ice) < 0, sorted(ice)[:5]
+    # (Its size is drawn: one in three hundred has nine or ten blocks.)
+    assert len(ice) > 4 and min(p[1] for p in ice) < 0, sorted(ice)[:5]
 
 
 @test()

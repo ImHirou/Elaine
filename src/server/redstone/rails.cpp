@@ -226,7 +226,7 @@ BlockState Game::rail_update_dir(BlockState state, BlockPos pos, bool first) {
 
 // BaseRailBlock.getStateForPlacement: along the way its placer looks, wet in a source of water.
 BlockState Game::rail_for_placement(u32 pi, const BlockInfo& block, BlockPos at) const {
-    const u32 facing = horizontal_direction(ents_.yaw[pi]);
+    const u32 facing = placer_looks(pi);
     const u32 shape = facing == world::kEast || facing == world::kWest ? kEastWest : kNorthSouth;
     const u32 dry = world::holds_water_source(state_for_client(at)) ? 0 : 1;
     // (The default state: dry, and a rail that carries a signal without one.)

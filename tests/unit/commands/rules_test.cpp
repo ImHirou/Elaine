@@ -195,52 +195,57 @@ TEST(SpawnSearch, StaysWithinTheBorder) {
     EXPECT_EQ(from(0, kMost, -1.0e300).radius, 1);
 }
 
-// ClipContext.Block.FALLDAMAGE_RESETTING, of a player: the portals of the end break a fall, a nether portal does while
-// players_nether_portal_default_delay is nought - and none of them for anything else.
+// ServerPlayer.isFallDamageResettingPortal: the portals of the end break a player's fall, a nether portal does while
+// players_nether_portal_default_delay is nought - and none of them that of anything else (Entity.onInsideBlock).
 TEST(Rules, APlayersFallIsBrokenByPortals) {
     using namespace world;
     FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
     Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
     dim.ticking(0, 0);
-    const double top[3] = {8.5, -40.0, 8.5}, under[3] = {8.5, -48.0, 8.5};
-    const auto met = [&](std::string_view block, FallsThrough portals) {
-        dim.set_block(8, -44, 8, state_of(block));
-        const bool hit = clip_hits_fall_resetting(dim, top, under, portals);
-        dim.set_block(8, -44, 8, kAir);
-        return hit;
-    };
-    for (const std::string_view of_the_end : {"minecraft:end_portal", "minecraft:end_gateway"}) {
-        EXPECT_FALSE(met(of_the_end, FallsThrough::kPortals));
-        EXPECT_TRUE(met(of_the_end, FallsThrough::kNetherPortals));
-        EXPECT_TRUE(met(of_the_end, FallsThrough::kNone));
-    }
-    EXPECT_FALSE(met("minecraft:nether_portal", FallsThrough::kPortals));
-    EXPECT_FALSE(met("minecraft:nether_portal", FallsThrough::kNetherPortals));
-    EXPECT_TRUE(met("minecraft:nether_portal", FallsThrough::kNone));
-    for (const FallsThrough all : {FallsThrough::kPortals, FallsThrough::kNetherPortals, FallsThrough::kNone}) {
-        EXPECT_TRUE(met("minecraft:cobweb", all));
-        EXPECT_FALSE(met("minecraft:stone", all));
-        EXPECT_FALSE(met("minecraft:air", all));
-    }
-    // By a packet that takes the player ten blocks down, through one: what it fell before that counts no more.
     phys::Scratch scratch;
+    // By a packet that takes the player eight blocks down, through one: what it fell before that counts no more. `x`: it goes
+    // past it, a fifth of a block beside it, and is in it with its side alone.
     const phys::Kind player = phys::living_kind(proto::gen::entity_type::kPlayer);
-    const auto fallen = [&](FallsThrough portals) {
-        dim.set_block(8, -44, 8, state_of("minecraft:nether_portal"));
+    const auto fallen = [&](std::string_view block, bool by_the_rule, double x = 8.5) {
+        dim.set_block(8, -44, 8, state_of(block));
         phys::World w{dim, scratch};
-        w.falls_through = portals;
+        w.nether_portals_break_falls = by_the_rule;
         phys::Body body;
         body.fall_distance = 20.0;
         phys::OwnWay own;
-        phys::Motion m{{8.5, -48.0, 8.5}, {0, 0, 0}};
+        const double top[3] = {x, -40.0, 8.5};
+        phys::Motion m{{x, -48.0, 8.5}, {0, 0, 0}};
         phys::Movement leg;
         phys::Checked check;
         phys::player_moved(w, player, m, body, own, top, false, 0.0f, leg, check);
         dim.set_block(8, -44, 8, kAir);
         return body.fall_distance;
     };
-    EXPECT_EQ(fallen(FallsThrough::kNetherPortals), 28.0);
-    EXPECT_EQ(fallen(FallsThrough::kNone), 8.0);
+    for (const bool rule : {false, true}) {
+        EXPECT_EQ(fallen("minecraft:end_portal", rule), 8.0);
+        EXPECT_EQ(fallen("minecraft:end_gateway", rule), 8.0);
+        EXPECT_EQ(fallen("minecraft:end_gateway", rule, 9.2), 8.0) << "wherever it is in it";
+        EXPECT_EQ(fallen("minecraft:nether_portal", rule), rule ? 8.0 : 28.0);
+        EXPECT_EQ(fallen("minecraft:cobweb", rule), 8.0);
+        EXPECT_EQ(fallen("minecraft:cobweb", rule, 9.2), 28.0) << "its middle goes past it";
+        EXPECT_EQ(fallen("minecraft:air", rule), 28.0);
+    }
+    // Of a pig, by the end of its tick.
+    const phys::Kind& pig = phys::living_kind(proto::gen::entity_type::kPig);
+    const auto falls = [&](std::string_view block) {
+        dim.set_block(8, -44, 8, state_of(block));
+        phys::World w{dim, scratch};
+        phys::Body body;
+        body.first_tick = false, body.fall_distance = 20.0;
+        phys::Motion m{{8.5, -43.5, 8.5}, {0, -0.5, 0}};
+        phys::living_tick(w, pig, m, body);
+        dim.set_block(8, -44, 8, kAir);
+        return body.fall_distance;
+    };
+    EXPECT_EQ(falls("minecraft:air"), 20.5);
+    EXPECT_EQ(falls("minecraft:nether_portal"), 20.5);
+    EXPECT_EQ(falls("minecraft:end_gateway"), 20.5);
+    EXPECT_EQ(falls("minecraft:cobweb"), 0.5);
 }
 
 // ClientboundGameRuleValuesPacket: a map - its size, then a name (an Identifier, namespace and all) and a text each.

@@ -69,6 +69,10 @@ TEST(TextComponent, WhatIsSaidOfATextHasAnEnd) {
     Bytes deep = compound({s("text", "ab")});
     for (u32 i = 0; i < 30; ++i) deep = compound({s("translate", "%1$s%1$s"), l("with", 10, {deep})});
     EXPECT_EQ(text::Text::encoded(root(10, deep)).plain().size(), 2 * 65'536u);  // as many pieces, of two letters each
+    // ...nor does what says nothing at all go on for ever.
+    deep = compound({s("text", "")});
+    for (u32 i = 0; i < 60; ++i) deep = compound({s("translate", "%1$s%1$s"), l("with", 10, {deep})});
+    EXPECT_EQ(text::Text::encoded(root(10, deep)).plain(), "");
     // A letter is a char: what takes two bytes is one, and nothing is cut in two.
     std::string half;
     for (u32 i = 0; i < 700'000; ++i) half += "\u00e9";

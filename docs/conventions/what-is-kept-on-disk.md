@@ -96,7 +96,7 @@ difference. Here the maps are made anew and the marks go with their blocks.) Wha
 
 A file of ours has numbers where vanilla's has names, and every version of the game puts its own things in between. **A world is opened as the version left it that
 wrote it, and each of its files is this version's from when it is next written.** Nothing is converted ahead of time: a world of a hundred thousand chunks opens as
-fast as ever, and a chunk that nobody comes near stays what it was for years.
+fast as ever, and a chunk that nobody comes near stays what it was for years. (A chunk of 26.3 is written once it was read, as one that was just made is: "The biomes of a chunk of 26.3".)
 
 **Every file, and every part of one that is read by itself, says the data version whose numbers it holds** - a chunk behind its flags, its block entities and its
 entities each behind their version (`record::Of`: they are the game's, are read by it, and stand in a chunk whose other bytes may be an older version's: `OtherHeight`), what a
@@ -132,8 +132,16 @@ out" - what a file has of a component is what a client was sent then), and what 
 | a sound may be absent (`DefaultComponentSoundRemainderFix`: one that is not named was the default) | of a stack by its form: there always was one; `intentionally_empty` is none now. In a tag by the fix itself |
 | tags in files: what a mob wears, what an import kept, a chest's own | `nbt/upgrade` (`in_bytes`), as a template's (`old-versions.md`) |
 | `flowing_water`, `flowing_lava` are gone (`FluidRenameFix`) | the ticks a chunk has scheduled are of the fluid; where both stood in one place the first counts |
-| a biome is a block's, no cell's (`MoveNoiseBiomesFix`) | see below |
+| a biome is a block's, no cell's (`MoveNoiseBiomesFix`) | "The biomes of a chunk of 26.3", below |
 | light, heightmaps, what else a fix clears (`ClearLevelChunkHeightmapsFix`) | not kept: they follow from the blocks |
+
+**The biomes of a chunk of 26.3** are of its cells of four blocks (versions before 7 of a chunk's file). What 26.3 told of a block was the biome of the nearest of eight cells, each moved a little by the
+world's seed, and at a chunk's edge four of them are the next chunk's. So a chunk with cells is made of nine: a worker finds that it has them and hands its bytes back, and is asked again with where those of the eight around it are
+(`ChunkStore::look_around`; a region that is not open is opened first). What is kept of them gives the ring of cells about the chunk (`cells_from`, `CellsAround`), of those that are not kept the generator does, and
+`blocks_of_cells` makes the blocks'. The chunk is then to be written (`Chunk::dirty`): it was asked for nine chunks' bytes once and is not again, and what somebody does with `/fillbiome` in the next chunk does not
+come to lie in this one. One of the eight that is of this version already has its blocks' biomes and no cells: the cell is found again in a block that went by it (`block_of_cell`). (Vanilla takes the cell's first block, which is
+as often a neighbour's: `ChunkStatusTasks.makeNoiseBiomeResolver`. There a border may move a little by which of two chunks was read first; here every block has what it was told to have.) An import writes such a chunk as 26.3 did
+(`encode_chunk`, `cells`), and it goes the same way.
 
 **What goes wrong, and what then**:
 
@@ -143,6 +151,9 @@ out" - what a file has of a component is what a client was sent then), and what 
   then they stand behind as many entries as there were then, in one of now behind as many as there are now, and `registries.jar` is set to that as the world opens (`packs/start.cpp`).
 - *The world is only read* (`saving.world`): it is read all the same, and stays what it was. Not while what is kept of players is written: an older server would take such a file for none.
 - *A file is of a version there never was* - of a snapshot, of one that is to come: it is none. A chunk is then made anew, and the log says so.
+
+*Tested by*: `Older.*` (the numbers), `OlderFiles.*` (a file of each kind written out by hand), `OlderCells.*` (biomes), `older_test.cpp` and `older.py` hold the rows; scenario `older_a_world_of_26_3_has_all_it_had` opens a world that the
+server of 26.3 made (`tests/integration/data/world_26_3.zip`) and asks it what that server was asked of it (`kept_world.py`: the next version gets one of 26.4 beside it).
 
 **A world that is not written** (`WorldInfo::writes`, `saving.world`): everything is read as ever, and whatever would write asks first. The ways to the disk are
 few, and each knows by itself: `world::ChunkStore` keeps what is saved as bytes in memory, from which the chunk is read when it is asked for again - the

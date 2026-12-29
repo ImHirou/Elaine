@@ -407,7 +407,7 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Base
         return 0;
     if (const ItemStack current = equipment(row, where); !current.empty()) {
         const float chance = ents_.cold(row)->drop_chance[where];
-        if (std::max(random_float() - 0.1f, 0.0f) < chance) {
+        if (std::max(random_float() - 0.1f, 0.0f) < chance && LIKELY(!item::broken(current))) {
             spawn_item(current, ents_.x[row], ents_.y[row], ents_.z[row], 10);  // spawnAtLocation
             row = ents_.by_slot(slot);
         }

@@ -60,7 +60,7 @@ MILESTONES = [
      "lanterns, chains).",
      r"^(SnowyBlock|SlabBlock|StairBlock|WallBlock|FenceBlock|IronBarsBlock|StainedGlassPaneBlock|GlazedTerracottaBlock|ChainBlock|"
      r"LanternBlock|EndRodBlock|HugeMushroomBlock|CarvedPumpkinBlock|EquipableCarvedPumpkinBlock|BarrierBlock|LightBlock|PathBlock|"
-     r"MangroveRootsBlock|WaterloggedTransparentBlock|HeavyCoreBlock|PointedDripstoneBlock|RodBlock|DirectionalBlock|"
+     r"MangroveRootsBlock|WaterloggedTransparentBlock|HeavyCoreBlock|PointedDripstoneBlock|IcicleBlock|RodBlock|DirectionalBlock|"
      r"MultifaceBlock|GlowLichenBlock|SculkVeinBlock|MossyCarpetBlock|HangingMossBlock|CopperGrateBlock)$"),
     ("Support: blocks that need something to stand on or hang from",
      "`canSurvive` and the break-and-drop when the support goes are there (`Game::can_survive`, `break_block`: torches, amethyst); "
@@ -68,7 +68,7 @@ MILESTONES = [
      r"^(TorchBlock|WallTorchBlock|LadderBlock|.*CarpetBlock|FlowerBlock|TallFlowerBlock|DoublePlantBlock|TallGrassBlock|BushBlock|"
      r"DryVegetationBlock|ShortDryGrassBlock|TallDryGrassBlock|MushroomBlock|ShelfMushroomBlock|WitherRoseBlock|EyeblossomBlock|"
      r"FlowerBedBlock|LeafLitterBlock|FireflyBushBlock|NetherRootsBlock|NetherSproutsBlock|RootsBlock|AzaleaBlock|"
-     r"AmethystClusterBlock|SnowLayerBlock|LilyPadBlock|SporeBlossomBlock|HangingRootsBlock|PinkPetalsBlock|CactusFlowerBlock|"
+     r"AmethystClusterBlock|IceCrystalBlock|SnowLayerBlock|LilyPadBlock|SporeBlossomBlock|HangingRootsBlock|PinkPetalsBlock|CactusFlowerBlock|"
      r"SmallDripleafBlock|BigDripleafBlock|BigDripleafStemBlock|FrogspawnBlock|DecoratedPotBlock)$"),
     ("Scheduled ticks and falling blocks", "The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: sand, gravel, "
      "concrete powder; anvils hurt what they land on, the dragon egg teleports.",
@@ -76,7 +76,7 @@ MILESTONES = [
      r"BrushableBlock)$"),
     ("Fluids", "Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidState`, `SimpleWaterloggedBlock`), buckets.",
      r"^(LiquidBlock|SpongeBlock|WetSpongeBlock|KelpBlock|KelpPlantBlock|SeagrassBlock|TallSeagrassBlock|SeaPickleBlock|.*Coral.*|"
-     r"BubbleColumnBlock|FrostedIceBlock|ConduitBlock|.*CauldronBlock|PowderSnowBlock|MangrovePropaguleBlock)$"),
+     r"BubbleColumnBlock|FrostedIceBlock|BrittleIceBlock|ConduitBlock|.*CauldronBlock|PowderSnowBlock|MangrovePropaguleBlock)$"),
     ("Random ticks: growth, spread and decay", "Random block ticks are there, and sections whose ticks could do nothing are passed by: "
      "a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "
      "\"Block updates\"); with bone meal, the tree and mushroom features for what grows into a structure, and fire's spread.",
@@ -371,7 +371,7 @@ What the block classes lean on. A milestone below is workable once the systems i
              "getBlockSupportShape", "getInteractionShape", "getRenderShape", "getShadeBrightness", "skipRendering",
              "propagatesSkylightDown", "animateTick", "getSeed", "mirror", "rotate", "isPathfindable", "codec",
              "getShapeForEachState(Function)", "getShapeForEachState(Function,Property;)", "getLightDampening",
-             "useShapeForLightOcclusion", "getSoundType", "getMaxHorizontalOffset", "getMaxVerticalOffset", "hasDynamicShape",
+             "useShapeForLightOcclusion", "getSounds", "getFellFromLocation", "getMaxHorizontalOffset", "getMaxVerticalOffset", "hasDynamicShape",
              "isCollisionShapeFullBlock", "spawnDestroyParticles", "getName", "asItem", "properties", "getEntityInsideCollisionShape"}
     for i, (title, needs, _) in enumerate(MILESTONES):
         mine = sorted((c for c in classes if claimed[c] == i), key=lambda c: (-len(classes[c]), c))

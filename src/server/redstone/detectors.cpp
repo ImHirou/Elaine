@@ -603,15 +603,14 @@ BlockState Game::detector_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
         // ChiseledBookShelfBlock.getStateForPlacement: its front to its placer, no slot occupied.
         case block_kind::kChiseledBookshelf:
             return static_cast<BlockState>(block.first_state +
-                                           (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *
+                                           (world::opposite(placer_looks(pi)) - world::kNorth) *
                                                props::chiseled_bookshelf::kFacingStride +
                                            props::chiseled_bookshelf::kFacingStride - 1);
         // EnderChestBlock.getStateForPlacement: its front to its placer, wet in water.
         case block_kind::kEnderChest:
-            return static_cast<BlockState>(block.first_state +
-                                           (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *
-                                               props::ender_chest::kFacingStride +
-                                           (world::holds_water_source(state_for_client(at)) ? 0 : 1));
+            return static_cast<BlockState>(
+                block.first_state + (world::opposite(placer_looks(pi)) - world::kNorth) * props::ender_chest::kFacingStride +
+                (world::holds_water_source(state_for_client(at)) ? 0 : 1));
         case block_kind::kCampfire: return campfire_for_placement(pi, block, at);  // server/blocks/campfires.cpp
         case block_kind::kLectern:
             return lectern_for_placement(pi, u, block);  // server/blocks/lecterns.cpp
