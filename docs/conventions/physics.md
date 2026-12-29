@@ -5,7 +5,9 @@ vanilla's expressions as they are written (`v + 0.0`, two multiplications where 
 has float); a shortcut must give the same answer as the long way and is tested against it (`world::slow::`, the
 lockstep test of what is at rest). New behaviour - a block that acts on entities, a fluid, another kind of mover -
 gets scenarios in `physics_probe.py`, a new recording (`record`, then `emit` into `tests/unit/data/`), and passes
-`Physics.ReplaysWhatAVanillaServerRecorded` before it is called done. Whatever changes what an entity at rest would
+`Physics.ReplaysWhatAVanillaServerRecorded` before it is called done. **A lot is recorded by itself**: the plots stand fourteen
+blocks one over another in the order of the list, a giant is twelve tall, and what is recorded together with another lot has
+other neighbours - hurt, shoved and wetted by them. Whatever changes what an entity at rest would
 read wakes it (`Game::wake`, `wake_near`, `wake_touching`): a tick that is skipped must be one that changes nothing.
 A changed block does so by itself; what no block tells of has to be thought of: a count that runs out in a block entity (an
 end gateway's cooldown), a game rule that a body asks (`max_entity_cramming`), and a draw that every tick makes, which is no
