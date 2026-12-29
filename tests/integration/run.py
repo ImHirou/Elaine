@@ -48371,6 +48371,15 @@ def a_dragon_that_sits_minds_no_arrow_and_not_much_more(srv: Server):
     assert left == 200 and there is None, (left, there)       # (it says that it was hurt, and is not)
     left, there = shot_at_head(D_SCANNING, ours)
     assert left == 200 and there is True, (left, there)
+    # ...nor of what is thrown (#cannot_hurt_perching_ender_dragon), which breaks on it: one that hovers says that a ball of ice hurt it.
+    for phase, left in ((D_SCANNING, 200), (D_HOVERING, 200 - 3)):
+        _, asked = _dragon(a, x - 10, y + 5, z + 8, f"DragonPhase:{phase}")
+        step_game(a, 2)
+        assert run_command(a, f'summon ice_ball {x - 6} {y + 4.5} {z + 1.5} {{Tags:["s"],{flies.replace("-1.5d", "-2.0d")},{ours}}}')["said"]
+        step_game(a, 4)
+        assert asked("Health") == left, (phase, asked("Health"))
+        run_command(a, "kill @e[type=!player]")
+        settle(a)
 
     # Nearly a quarter gone as it sat: a blow with a sword - seven, to its head - takes it over that.
     give(a, 36, I["kDiamondSword"])
@@ -50014,8 +50023,8 @@ def water_bears_who_carries_somebody(srv: Server):
 @test()
 def a_mount_that_runs_leaves_with_its_rider(srv: Server):
     """A mount that carries one player and nobody else leaves with that player and is there again with it, under it and saddled
-    (ServerPlayer.saveParentVehicle); what it was about is over - a pig runs no more, a camel's dash has ended: no file keeps
-    either -, and it is made to run anew at once. Nor does what takes its place among the entities meanwhile have any of it. Shears
+    (ServerPlayer.saveParentVehicle): a pig that ran runs on, for as long as it was to (ItemBasedSteering.save); a camel's dash has
+    ended, for no file keeps that, and it is made to dash anew at once. Nor does what takes its place among the entities meanwhile have any of it. Shears
     take no saddle off under a rider (Mob.canShearEquipment: "!isVehicle()")."""
     a, b = riding_start(srv, "Bob")
     x, y, z = SPAWN
@@ -50046,6 +50055,7 @@ def a_mount_that_runs_leaves_with_its_rider(srv: Server):
         settle(b)
         assert gets_on(b, b.entities[one.id])
         assert runs(b, b.entities[one.id], kind), (kind, one.data)
+        ran = boosted(b, b.entities[one.id]) if kind == "pig" else None
         if kind == "pig":           # (a camel would take her on, shears in hand or not: it has room for two)
             hold(a, 0)
             a.send("interact", mc.interact(one.id))
@@ -50064,7 +50074,7 @@ def a_mount_that_runs_leaves_with_its_rider(srv: Server):
         assert b.rides() is not None, (kind, of_type(b, "k" + kind.capitalize()))
         back = b.entities[b.rides()]
         assert back.type == mc.ENTITY_TYPE["k" + kind.capitalize()] and back.equipment == {SADDLE: plain("kSaddle")}, (kind, back.equipment)
-        assert runs(b, back, kind), (kind, back.data)
+        assert boosted(b, back) == ran if kind == "pig" else runs(b, back, kind), (kind, ran, back.data)
         gets_off(b)
         run_command(a, f"kill @e[type={kind}]")
         step_game(a, 22)

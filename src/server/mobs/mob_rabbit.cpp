@@ -347,7 +347,7 @@ struct ClassCode<Rabbit> {
             } else {
                 g.set_block(crop, static_cast<world::BlockState>(there - 1), Game::kUpdateClients);
                 g.game_event(gen::game_event::kBlockChange, crop, g.ents_.by_slot(t.slot));
-                if (const u32 row = g.ents_.by_slot(t.slot); row != kNone) g.destroy_block_event(row, crop, there);
+                if (const u32 self = g.ents_.by_slot(t.slot); self != kNone) g.destroy_block_event(self, crop, there);
             }
             o.more_carrots = kMoreCarrotsDelay;
             t.row = g.ents_.by_slot(t.slot);  // (a block that changes may have moved rows)

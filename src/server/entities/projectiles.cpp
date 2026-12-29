@@ -25,6 +25,7 @@
 
 #include "item/ammo.hpp"
 #include "item/codec.hpp"
+#include "server/entities/combat.hpp"
 #include "server/entities/enchantment_effects.hpp"
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"

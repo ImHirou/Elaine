@@ -8,6 +8,7 @@
 
 #include "../states.hpp"
 #include "phys/physics.hpp"
+#include "proto/frame.hpp"
 #include "proto/registries.hpp"
 #include "server/entities/combat.hpp"
 #include "world/dimension.hpp"

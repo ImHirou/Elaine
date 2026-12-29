@@ -94,3 +94,54 @@ def a_sulfur_cube_that_is_lit_is_let_be(srv: Server):
             _use_on(a, cube, I[item_after])
             assert _sulfur_block(cube) == plain("kTnt") and not of_type(a, "kItem"), (item_after, cube.equipment)
         _sulfur_gone(a)
+
+
+@test()
+def a_shulker_cracks_the_brittle_ice_it_sits_on(srv: Server):
+    """Shulker.tick, last of it: one that sits on the floor steps on brittle ice with every tick, though it takes no step - so the ice is
+    an age older at once and again in twenty-four ticks. One that hangs under the ice, or sits on it by its side, does not."""
+    a = wet_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    ice = mc.BLOCK["kBrittleIce"]
+    for dx, face, at in ((3, 0, (0, 1, 0)), (6, 1, (0, -1, 0)), (9, 4, (1, 0, 0))):        # (AttachFace: down, up, west - where the ice is)
+        block = (x + dx, y + 2, z)
+        assert setblock(a, block, "brittle_ice").get(block) == ice
+        _mob(a, "kShulker", f"summon shulker {block[0] + at[0] + 0.5} {block[1] + at[1]} {block[2] + at[2] + 0.5} {{AttachFace:{face}b,Tags:[s]}}")
+        got = step_game(a, 2)
+        assert got.get(block) == (ice + 1 if face == 0 else None), (face, got)
+        got = step_game(a, 24)
+        assert got.get(block) == (ice + 2 if face == 0 else None), (face, got)
+        run_command(a, "kill @e[tag=s]")
+        step_game(a, 21)
+
+
+@test()
+def a_silent_zombie_breaks_a_door_unheard(srv: Server):
+    """BreakDoorGoal.tick, at the end of a door: "if (!mob.isSilent()) levelEvent(1021, ..)", and what is seen of it is not heard
+    (playParticlesAndSoundDestroyBlock: 2014 in the place of 2001). The door's other half breaks as any block does."""
+    a = monster_start(srv)
+    run_command(a, "difficulty hard")
+    (lower, lower_state), (upper, _) = _door_cell(a)
+    change_mode(a, "gamemode survival")
+    x, y, z = SPAWN
+    _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{CanBreakDoors:1b,Silent:1b,{_hurt_by('Alice')}}}")
+    events = len(a.level_events)
+    assert _until(a, lambda: a.block_at(upper) == AIR, 320) is not None
+    assert [e for e in a.level_events[events:] if e[0] != 1019] == [
+        (DESTROY_BLOCK, lower, lower_state, False), (2014, upper, AIR, False)], a.level_events[events:]
+
+
+@test()
+def a_frostbite_comes_down_on_eggs_as_a_zombie_does(srv: Server):
+    """TurtleEggBlock.fallOn: "if (!(entity instanceof Zombie)) destroyEgg(.., 3)": of forty that come down on eggs next to none breaks
+    one, where of forty pigs a third do. (Who stands on eggs breaks one in a hundred ticks, zombie or not.)"""
+    a = monster_start(srv)
+    x, y, z = math.floor(SPAWN[0]) + 3, math.floor(SPAWN[1]), math.floor(SPAWN[2]) - 4
+    for kind, least, most in (("frostbite", 0, 5), ("pig", 6, 40)):
+        run_command(a, f"fill {x} {y} {z} {x + 7} {y} {z + 4} turtle_egg[eggs=4]")
+        _ask_all(a, [f"summon {kind} {x + i % 8 + 0.5} {y + 2} {z + i // 8 + 0.5} {{{NO_SPEED},Tags:[e]}}" for i in range(40)])
+        got = step_game(a, 9)
+        broken = [pos for pos in got if pos[1] == y]
+        assert least <= len(broken) <= most, (kind, broken)
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 21)

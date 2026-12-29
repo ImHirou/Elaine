@@ -132,7 +132,7 @@ void Goals::break_door_tick(T& t, const Row& row, void* state) {
     }
     if (s.break_time != static_cast<i32>(row.f[0]) || !valid_difficulty(row, g.difficulty_)) return;
     g.remove_block(s.door);
-    if ((t.row = g.ents_.by_slot(t.slot)) == kNone) return;  // (what the lower half dropped is an entity: rows move)
+    if ((t.row = g.ents_.by_slot(t.slot)) == entity::kNone) return;  // (what the lower half dropped is an entity: rows move)
     if (!g.silent(t.row)) g.level_event(kLevelEventZombieBreaksDoor, s.door, 0);
     // "playParticlesAndSoundDestroyBlock(mob, level, doorPos, level.getBlockState(doorPos))": of what is there now - air.
     g.destroy_block_event(t.row, s.door, g.world_.block(s.door.x, s.door.y, s.door.z));
