@@ -1484,6 +1484,7 @@ def record(out_path: str, only: str | None) -> None:
     v = Vanilla(log_path)
     bot = None
     difficulty = None
+    spawned = "true"
     try:
         v.until(r"Done \(", 180)
         v.cmd("tick freeze")
@@ -1491,6 +1492,10 @@ def record(out_path: str, only: str | None) -> None:
         # A fire of a fixture stands as it was set: no fire burns on, ages or goes out while nobody is "near
         # enough" (the rule is put back with the fixtures).
         v.cmd("gamerule minecraft:fire_spread_radius_around_player 0")
+        # Nobody comes by himself: one that spawned on a plot once got into a cart there.
+        v.cmd("gamerule minecraft:spawn_mobs")
+        spawned = v.until(r"^Game rule \S*spawn_mobs is currently set to (\w+)", 20)[0].group(1)
+        v.cmd("gamerule minecraft:spawn_mobs false")
         # A monster is not summoned where the game is peaceful (the giant, what is undead): the
         # world's difficulty is put up for the length of the recording, and back after it.
         v.cmd("difficulty")
@@ -1511,7 +1516,7 @@ def record(out_path: str, only: str | None) -> None:
         time.sleep(1.5)     # the chunks around the bot load
         # What an aborted run left behind: gone before anything is summoned (a mob takes a
         # second to die, and only while the game runs).
-        v.cmd("tick unfreeze", "kill @e[tag=phys]")
+        v.cmd("tick unfreeze", "kill @e[tag=phys]", "execute at PhysWatch run kill @e[type=!player,distance=..160]")
         time.sleep(1.6)
         v.cmd("tick freeze")
         v.until(r"^The game is frozen", 20)
@@ -1526,6 +1531,11 @@ def record(out_path: str, only: str | None) -> None:
                 if time.time() > end:
                     raise SystemExit(f"nothing ticks at {x} {y} {z}")
                 time.sleep(0.2)
+
+        # Between the plots, where nothing of this run is, things lie that an earlier one threw there - and stop what falls past.
+        reach, top = 20, max((sc.origin[1] for sc in scs if sc.at is None), default=PLOT_Y0) + 12
+        for y in range(PLOT_Y0 - 6, top + 1, 19):       # (as many blocks as one /fill takes: 32768)
+            v.cmd(f"fill {PLOT_X0 - reach} {y} {PLOT_Z0 - reach} {PLOT_X0 + reach} {min(y + 18, top)} {PLOT_Z0 + reach} minecraft:air")
 
         # ---- fixtures
         entities = []   # (tag, scenario index, entity index in the scenario)
@@ -1730,6 +1740,7 @@ def record(out_path: str, only: str | None) -> None:
             if difficulty:
                 v.cmd(f"difficulty {difficulty}")
             v.cmd("gamerule minecraft:fire_spread_radius_around_player 128")
+            v.cmd(f"gamerule minecraft:spawn_mobs {spawned}")
             v.cmd("tick unfreeze")
             time.sleep(1.6)     # mobs die
             v.cmd("forceload remove all", "say CLEAN")
@@ -1787,12 +1798,13 @@ def emit(in_path: str, out_path: str) -> None:
         raw = v.encode()
         return struct.pack("<B", len(raw)) + raw
 
-    # Where the server ticked entities: within its simulation distance of the bot, and in the
-    # chunks that were force-loaded for the scenarios that stand elsewhere. An entity that
+    # Where the server ticked entities: within its simulation distance of the bot - as far as there are chunks, which are loaded
+    # by the view distance -, and in the chunks that were force-loaded for the scenarios that stand elsewhere. An entity that
     # leaves those stops, in the recording as on any vanilla server.
     known = {sc.name: sc for sc in scenarios()}
     recorded = [sc for sc in rec["scenarios"] if sc["name"] in known]    # (a scenario taken off the list since is left out)
-    distance = int(re.search(r"^simulation-distance=(\d+)$", (SERVER_DIR / "server.properties").read_text(), re.M).group(1))
+    said = (SERVER_DIR / "server.properties").read_text()
+    distance = min(int(re.search(rf"^{key}=(\d+)$", said, re.M).group(1)) for key in ("simulation-distance", "view-distance"))
     forced = sorted({(sc["origin"][0] >> 4, sc["origin"][2] >> 4) for sc in recorded if known[sc["name"]].at is not None})
     o = bytearray((b"PHYSVEC7" if v7 else b"PHYSVEC6" if v6 else b"PHYSVEC5" if v5 else b"PHYSVEC4" if v4 else b"PHYSVEC3" if v3 else
                    b"PHYSVEC2" if v2 else b"PHYSVEC1") +

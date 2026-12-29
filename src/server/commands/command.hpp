@@ -80,7 +80,7 @@ struct LootNumber;     // ...
 namespace packs {
 struct Library;   // server/packs/library.hpp
 class Allowance;  // server/packs/allowance.hpp
-}
+}  // namespace packs
 namespace chat {  // server/chat_session.hpp
 struct Signed;
 struct SignedArguments;

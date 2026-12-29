@@ -22,6 +22,10 @@
 //                    minecraft:full) holds nothing anyone made: it is left to the generator here. One that 26.3 saved, or that
 //                    26.4 was making its own when it stopped, has the biomes of its cells of four blocks: they are kept so, and
 //                    are its blocks' when it is read (world/store.hpp).
+//                    One that was finished before the world went below y 0, and that a newer vanilla has upgraded and nobody has
+//                    been in since, says that it is not, for there is nothing beneath it yet (ChunkHeightAndBiomeFix, RetroGen):
+//                    what it has is taken as it lies, and what the generator has below y 0 is put beneath as it is read
+//                    (world::put_beneath).
 //   light            the layers that were saved, queued as vanilla queues them when it loads the
 //                    chunk; a chunk saved lit is not lit again.
 //   block entities   a chest (of wood or copper), a barrel, a furnace, a smoker or a blast furnace
@@ -53,7 +57,8 @@
 //
 //   kept := u8 1 (2: looked through for what is made here), u32 n + the chunk's other entries as one
 //           compound, u32 count, count x (u32 n + an entity's compound) - compounds in network form
-//           (type byte, no name), numbers little-endian.
+//           (type byte, no name), numbers little-endian. Of a chunk that has nothing below y 0 yet: 128 more than that, and
+//           behind it 32 bytes, a bit a column (z * 16 + x), set where the old world's bedrock had a hole.
 //
 // The vanilla files are opened for reading and never written. Each of them, and each chunk, says its own data version: it may be
 // of any that a world of ours may be of (world/older.hpp) - the numbers are of no matter, there are names -, and the tags of its
@@ -75,11 +80,12 @@ namespace server {
 struct ImportStats {
     u64 chunks = 0;          // imported with their blocks
     u64 unfinished = 0;      // left to the generator: vanilla had not finished them
+    u64 of_1_17 = 0;         // of the first, those that a world of 1.17 or before had finished, and nobody has been in since
     u64 block_entities = 0;  // made ours (chests, furnaces)
     u64 kept_block_entities = 0;
     u64 entities = 0;  // kept as tags
     void add(const ImportStats& o) {
-        chunks += o.chunks, unfinished += o.unfinished, block_entities += o.block_entities;
+        chunks += o.chunks, unfinished += o.unfinished, of_1_17 += o.of_1_17, block_entities += o.block_entities;
         kept_block_entities += o.kept_block_entities, entities += o.entities;
     }
 };

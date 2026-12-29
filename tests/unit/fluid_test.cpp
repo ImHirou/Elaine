@@ -204,10 +204,10 @@ TEST(Fluids, AStateHoldsWhatTheJarSays) {
     for (const BlockState s : {dry, lava, kAir}) EXPECT_FALSE(holds_water(s) || holds_water_source(s)) << s;
     // ...is(tag) and isSourceOfType(tag): what flows is of the tag, and is no source.
     for (const BlockState s : {water, wet})
-        EXPECT_TRUE(fluid_is(s, tag::fluid::kWater) && fluid_source_is(s, tag::fluid::kWater));
-    EXPECT_TRUE(fluid_is(static_cast<BlockState>(water + 8), tag::fluid::kWater));
-    EXPECT_FALSE(fluid_source_is(static_cast<BlockState>(water + 8), tag::fluid::kWater));
-    EXPECT_FALSE(fluid_is(lava, tag::fluid::kWater) || fluid_source_is(lava, tag::fluid::kWater));
+        EXPECT_TRUE(fluid_is(s, tag::fluid::kSupportsFrogspawn) && fluid_source_is(s, tag::fluid::kSupportsFrogspawn));
+    EXPECT_TRUE(fluid_is(static_cast<BlockState>(water + 8), tag::fluid::kSupportsFrogspawn));
+    EXPECT_FALSE(fluid_source_is(static_cast<BlockState>(water + 8), tag::fluid::kSupportsFrogspawn));
+    EXPECT_FALSE(fluid_is(lava, tag::fluid::kSupportsFrogspawn) || fluid_source_is(lava, tag::fluid::kSupportsFrogspawn));
 
     // Every FluidState: nothing, then of water and of lava two of each level, a source and one that flows. One that flows and is
     // of level 8 falls, and no source does (FlowingFluid.isFalling); a source of whatever level is the fluid's own block.

@@ -1440,7 +1440,8 @@ TEST(Stations, CartographyTableMarksWhatItsResultIsToBecome) {
 //
 // DyeRecipe, ImbueRecipe, BannerDuplicateRecipe, BookCloningRecipe, the three of fireworks, MapExtendingRecipe,
 // RepairItemRecipe, ShieldDecorationRecipe, DecoratedPotRecipe (26.4), worked out by hand. The colours are
-// CommonColors.TEXTURE_TINT_COLORS and FireworkExplosion.DEFAULT_COLOR_TINTS; values are written out as their STREAM_CODECs write them.
+// CommonColors.TEXTURE_TINT_COLORS and FireworkExplosion.DEFAULT_COLOR_TINTS; values are written out as their STREAM_CODECs write
+// them.
 
 namespace {
 

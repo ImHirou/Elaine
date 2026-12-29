@@ -533,8 +533,8 @@ void Game::player_destroy(u32 pi, BlockPos pos, BlockState state, const ItemStac
     // unless the tool keeps ice whole, or water evaporates here ("level.removeBlock(pos, false); return").
     // (Of brittle ice: air - "meltsInto()" -, which is there already.)
     if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kIce &&
-        world::block_info_of(state).kind != block_kind::kBrittleIce && !item::prevents_ice_melting(tool) && !water_evaporates(pos) &&
-        item::ice_melts_over(world::block_of(state_for_client({pos.x, pos.y - 1, pos.z}))))
+        world::block_info_of(state).kind != block_kind::kBrittleIce && !item::prevents_ice_melting(tool) &&
+        !water_evaporates(pos) && item::ice_melts_over(world::block_of(state_for_client({pos.x, pos.y - 1, pos.z}))))
         set_block(pos, static_cast<BlockState>(gen::block::kWater));
     // BeehiveBlock: Block's, then its bees out (server/blocks/hives.cpp).
     if (world::block_info_of(state).kind == block_kind::kBeehive) hive_destroyed(pi, pos, state, tool);

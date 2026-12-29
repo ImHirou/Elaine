@@ -179,7 +179,7 @@ def test_raiders_a_shield_stuns_a_ravager(srv: Server):
             stunned = True
             assert mc.SOUND["kEntityRavagerStunned"] in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
             # ("defender.push(this)": as two that stand in each other push, a twentieth of a block a tick.)
-            assert -0.05 < a.own_velocity[0] < -0.01, a.own_velocity
+            assert abs(a.own_velocity[0] - -0.05) < 0.001, a.own_velocity
             break
         thrown += 1
         # (From where it stood, which she was told a tick or two ago. What it did in a tick is told in that tick, ahead of her own: 26.4.)

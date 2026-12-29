@@ -1,7 +1,7 @@
 # Waypoints: the locator bar
 
 Who is on whose locator bar, and what `/waypoint` does about it. `net.minecraft.server.waypoints.ServerWaypointManager`, `net.minecraft.world.waypoints.*`, the
-places in `ServerLevel`, `Entity`, `LivingEntity`, `ServerPlayer`, `ServerChunkCache`, `ServerScoreboard` and `MinecraftServer` that call them, `WaypointCommand` (26.3).
+places in `ServerLevel`, `Entity`, `LivingEntity`, `ServerPlayer`, `ServerChunkCache`, `ServerScoreboard` and `MinecraftServer` that call them, `WaypointCommand` (26.x).
 
 | What | Where |
 |---|---|

@@ -1,7 +1,7 @@
 # Trading
 
 Who sells is an `AbstractVillager`: a villager, a wandering trader. What both have in common is one engine, and each class says
-the rest of itself in one row. Everything was read from the 26.3 jar; the classes are held to it by digest
+the rest of itself in one row. Everything was read from the jar; the classes are held to it by digest
 (`tools/mcgen/gen_trades.py`: `PORTED`).
 
 | Where | What |

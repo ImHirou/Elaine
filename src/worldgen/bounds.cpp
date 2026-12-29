@@ -193,9 +193,9 @@ Bound bound_of(const Node& n, const Bound& a, const Bound& b, const Bound& c) {
         case Op::kLerpConstFirst: return mixed(a, f0, b);
         case Op::kLerpConstSecond: return mixed(a, b, f0);
         case Op::kUpscale: {
-            // (Weights that come to one, and none below nought but a cubic's, of which two are, an eighth together at the most: so
-            // far beyond the least and the most it goes, along each axis. What lies between two corners may run over where neither
-            // does. And of a number and itself comes that number but for the last place, or nought of nought.)
+            // (Weights that come to one, and none below nought but a cubic's, of which two are, an eighth together at the most:
+            // so far beyond the least and the most it goes, along each axis. What lies between two corners may run over where
+            // neither does. And of a number and itself comes that number but for the last place, or nought of nought.)
             if (a.least == a.most && a.least == 0.0f && !a.nan) return a;
             Bound its = a;
             for (u32 axis = 0; axis < 3; ++axis)

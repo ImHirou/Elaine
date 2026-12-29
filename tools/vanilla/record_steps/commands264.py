@@ -12,7 +12,7 @@ def names(p) -> list:
     played(p, out, [
         "advancement grant @s only no:such", "advancement grant Nobody only no:such", "advancement grant Nobody only story/root", "advancement revoke @s from",
         "advancement grant @s only story/root nothing", "recipe give @s no:such", "recipe give @s repair_item", "recipe give Nobody no:such", "recipe take @s Stick",
-        "locate structure no:such", "locate structure #no:such", "locate structure #", "locate structure", "place structure no:such", "place jigsaw no:such a:b 1",
+        "locate structure no:such", "locate structure #no:such", "locate structure #", "locate structure Village", "locate structure #Village", "locate structure", "place structure no:such", "place jigsaw no:such a:b 1",
         "place structure", "place template no:such", "test run no_such_*", "test verify no:such", "test locate no:such", "test run *:none 1 true 4", "test run *:none 1 true -1",
         "test run *:none 1 true 3"])
     return out

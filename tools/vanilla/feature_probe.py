@@ -94,7 +94,7 @@ from world_probe import JAVA, PORT, SERVER_DIR, Vanilla, fresh_name, raw_pump  #
 WORLD = "feature-probe"
 JFR = str(Path(JAVA).with_name(plat.exe("jfr")))
 # ChunkStatus, in order: what a chunk has been through.
-STATUSES = ("empty", "structure_starts", "structure_references", "biomes", "terrain", "features", "initialize_light", "light", "spawn", "full")
+STATUSES = ("empty", "structure_starts", "structure_references", "noise_biomes", "biomes", "terrain", "features", "initialize_light", "light", "spawn", "full")
 # Heightmap.Types that a chunk keeps once its terrain is made (ChunkStatus.FINAL_HEIGHTMAPS).
 HEIGHTMAPS = ("WORLD_SURFACE", "OCEAN_FLOOR", "MOTION_BLOCKING", "MOTION_BLOCKING_NO_LEAVES")
 
@@ -147,7 +147,7 @@ def generation_events(recording: Path) -> list[dict]:
 
 def read_chunk(tag: dict, states: States) -> dict | None:
     """What a saved chunk is, once its terrain is made (SerializableChunkData), in the ids of this version."""
-    status = tag["Status"].removeprefix("minecraft:")
+    status = tag["status"].removeprefix("minecraft:")
     if rank(status) < rank("terrain"):
         return None
     sections = {int(s["Y"]): s for s in tag["sections"]}
@@ -187,8 +187,10 @@ def pack_format() -> int:
 
 
 def dump_tool(exe: str) -> Path:
-    """build/<preset>/feature_dump beside the server `exe`, built."""
+    """build/<preset>/feature_dump beside the server `exe`, built. In a folder that is no preset's it has to lie ready (structure_probe.tool_beside)."""
     tool = Path(exe).resolve().parent / plat.exe("feature_dump")
+    if tool.exists() and tool.parent.name not in {p["name"] for p in json.loads((ROOT / "CMakePresets.json").read_text())["buildPresets"]}:
+        return tool
     built = subprocess.run(["cmake", "--build", "--preset", tool.parent.name, "--target", "feature_dump"], cwd=ROOT, capture_output=True, text=True)
     if built.returncode != 0 or not tool.exists():
         raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
@@ -262,7 +264,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None, features: dict[
         chunks, statuses = {}, {}
         for region in sorted((world / "dimensions" / "minecraft" / "overworld" / "region").glob("*.mca")):
             for tag in region_chunks(region):
-                statuses[tag["Status"]] = statuses.get(tag["Status"], 0) + 1
+                statuses[tag["status"]] = statuses.get(tag["status"], 0) + 1
                 chunk = read_chunk(tag, states)
                 if chunk:
                     chunks[f"{int(tag['xPos'])},{int(tag['zPos'])}"] = chunk

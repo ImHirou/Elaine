@@ -1,0 +1,5 @@
+{
+  "place_sound": {"sound_id": "probe_dispense:thud", "range": 24.0},
+  "step_sound": "minecraft:entity.cow.step",
+  "volume": 0.5
+}
