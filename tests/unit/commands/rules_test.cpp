@@ -265,27 +265,54 @@ TEST(Rules, AreToldToTheScreenByNameAndText) {
     EXPECT_TRUE(r.done());
 }
 
-// ServerboundSetGameRulePacket: a list of the same two. A count that the packet does not hold is no packet, nor is a name that is
-// no identifier.
+// ServerboundSetGameRulePacket: a list of 256 at the most of a rule's number and a text of 64 characters at the most. A count
+// that the packet does not hold is no packet, nor is a number that the registry has nothing for (here it has 200).
 TEST(Rules, AreSetByTheScreen) {
     using proto::sb::SetGameRule;
-    const u8 bytes[] = {2, 3, 'p', 'v', 'p', 4, 't', 'r', 'u', 'e', 5, 'a', ':', 'b', '/', 'c', 0};
+    const u8 bytes[] = {2, 38, 4, 't', 'r', 'u', 'e', 0xC7, 0x01, 0};
     proto::Reader r(bytes, sizeof bytes);
-    SetGameRule packet = SetGameRule::decode(r);
+    SetGameRule packet = SetGameRule::decode(r, 200);
     ASSERT_TRUE(r.done());
     ASSERT_EQ(packet.count, 2u);
     const SetGameRule::Entry one = SetGameRule::next(packet.entries), two = SetGameRule::next(packet.entries);
-    EXPECT_EQ(one.rule, "pvp");
+    EXPECT_EQ(one.rule, 38u);
     EXPECT_EQ(one.value, "true");
-    EXPECT_EQ(two.rule, "a:b/c");
+    EXPECT_EQ(two.rule, 199u);
     EXPECT_EQ(two.value, "");
     const auto refused = [](std::vector<u8> body) {
         proto::Reader of(body.data(), body.size());
-        SetGameRule::decode(of);
+        SetGameRule::decode(of, 200);
         return !of.done();
     };
-    EXPECT_TRUE(refused({3, 3, 'p', 'v', 'p', 1, 'x'}));
-    EXPECT_TRUE(refused({0xFF, 0xFF, 0xFF, 0xFF, 0x0F}));
-    EXPECT_TRUE(refused({1, 3, 'P', 'v', 'p', 1, 'x'}));
     EXPECT_FALSE(refused({0}));
+    EXPECT_FALSE(refused({1, 3, 1, 'x'}));
+    EXPECT_TRUE(refused({3, 3, 1, 'x'}));
+    EXPECT_TRUE(refused({1, 0xC8, 0x01, 1, 'x'}));                    // 200
+    EXPECT_TRUE(refused({1, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 1, 'x'}));  // -1
+    EXPECT_TRUE(refused({0xFF, 0xFF, 0xFF, 0xFF, 0x0F}));
+    const auto many = [](u32 rules) {
+        std::vector<u8> body = {static_cast<u8>((rules & 0x7F) | 0x80), static_cast<u8>(rules >> 7)};
+        for (u32 i = 0; i < rules; ++i) body.insert(body.end(), {7, 1, '1'});
+        return body;
+    };
+    EXPECT_FALSE(refused(many(256)));
+    EXPECT_TRUE(refused(many(257)));
+    const auto long_one = [](u8 length) {
+        std::vector<u8> body = {1, 0, length};
+        body.insert(body.end(), length, 'x');
+        return body;
+    };
+    EXPECT_FALSE(refused(long_one(64)));
+    EXPECT_TRUE(refused(long_one(65)));
+}
+
+// The registry's numbers are not the rows of kGameRules. (These are the jar's: registries.json, `game_rule`.)
+TEST(Rules, HaveNumbersOfTheirOwn) {
+    EXPECT_EQ(game_rule_numbered(0), game_rule_named("advance_time"));
+    EXPECT_EQ(game_rule_numbered(26), game_rule_named("max_entity_cramming"));
+    EXPECT_EQ(game_rule_numbered(27), kGameRuleCount);  // max_minecart_speed, of an experiment
+    EXPECT_EQ(game_rule_numbered(38), game_rule_named("pvp"));
+    EXPECT_EQ(game_rule_numbered(58), game_rule_named("water_source_conversion"));
+    EXPECT_EQ(game_rule_numbered(59), kGameRuleCount);
+    EXPECT_EQ(game_rule_numbered(~0u), kGameRuleCount);
 }

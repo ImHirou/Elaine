@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Which field of the game is which rule (server/game_rules.hpp), and what a change of one sets off
-// (MinecraftServer.onGameRuleChanged, 26.3).
+// (MinecraftServer.onGameRuleChanged, 26.4.1).
 #include "server/game_rules.hpp"
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <utility>
 
@@ -10,7 +12,22 @@
 #include "server/game.hpp"
 #include "server/locator.hpp"
 
+#include PROTO_GEN_ITEMS_HPP
+
 namespace server {
+
+u32 game_rule_numbered(u32 number) {
+    namespace jar = proto::gen::static_registry;
+    static constexpr auto kRows = [] {
+        std::array<u8, jar::kGameRuleCount> rows{};
+        for (u32 i = 0; i < rows.size(); ++i) rows[i] = static_cast<u8>(game_rule_named(jar::kGameRuleNames[i]));
+        return rows;
+    }();
+    // (Of the jar's this server has all but max_minecart_speed, which FeatureFlags.MINECART_IMPROVEMENTS brings.)
+    static_assert(std::ranges::count_if(kRows, [](u8 row) { return row < kGameRuleCount; }) == kGameRuleCount,
+                  "a row whose name the registry does not know");
+    return number < kRows.size() ? kRows[number] : kGameRuleCount;
+}
 
 // In the order of kGameRules.
 constinit const Game::RuleField Game::kRuleFields[kGameRuleCount] = {
@@ -173,16 +190,12 @@ void Game::send_game_rules(u32 pi) {
 // as well (broadcastGameRuleChangeToOperators: a system message, which no rule and no colour is asked about).
 void Game::on_set_game_rules(u32 pi, proto::sb::SetGameRule s) {
     if (players_[pi].level < cmd::kGamemasters) return refuse_game_rules(pi, "set");
-    // (The screen sends each rule once at the most. Vanilla takes a list of any length: here what is behind so many is not read.)
-    constexpr u32 kMostEntries = 256;
-    for (u32 n = 0; n < std::min(s.count, kMostEntries); ++n) {
-        const auto [name, text] = proto::sb::SetGameRule::next(s.entries);
-        const u32 rule = game_rule_named(name);
-        if (rule == kGameRuleCount) {
-            LOG_WARN("Received request to set unknown game rule: %.*s", static_cast<int>(std::min<usize>(name.size(), 100)),
-                     name.data());
-            continue;
-        }
+    for (u32 n = 0; n < s.count; ++n) {
+        const auto [number, text] = proto::sb::SetGameRule::next(s.entries);
+        const u32 rule = game_rule_numbered(number);
+        // (max_minecart_speed, which is of an experiment, and which no client is shown: "Tried to set invalid game rule" - and
+        // vanilla tells the operators all the same that it is set. Here it is passed over.)
+        if (rule == kGameRuleCount) continue;
         i32 value = 0;
         if (!read_value(rule, text, value)) continue;
         put_game_rule(rule, value);

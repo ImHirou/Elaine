@@ -502,8 +502,8 @@ def rules_more_a_sound_is_played_in_one_level(srv: Server):
 @test()
 def rules_more_are_set_on_a_screen(srv: Server):
     """The screen of the game rules (client_command 2, game_rule_values, set_game_rule): an operator is told every rule there is, by its
-    name and as a text, and what it sets is set - every operator reads of it, and so does the nether's game; what is no rule, or what a
-    rule may not be, is passed over. Of who is no operator nothing is answered, and nothing is taken."""
+    name and as a text, and what it sets is set - every operator reads of it, and so does the nether's game; a rule that this
+    server has not (max_minecart_speed, of an experiment), or what a rule may not be, is passed over. Of who is no operator nothing is answered, and nothing is taken."""
     a, b = _more_start(srv)
 
     def asks(c: Client) -> dict | None:
@@ -520,8 +520,7 @@ def rules_more_are_set_on_a_screen(srv: Server):
     def sets(c: Client, **rules: str) -> list:
         """...and what Alice reads of it."""
         mark = len(a.chat)
-        c.send("set_game_rule", varint(len(rules)) + b"".join(mc.mc_str(name.replace("__", ":")) + mc.mc_str(value)
-                                                             for name, value in rules.items()))
+        c.send("set_game_rule", mc.set_game_rule(*((mc.GAME_RULE[name], value) for name, value in rules.items())))
         hears(4, a, b)
         said = a.said(mark)
         a.mark_chat_read()
@@ -529,9 +528,8 @@ def rules_more_are_set_on_a_screen(srv: Server):
     every = asks(a)
     want = {"minecraft:" + name: value for name, value in {**RULES_MORE_MADE, "respawn_radius": "0"}.items()}
     assert {name: every.get(name) for name in want} == want and every["minecraft:max_entity_cramming"] == "24", every
-    assert asks(b) is None and sets(b, minecraft__pvp="false") == []
-    said = sets(a, minecraft__keep_inventory="true", minecraft__respawn_radius="7", minecraft__no_such="true", minecraft__pvp="no",
-                minecraft__max_block_modifications="0", minecraft__fall_damage="true")
+    assert asks(b) is None and sets(b, pvp="false") == []
+    said = sets(a, keep_inventory="true", respawn_radius="7", max_minecart_speed="9", pvp="no", max_block_modifications="0", fall_damage="true")
     # (What a rule is already is set all the same, and said.)
     assert said == [tr("commands.gamerule.set", "keep_inventory", "true"), tr("commands.gamerule.set", "respawn_radius", "7"),
                     tr("commands.gamerule.set", "fall_damage", "true")], said

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Packet layouts for the protocol in proto/gen/current.hpp (Minecraft 26.4, protocol 778).
+// Packet layouts for the protocol in proto/gen/current.hpp (Minecraft 26.4.1, protocol 779).
 //
 // Every layout here was read off the vanilla jar's StreamCodec (see the mc-reference skill);
 // the field comments name anything that differs from 1.21.x. Clientbound packets are structs
@@ -3157,23 +3157,28 @@ inline u32 ordinal(Reader& r, u32 count) {
 }
 }  // namespace detail
 
-// set_game_rule (ServerboundSetGameRulePacket): what an operator has set on the screen of the game rules. A list without a bound,
-// of a rule's name (an Identifier) and what it is to be, as a text.
+// set_game_rule (ServerboundSetGameRulePacket): what an operator has set on the screen of the game rules. A list of 256 at the
+// most: a rule by its number in the registry `game_rule`, and what it is to be, as a text. (26.4 had its name there, texts of any
+// length, and no bound to the list.) A number the registry - of `rules` entries - has none for does not decode.
 struct SetGameRule {
+    static constexpr u32 kMostEntries = 256, kMostValue = 64;
     struct Entry {
-        std::string_view rule, value;
+        u32 rule;
+        std::string_view value;
     };
     u32 count = 0;
     Reader entries;  // ...which begin here: next() reads one after the other
-    static SetGameRule decode(Reader& r) {
+    static SetGameRule decode(Reader& r, u32 rules) {
         const u32 count = r.varint();
+        if (count > kMostEntries) r.ok = false;
         const SetGameRule p{count, r};
-        for (u32 i = 0; i < count && r.ok; ++i) next(r);
+        for (u32 i = 0; i < count && r.ok; ++i)
+            if (next(r).rule >= rules) r.ok = false;
         return p;
     }
     static Entry next(Reader& r) {
-        const std::string_view rule = detail::identifier(r);
-        return {rule, r.utf(32767)};
+        const u32 rule = r.varint();
+        return {rule, r.utf(kMostValue)};
     }
 };
 

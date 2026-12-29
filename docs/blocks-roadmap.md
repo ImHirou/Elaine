@@ -1,6 +1,6 @@
 # Blocks: what is simulated, and what is left around them
 
-Minecraft 26.4 has 1311 blocks in 271 block classes. The server holds a block only if it
+Minecraft 26.4.1 has 1311 blocks in 271 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
 of what is **done**: 1311 blocks today. This file is that list, block class by block class,
 in the order of the systems the classes lean on.

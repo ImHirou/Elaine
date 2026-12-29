@@ -2826,7 +2826,7 @@ namespace proto::gen {
         it.append(f"\ninline constexpr std::string_view {ident(key)}Names[{len(entries)}] = {{\n")
         it.extend(f'    "{name}",\n' for name in sorted(entries, key=lambda n: entries[n]["protocol_id"]))
         it.append("};\n")
-    for key in ("villager_type", "map_decoration_type", "particle_type", "sound_event"):
+    for key in ("villager_type", "map_decoration_type", "particle_type", "sound_event", "game_rule"):
         entries = static_regs["minecraft:" + key]["entries"]
         if key != "sound_event":
             it.append(f"inline constexpr unsigned {ident(key)}Count = {len(entries)};\n")

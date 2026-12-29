@@ -150,7 +150,11 @@ out" - what a file has of a component is what a client was sent then), and what 
 | `flowing_water`, `flowing_lava` are gone (`FluidRenameFix`) | the ticks a chunk has scheduled are of the fluid; where both stood in one place the first counts |
 | a biome is a block's, no cell's (`MoveNoiseBiomesFix`) | "The biomes of a chunk of 26.3", below |
 | a chunk of before is blended into the ground that is made beside it (`BlendingDataFix`, `Blender`) | not done, as it never was here: at the edge of what was explored there may be a step |
-| light, heightmaps, what else a fix clears (`ClearLevelChunkHeightmapsFix`) | not kept: they follow from the blocks |
+| light, heightmaps, what else a fix clears | not kept: they follow from the blocks |
+
+26.4.1 moved no number and laid nothing out otherwise. Its one fix (`ClearLevelChunkHeightmapsFix`: a chunk that 26.4 saved forgets its four heightmaps, and
+vanilla makes them of the blocks as it reads it) has nothing to do here: neither our files nor an import takes a heightmap from anywhere, and what a client is
+sent is made of the blocks (`prime_heightmaps`).
 
 **The biomes of a chunk of 26.3** are of its cells of four blocks (versions before 7 of a chunk's file). What 26.3 told of a block was the biome of the nearest of eight cells, each moved a little by the
 world's seed, and at a chunk's edge four of them are the next chunk's. So a chunk with cells is made of nine: a worker finds that it has them and hands its bytes back, and is asked again with where those of the eight around it are
@@ -176,8 +180,8 @@ imported overworld that vanilla's noise made**: nothing is made there beyond wha
 - *A file is of a version there never was* - of a snapshot, of one that is to come: "What cannot be read", above.
 - *This build is wrong* - a step that does not hold (`Making::all`) -: the server opens no world at all, whichever version it was last written by (`all_worked_out`), for files of every version may be in it.
 
-*Tested by*: `Older.*` (the numbers), `OlderFiles.*` (a file of each kind written out by hand), `OlderCells.*` (biomes), `Unread.*`; the scenarios `older_*` open two worlds that the server of 26.3 made (`tests/integration/data/world_26_3*.zip`, one
-with data packs) and ask them what that server was asked of them (`kept_world.py`: the next version gets two of 26.4 beside them) - as they are, after a restart, with a file of before put back, killed as it writes.
+*Tested by*: `Older.*` (the numbers), `OlderFiles.*` (a file of each kind written out by hand), `OlderCells.*` (biomes), `Unread.*`; the scenarios `older_*` open two worlds that the server of 26.3 made and two of 26.4's (`tests/integration/data/world_*.zip`, one
+of each with data packs) and ask them what that server was asked of them (`kept_world.py`: the next version gets two of 26.4.1 beside them) - as they are, with files of both in one world, after a restart, with a file of before put back, killed as it writes.
 
 **A world that is not written** (`WorldInfo::writes`, `saving.world`): everything is read as ever, and whatever would write asks first. The ways to the disk are
 few, and each knows by itself: `world::ChunkStore` keeps what is saved as bytes in memory, from which the chunk is read when it is asked for again - the

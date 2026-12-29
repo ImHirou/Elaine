@@ -95,7 +95,7 @@ Unit suite `Proxy` (vectors of RFC 4231 and of Python's hmac; both payloads cut 
 plays the proxy. **No real proxy has been run against it**: that is the user's to do.
 
 1. *Velocity.* `velocity.toml`: `player-info-forwarding-mode = "modern"`, the server under `[servers]`; here `online-mode=false`, `proxy.mode`
-   `velocity`, `proxy.secret_file` the path of its `forwarding.secret`. Join through it with a client of 26.4: the log says the player's own
+   `velocity`, `proxy.secret_file` the path of its `forwarding.secret`. Join through it with a client of 26.4.1: the log says the player's own
    address and Mojang's UUID (`usercache.json`), the skin is there for a second player, faces are in the list of players. Join past it, at the
    server's own port: "This server requires you to connect with Velocity." Change a letter of the secret: "Unable to verify player details".
 2. *BungeeCord.* `config.yml`: `ip_forward: true`, `online_mode: true`; here `proxy.mode` `bungeecord`. The same three; past it the words are

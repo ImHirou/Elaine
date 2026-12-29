@@ -2618,6 +2618,14 @@ def what_does_not_decode_disconnects(srv: Server):
         ("debug_subscription_request", varint(1) + varint(99)),
         ("chat_command", varint(5) + b"list"),
         ("rename_item", mc.mc_str("x" * 32768)),
+        # A game rule by a number there is none of, or below nought; one rule more than there may be; a letter more.
+        ("set_game_rule", mc.set_game_rule((len(mc.GAME_RULE), "true"))),
+        ("set_game_rule", mc.set_game_rule((-1 & 0xFFFFFFFF, "true"))),
+        ("set_game_rule", mc.set_game_rule(*[(0, "true")] * 257)),
+        ("set_game_rule", mc.set_game_rule((0, "x" * 65))),
+        # The name of a mod, of one of its properties, and what that is: each a letter longer than it may be.
+        *(("custom_payload", mc.mc_str("minecraft:mod_list") + varint(1) + mc.mc_str("x:" + "m" * mod) + varint(1) + mc.mc_str("x:" + "p" * name) +
+           mc.mc_str("v" * value)) for mod, name, value in ((255, 1, 1), (1, 63, 1), (1, 1, 129))),
         ("container_click", varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(129)),
         ("container_click", varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(PICKUP) + varint(0) +
          b"\x01" + varint(99999) + varint(1) + varint(0) + varint(0)),                      # no item has this number
@@ -2667,6 +2675,9 @@ def what_vanilla_passes_over_closes_nothing(srv: Server):
         ("command_suggestion", varint(1) + varint(200) + b"/x"),
         ("custom_payload", mc.mc_str("minecraft:register") + bytes(32767)),
         ("custom_payload", mc.mc_str("minecraft:mod_list") + varint(0)),
+        ("custom_payload", mc.mc_str("minecraft:mod_list") + varint(1) + mc.mc_str("x:" + "m" * 254) + varint(1) + mc.mc_str("x:" + "p" * 62) +
+         mc.mc_str(wide * 128)),
+        ("set_game_rule", mc.set_game_rule(*[(0, wide * 64)] * 256)),       # (of who is no operator)
         ("edit_book", varint(0) + varint(100) + mc.mc_str(wide * 1024) * 100 + b"\x01" + mc.mc_str(wide * 32)),
         ("seen_advancements", varint(0) + mc.mc_str("minecraft:story/root")),
         ("recipe_book_change_settings", varint(0) + b"\x01\x00"),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The game rules there are (net.minecraft.world.level.gamerules.GameRules, 26.3): one row each, for whoever asks for a
+// The game rules there are (net.minecraft.world.level.gamerules.GameRules, 26.4.1): one row each, for whoever asks for a
 // rule by its name - `/gamerule`, world.json, the import of a vanilla world. What the game goes by is a plain field of
 // `Game` (`g.mob_griefing_`), a copy in every dimension's game; how a change of one travels is server/setting.hpp's.
 //
@@ -108,6 +108,9 @@ constexpr u32 game_rule_named(std::string_view name) {
     while (i < kGameRuleCount && kGameRules[i].name != name) ++i;
     return i;
 }
+// ...and by its number in the registry `game_rule`, which has them in another order (set_game_rule): kGameRuleCount for one that
+// has no row.
+u32 game_rule_numbered(u32 number);
 constexpr bool game_rule_takes(u32 rule, i64 value) { return value >= kGameRules[rule].least && value <= kGameRules[rule].most; }
 
 // What a world keeps of its rules (GameRuleMap, a world's saved data): those that somebody has set. One that nobody has

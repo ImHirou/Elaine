@@ -2239,7 +2239,10 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     check(id::kChatSessionUpdate, Widest().raw(24).var(512).raw(512).var(4096).raw(4096), sb::ChatSessionUpdate::decode);
     check(id::kChunkBatchReceived, Widest().raw(4), sb::ChunkBatchReceived::decode);
     check(id::kClientCommand, Widest().var(2), sb::ClientCommand::decode);
-    check(id::kSetGameRule, Widest().var(2).name(32767).text(32767).name(1).text(0), sb::SetGameRule::decode, false);
+    Widest rules;
+    rules.var(256);
+    for (u32 i = 0; i < 256; ++i) rules.var(i % 50).text(64);
+    check(id::kSetGameRule, rules, [](Reader& r) { sb::SetGameRule::decode(r, 50); });
     check(id::kClientInformation, Widest().text(16).raw(1).var(0).raw(2).var(1).raw(2).var(2), sb::ClientInformation::decode);
     check(id::kCommandSuggestion, Widest().var(1).text(32500), sb::CommandSuggestion::decode);
     check(id::kContainerButtonClick, Widest().var(1).var(1), sb::ContainerButtonClick::decode);
@@ -2318,6 +2321,44 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
         "Internal Exception: io.netty.handler.codec.DecoderException: Received unknown packet id " + std::to_string(id::kCount));
 }
 
+// ClientDebugInfo.quota: 8388608 characters of all the properties a client names, each with its mod's name and its own - over all
+// of its lists, and what is said twice in one list counts once.
+TEST(ClientSays, ItsPropertiesHaveSoManyCharactersAndNoMore) {
+    using server::ClientSays;
+    using Took = ClientSays::Took;
+    // A list of as many mods, "a:<n>" with thirty-two properties of a hundred and twenty-eight characters.
+    const auto list = [](u32 first, u32 mods, u32 twice = 1) {
+        std::vector<u8> b = {18};
+        const auto text = [&](std::string_view s) {
+            b.insert(b.end(), {static_cast<u8>((s.size() & 0x7F) | 0x80), static_cast<u8>(s.size() >> 7)});
+            b.insert(b.end(), s.begin(), s.end());
+        };
+        constexpr std::string_view kChannel = "minecraft:mod_list";
+        b.insert(b.end(), kChannel.begin(), kChannel.end());
+        const u32 count = mods * twice;
+        b.insert(b.end(), {static_cast<u8>((count & 0x7F) | 0x80), static_cast<u8>(count >> 7)});
+        for (u32 i = 0; i < count; ++i) {
+            text("a:" + std::to_string(10000 + first + i % mods));
+            b.push_back(32);
+            for (u32 k = 0; k < 32; ++k) text("b:" + std::to_string(10 + k)), text(std::string(128, 'v'));
+        }
+        return b;
+    };
+    // Of each property: 1 + 5 of its mod, 1 + 2 of its own, 128.
+    constexpr u32 kOfAMod = 32 * 137, kFit = ClientSays::kQuota / kOfAMod;
+    static_assert(ClientSays::kQuota == 8388608 && kFit == 1913 && kFit < ClientSays::kMostMods);
+    const auto take = [](ClientSays& who, const std::vector<u8>& b) {
+        Reader r(b.data(), b.size());
+        return who.take(r);
+    };
+    ClientSays who;
+    EXPECT_EQ(take(who, list(0, 10, 2)), Took::kFine);
+    EXPECT_EQ(who.quota, ClientSays::kQuota - 10 * kOfAMod);
+    EXPECT_EQ(take(who, list(10, kFit - 10)), Took::kFine);
+    EXPECT_EQ(who.quota, ClientSays::kQuota - kFit * kOfAMod);
+    EXPECT_EQ(take(who, list(kFit, 1)), Took::kFails);  // "Max property storage quota reached"
+}
+
 // ServerboundCustomPayloadPacket.STREAM_CODEC, and what ServerCommonPacketListenerImpl.handleCustomPayload does with it: a brand
 // and a list of mods, each said once.
 TEST(ClientSays, ABrandIsSaidOnceAndAModsPropertyToo) {
@@ -2375,6 +2416,25 @@ TEST(ClientSays, ABrandIsSaidOnceAndAModsPropertyToo) {
     begin("minecraft:mod_list"), b.push_back(1), text("x:hat"), b.push_back(1), text("x:p"), b.insert(b.end(), {0x81, 0x01});
     b.insert(b.end(), 129, 'v');
     EXPECT_EQ(take(who), Took::kUnreadable);
+    // A mod's name of 256 characters, its property's of 64 and a value of 128 characters, of three bytes each: and of none one
+    // more.
+    const auto wide = [&](u32 mod, u32 property, u32 value) {
+        const auto put = [&](const std::string& s) {
+            b.insert(b.end(), {static_cast<u8>((s.size() & 0x7F) | 0x80), static_cast<u8>(s.size() >> 7)});
+            b.insert(b.end(), s.begin(), s.end());
+        };
+        std::string of_threes;
+        for (u32 i = 0; i < value; ++i) of_threes += "\u4e16";
+        begin("minecraft:mod_list"), b.push_back(1), put("x:" + std::string(mod - 2, 'm')), b.push_back(1);
+        put("x:" + std::string(property - 2, 'p')), put(of_threes);
+        return take(who);
+    };
+    const u32 before_wide = who.quota;
+    EXPECT_EQ(wide(256, 64, 128), Took::kFine);
+    EXPECT_EQ(who.quota, before_wide - (255 + 63 + 128));  // (what stands between a namespace and a path costs nothing)
+    EXPECT_EQ(wide(257, 64, 128), Took::kUnreadable);
+    EXPECT_EQ(wide(256, 65, 128), Took::kUnreadable);
+    EXPECT_EQ(wide(256, 64, 129), Took::kUnreadable);
     // A channel nobody knows: 32767 bytes, whatever they are, and no more.
     begin("minecraft:register"), b.insert(b.end(), 32767, 0xFF);
     EXPECT_EQ(take(who), Took::kFine);

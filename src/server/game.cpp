@@ -2732,7 +2732,7 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         }
         case sbid::kSetGameRule: {
-            const auto s = sb::SetGameRule::decode(rd);
+            const auto s = sb::SetGameRule::decode(rd, gen::static_registry::kGameRuleCount);
             if (rd.done()) on_set_game_rules(pi, s);
             break;
         }

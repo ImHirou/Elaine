@@ -150,7 +150,8 @@ source has gone (`remote-console.md`): **a `cmd::Source` is kept for as long as 
 that has forked. From inside a command there is nothing to return: the line comes behind that command. **A game rule** is a row of
 `kGameRules` (`server/game_rules.hpp`: its name, its `Setting`, what it may be and is made as), a field of `Game` in the same place of
 `Game::kRuleFields`, and - where a change of it does something at once - a line of `Game::put_game_rule`; there is one handler for all -
-and the screen of an operator's client, which asks for all of them and sets some, goes by the same rows (`send_game_rules`, `on_set_game_rules`).
+and the screen of an operator's client, which asks for all of them and sets some, goes by the same rows (`send_game_rules`, `on_set_game_rules`);
+it is told of each by its name, and since 26.4.1 names it by its number in the registry, which is no row of ours (`game_rule_numbered`).
 Whoever goes by a rule reads its field (`g.mob_griefing_`): every dimension's game has its own copy. It is entered together with
 everything vanilla asks it for: a rule that is told and does nothing is worse than none. What somebody has set is kept in `world.json`
 and stands over `server.properties`, which says what a rule is until then (a key of ours for those the tests want otherwise:

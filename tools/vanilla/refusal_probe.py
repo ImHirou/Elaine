@@ -102,6 +102,15 @@ CASES = [
     ("a brand cut short", "play", "custom_payload", mc.mc_str("minecraft:brand") + varint(9) + b"van"),
     ("no mods at all", "play", "custom_payload", mc.mc_str("minecraft:mod_list") + varint(0)),
     ("a mod with a name that is none", "play", "custom_payload", mc.mc_str("minecraft:mod_list") + varint(1) + mc.mc_str("A mod") + varint(0)),
+    *((what, "play", "custom_payload", mc.mc_str("minecraft:mod_list") + varint(1) + mc.mc_str("x:" + "m" * mod) + varint(1) +
+       mc.mc_str("x:" + "p" * name) + mc.mc_str(WIDE * value)) for what, mod, name, value in (
+           ("a mod with the longest names", 254, 62, 128), ("a mod with a name too long", 255, 1, 1),
+           ("a mod with a property's name too long", 1, 63, 1), ("a mod with a property too long", 1, 1, 129))),
+    ("a game rule there is not", "play", "set_game_rule", mc.set_game_rule((len(mc.GAME_RULE), "true"))),
+    ("a game rule below nought", "play", "set_game_rule", mc.set_game_rule((0xFFFFFFFF, "true"))),
+    ("game rules, 256 of them", "play", "set_game_rule", mc.set_game_rule(*[(0, WIDE * 64)] * 256)),
+    ("game rules, 257 of them", "play", "set_game_rule", mc.set_game_rule(*[(0, "true")] * 257)),
+    ("a game rule with a text too long", "play", "set_game_rule", mc.set_game_rule((0, "x" * 65))),
     ("the eighth of seven commands", "play", "player_command", varint(0) + varint(7) + varint(0)),
     ("the fourth of three client commands", "play", "client_command", varint(3)),
     ("a subscription there is not", "play", "debug_subscription_request", varint(1) + varint(99)),

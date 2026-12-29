@@ -3773,6 +3773,15 @@ def read_vibration(r: Reader) -> tuple:
     return unpack_block_pos(r.u64()) if kind == 0 else ("entity", r.varint(), r.f32()), r.varint()
 
 
+# The game rules by their numbers in the registry `game_rule`, by which set_game_rule names them: GAME_RULE["pvp"].
+GAME_RULE = {name.removeprefix("minecraft:"): i for i, name in enumerate(load_names("items.hpp", "kGameRuleNames"))}
+
+
+def set_game_rule(*rules: tuple) -> bytes:
+    """ServerboundSetGameRulePacket: a list of a rule's number and what it is to be, as a text."""
+    return varint(len(rules)) + b"".join(varint(number) + mc_str(value) for number, value in rules)
+
+
 # ParticleTypes.STREAM_CODEC, behind the type: what each type that has options writes of them (BlockParticleOption.streamCodec ...) - a
 # colour is an int, as is how much water a geyser has.
 PARTICLE_NAMES = load_names("items.hpp", "kParticleTypeNames")

@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # A world of an older version of the game (docs/conventions/what-is-kept-on-disk.md, "Files of an older version"): one that the server of 26.3 made
-# and saved (tests/integration/kept_world.py), opened by this one. What each kind of file is read as, byte for byte, is the units' to say
+# and saved, or that of 26.4 (tests/integration/kept_world.py), opened by this one. What each kind of file is read as, byte for byte, is the units' to say
 # (tests/unit/older_files_test.cpp, older_cells_test.cpp).
 import zipfile
 
 import kept_world
 
-OLDER = os.path.join(os.path.dirname(os.path.abspath(kept_world.__file__)), "data", "world_26_3")
+OLDER = os.path.join(os.path.dirname(os.path.abspath(kept_world.__file__)), "data", "world_")
 OLDER_ARGS = dict(generate_nether_and_end="false", view_distance=2, simulation_distance=2)
 
 
-def _older_world(path: str, which: str = "", only=None) -> list:
-    """The world of 26.3, laid out there - or `only` those of its files, as if of a copy of before; what 26.3 answered of it."""
+def _older_world(path: str, which: str = "26_3", only=None) -> list:
+    """The world of that version, laid out there - or `only` those of its files, as if of a copy of before; what that version answered of it."""
     with zipfile.ZipFile(OLDER + which + ".zip") as z:
         z.extractall(path, only and [n for n in z.namelist() if only(n)])
     with open(OLDER + which + ".json", encoding="utf-8") as f:
@@ -59,7 +59,7 @@ def _older_said(answer: str):
 
 
 def _older_now(tag):
-    """What 26.4 has of what 26.3 had: a sound that a component does not name is none now, so what was the default is named
+    """What there is now of what 26.3 had, as 26.4 changed it: a sound that a component does not name is none now, so what was the default is named
     (DefaultComponentSoundRemainderFix), and the sound that was silence is none. A jukebox has one property more."""
     if isinstance(tag, list):
         return [_older_now(v) for v in tag]
@@ -76,13 +76,14 @@ def _older_now(tag):
     return out
 
 
-def _older_differs(srv, asked: list) -> list:
-    """What is answered to the questions now, where it is not what 26.3 had: (question, then, now)."""
+def _older_differs(srv, asked: list, now_is=_older_now) -> list:
+    """What is answered to the questions now, where it is not what the older version had - 26.3, unless another is said, of which `now_is`
+    makes what is now: (question, then, now)."""
     out = []
     for (question, then), now in zip(asked, kept_world.ask(srv, [q for q, _ in asked])):
         was, is_ = _older_said(then), _older_said(now)
         if isinstance(was, tuple):
-            was = (was[0], _older_now(was[1]))
+            was = (was[0], now_is(was[1]))
         if was != is_:
             out.append((question, was, is_))
     return out
@@ -104,14 +105,13 @@ def _older_ticks(c: Client, ticks: int) -> None:
             pass
 
 
-@test()
-def older_a_world_of_26_3_has_all_it_had():
+def _older_has_all(which: str, now_is) -> None:
     """Its blocks by their names and states, what is in its chests, on its signs, in its hives; who stands in it and what they wear; a player with
     a boat under them, thirty levels, what they carry and keep, what works on them and where they come back to; where a bell, a bed and a
     lightning rod are found; the biome of the blocks about an edge between two chunks. What it was in the middle of goes on. And all of it is there again
     after a restart, of files that are of this version by then; and the world says that it is."""
     with tempfile.TemporaryDirectory() as path:
-        asked = _older_world(path)
+        asked = _older_world(path, which)
         srv = Server(EXE, world=path, **OLDER_ARGS)
         try:
             assert "saved by an older version of the game" in srv.read_log(), srv.read_log()
@@ -147,6 +147,38 @@ def older_a_world_of_26_3_has_all_it_had():
 
 
 @test()
+def older_a_world_of_26_3_has_all_it_had():
+    """What _older_has_all asks of the world that 26.3 made: with sounds that were the default, and biomes of cells."""
+    _older_has_all("26_3", _older_now)
+
+
+@test()
+def older_a_world_of_26_4_has_all_it_had():
+    """...and of the one that 26.4 made: every answer is 26.4's, for nothing that is in a file has moved since."""
+    _older_has_all("26_4", lambda tag: tag)
+
+
+@test()
+def older_a_world_may_be_of_three_versions():
+    """A world that 26.4 saved, with a region that is 26.3's yet, as one has that nobody came by: what stands in it is what 26.3 had, and Bob, whose
+    file is 26.4's, has what 26.4 gave him."""
+    with tempfile.TemporaryDirectory() as path:
+        of_bob = [(q, said) for q, said in _older_world(path, "26_4") if "Bob" in q]
+        of_there = [(q, said) for q, said in _older_world(path, "26_3", lambda n: n.endswith("r.0.0.rgn")) if "Bob" not in q]
+        assert len(of_bob) > 40 and len(of_there) > 80, (len(of_bob), len(of_there))
+        srv = Server(EXE, world=path, **OLDER_ARGS)
+        try:
+            srv.console("tick freeze")
+            srv.typed()
+            b = _older_join(srv)
+            other = _older_differs(srv, of_there) + _older_differs(srv, of_bob, lambda tag: tag)
+            assert not other and b, "\n".join(map(str, other))
+        finally:
+            code = srv.stop()
+        assert code == 0, srv.log_text[-2000:]
+
+
+@test()
 def older_a_world_of_no_version_that_is_known_is_refused():
     """One of a version that is to come, one of a snapshot between two; and one of 26.3 that is only read while what is kept of players is written:
     26.3 would open it again and take their files for none. The server does not start, says why, and has written nothing."""
@@ -172,17 +204,18 @@ def older_a_world_of_no_version_that_is_known_is_refused():
                 assert f.read() == text
         refused(mc.META["world_version"] + 1, "reads no newer one")
         refused(5100, "does not know that one")
+        refused(5138, "does not know that one")     # (between 26.4 and 26.4.1)
         refused(5023, "saved by an older version of the game, and it is only read", options={"saving.world": "false"})
 
 
-def _older_asks(path: str, asked: list, name: str = "Bob") -> str:
+def _older_asks(path: str, asked: list, name: str = "Bob", now_is=_older_now) -> str:
     """A server opens the world, `name` is there, and what is asked is as it was; the log."""
     srv = Server(EXE, world=path, **OLDER_ARGS)
     try:
         srv.console("tick freeze")
         srv.typed()
         c = _older_join(srv, name)
-        other = _older_differs(srv, asked)
+        other = _older_differs(srv, asked, now_is)
         assert not other and c, "\n".join(map(str, other))
     finally:
         code = srv.stop()
@@ -193,32 +226,33 @@ def _older_asks(path: str, asked: list, name: str = "Bob") -> str:
 @test()
 def older_what_packs_brought_is_what_it_was():
     """A world of 26.3 with a pack that adds to registries of which 26.4 has more of its own: what stands in a file behind the jar's entries is
-    found behind as many as there were then. Songs, enchantments, a painting and a stack in a bundle, in a barrel and with Alice; the biomes
-    about the place where four chunks meet. And so after a restart, and with the files of 26.3 put back one after the other."""
-    with tempfile.TemporaryDirectory() as path:
-        asked = _older_world(path, "_packs")
-        _older_asks(path, asked, "Alice")
-        _older_asks(path, asked, "Alice")
-        for which in (lambda n: n.endswith("r.0.0.rgn"), lambda n: n.startswith("playerstate/"), lambda n: n == "world.json"):
-            _older_world(path, "_packs", which)
-            _older_asks(path, asked, "Alice")
+    found behind as many as there were then - and one of 26.4, which has as many as there are now. Songs, enchantments, a painting and a stack in a bundle, in a barrel and with Alice; the biomes
+    about the place where four chunks meet. And so after a restart, and with the files of before put back one after the other."""
+    for of, now_is in (("26_3", _older_now), ("26_4", lambda tag: tag)):
+        with tempfile.TemporaryDirectory() as path:
+            asked = _older_world(path, of + "_packs")
+            _older_asks(path, asked, "Alice", now_is)
+            _older_asks(path, asked, "Alice", now_is)
+            for which in (lambda n: n.endswith("r.0.0.rgn"), lambda n: n.startswith("playerstate/"), lambda n: n == "world.json"):
+                _older_world(path, of + "_packs", which)
+                _older_asks(path, asked, "Alice", now_is)
 
 
 @test()
 def older_a_file_that_is_put_back_is_what_it_was():
-    """Of a world that 26.3 made and 26.4 has written: a region, a player, the points of interest and world.json, each as a copy of before has it,
+    """Of a world that 26.3 made and this version has written: a region, a player, the points of interest and world.json, each as a copy of before has it,
     beside the others as they are now. Each says whose it is."""
     with tempfile.TemporaryDirectory() as path:
         asked = _older_world(path)
         _older_asks(path, asked)
         for which in (lambda n: n.endswith("r.0.0.rgn"), lambda n: n.startswith("playerstate/"), lambda n: n.endswith("poi.bin"), lambda n: n == "world.json"):
-            _older_world(path, "", which)
+            _older_world(path, "26_3", which)
             _older_asks(path, asked)
 
 
 @test()
 def older_a_server_that_is_killed_leaves_files_of_both():
-    """Killed as it writes a world of 26.3 for the first time - at once, and after a while -: each file is 26.3's or 26.4's, whole."""
+    """Killed as it writes a world of 26.3 for the first time - at once, and after a while -: each file is 26.3's or this version's, whole."""
     with tempfile.TemporaryDirectory() as path:
         asked = _older_world(path)
         for ticks in (0, 1, 5):
@@ -375,6 +409,37 @@ def older_what_is_broken_is_set_aside():
         finally:
             if srv:
                 srv.stop()
+
+
+@test()
+def older_an_import_is_of_a_version_that_is_known():
+    """A world of vanilla's whose level.dat is of 26.4, and of 26.3: it is imported, its chest and its ground are there. One of a version between them and
+    this one, one of before, one that is to come: the server does not start, says why, and has made nothing."""
+    import gzip
+    said = b"\x03\x00\x0bDataVersion"
+    for version, words in ((5136, ""), (5023, ""), (5138, "open the world in that version of vanilla first"), (5022, "open the world in that version of vanilla first"),
+                           (mc.META["world_version"] + 1, "it is of a newer version of the game")):
+        with tempfile.TemporaryDirectory() as path:
+            anvil_world(path)
+            level = os.path.join(path, "level.dat")
+            with open(level, "rb") as f:
+                head, _, rest = gzip.decompress(f.read()).partition(said)
+            assert rest[:4] == struct.pack(">i", mc.META["world_version"]), rest[:4]
+            with open(level, "wb") as f:
+                f.write(gzip.compress(head + said + struct.pack(">i", version) + rest[4:]))
+            try:
+                srv = Server(EXE, world=path, view_distance=2, simulation_distance=2)
+            except RuntimeError as e:
+                assert words and words in str(e), (version, e)
+                assert not os.path.exists(os.path.join(path, "world.json")), version
+                continue
+            try:
+                assert not words, f"a world of data version {version} was imported"
+                a = _older_join(srv, "Alice")
+                assert kept_world.ask(srv, ["execute if block 1 -60 1 chest", "execute if block 6 -62 6 sandstone"]) == ["Test passed"] * 2 and a, version
+            finally:
+                code = srv.stop()
+            assert code == 0, srv.log_text[-2000:]
 
 
 @test(heavy=True)

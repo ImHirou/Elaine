@@ -335,7 +335,7 @@ def areas(version: str, vanilla, game: dict) -> dict:
 # Names are broad: what belongs to an area that is listed (item frames to Items, block entities to Blocks) has no entry
 # of its own.
 DONE_AREAS = [
-    "Protocol 26.4", "Chunks & light", "World saving & Anvil import", "Terrain generation", "Nether", "The End", "Blocks",
+    "Protocol 26.4.1", "Chunks & light", "World saving & Anvil import", "Terrain generation", "Nether", "The End", "Blocks",
     "Redstone", "Physics", "Items", "Recipes", "Enchanting", "Mobs", "Villagers & trading", "Vehicles", "Combat",
     "Health & hunger", "Experience", "Effects & attributes", "Game modes", "Day, night & weather", "Chat",
     "Advancements & statistics", "Scoreboards & teams", "Whitelist & bans", "World border", "Movement checks", "Secure chat",
@@ -355,7 +355,7 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
-    ("2026-12-29", "Protocol 26.4", "The server is of Minecraft 26.4 now, and a world that it saved on 26.3 is opened as it is.", ""),
+    ("2026-12-29", "Protocol 26.4.1", "The server is of Minecraft 26.4.1 now, and a world that it saved on 26.3 or 26.4 is opened as it is.", ""),
     ("2026-12-29", "Terrain generation", "Ice caves are there, with icicles, ice crystals and brittle ice, and in them frostbites, which throw balls of ice "
      "and freeze whom they hit.", ""),
     ("2026-12-28", "World saving & Anvil import", "A vanilla world that was made with more dimensions than three keeps them all, and its redstone clocks, its weather and its "
@@ -545,7 +545,7 @@ RECENT = [
      "shot it, and a mob that was hurt remembers by whom. A mob's arrow breaks no pot.", ""),
     ("2026-12-22", "Items", "What /give drops at your feet nobody else can pick up, what has the curse of vanishing is gone when "
      "its player dies, and a chorus fruit no longer takes you onto the nether's roof.", ""),
-    ("2026-12-22", "Protocol 26.4", "One client can no longer slow the server down for everybody: how much it may send, make and be "
+    ("2026-12-22", "Protocol 26.4.1", "One client can no longer slow the server down for everybody: how much it may send, make and be "
      "shown has an end that no honest player comes to - and who says it is further than it can have got is put back, as on a "
      "vanilla server.", ""),
     ("2026-12-22", "Mobs", "Goats, on snowy slopes and peaks, ram whoever stands about - a shield halves the throw -, break a "

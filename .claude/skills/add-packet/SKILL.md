@@ -68,7 +68,7 @@ the jar, not memory, the source of every byte.
 
 7. **Report honestly**: say which class(es) you read the layout from, and that it has not been checked against a
    real client unless the user did so. If the packet is clientbound and new to the join sequence, ask the user to
-   connect once with a real 26.4 client.
+   connect once with a real 26.4.1 client.
 
 ## Things that have bitten already
 
