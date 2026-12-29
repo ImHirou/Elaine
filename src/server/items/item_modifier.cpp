@@ -642,7 +642,7 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
             const i32 most = item::max_damage(w.one);
             const float base = f.flag ? 1.0f - static_cast<float>(item::damage_value(w.one)) / static_cast<float>(most) : 0.0f;
             const float sum = float_of(f.number, ctx) + base;
-            const float left = 1.0f - (sum < 0.0f ? 0.0f : std::min(sum, 1.0f));  // Mth.clamp
+            const float left = 1.0f - (sum < 0.0f ? 0.0f : std::min(sum, 1.0f));  // Math.clamp
             const i32 damage = left == left ? static_cast<i32>(std::floor(left * static_cast<float>(most))) : 0;
             set_number(w.one, component::kDamage, static_cast<u32>(std::clamp(damage, 0, most)));
             break;

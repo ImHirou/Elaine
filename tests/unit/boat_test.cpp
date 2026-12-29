@@ -451,7 +451,7 @@ TEST(Boat, ARiderLooksNoFurtherAsideThanItCan) {
 }
 
 TEST(Boat, EveryBoatItemHasABoatOfItsName) {
-    // What BoatItem.entityType is told by here (server/entities/boats.cpp, boat_of; gamedata/items.json has it, item by item).
+    // What TypedEntityData.getType says of a boat item: boat_of (boats.cpp), items.json.
     std::set<std::string_view> boats;
     for (u32 type = 0; type < entity_type::kCount; ++type)
         if (entity::is_boat(type)) boats.insert(entity_type::kNames[type]);

@@ -361,7 +361,7 @@ def test_turtle_young_one_is_hunted_on_land(srv: Server):
     middle = (x + 4.5, y - 1, z + 0.5)
     _turtle(a, middle, NO_SPEED, YOUNG_TURTLE, 'Tags:["y"]')
     _turtle(a, (x + 9.5, y, z + 3.5), NO_SPEED)
-    # (Whoever has had no tick is in no water yet, wherever it is - isInWater: "return wasTouchingWater" -, and a zombie looks in the very
+    # (Whoever had no tick is in no water yet - isInWater asks what its last tick found -, and a zombie looks in its very
     # first of its own, which one that was made before the turtle has before it.)
     step_game(a, 2)
     zombie = _mob(a, "kZombie", f"summon zombie {x + 9.5} {y} {z + 0.5} {{{NO_SPEED},IsBaby:0b}}")

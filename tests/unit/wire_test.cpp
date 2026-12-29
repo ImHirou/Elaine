@@ -890,7 +890,7 @@ TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
         EXPECT_EQ(r.str(64), "x:arena");
         EXPECT_EQ(r.varint(), 1u);
         EXPECT_EQ(r.varint(), 0u);
-        EXPECT_TRUE(r.boolean());   // flat
+        EXPECT_TRUE(r.boolean());  // flat
         EXPECT_EQ(r.boolean(), died);
         if (died) {
             EXPECT_EQ(r.str(64), "minecraft:the_end");

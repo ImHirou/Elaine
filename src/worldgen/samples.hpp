@@ -48,10 +48,10 @@ i32 drawn(const ft::Int& p, Random& random) {
         case ft::IntOp::kWeightedList:
             return drawn(ft::kInts[weighted(ft::kIntEntries.data(), static_cast<u32>(p.a), static_cast<u32>(p.b), p.c, random)],
                          random);
-        case ft::IntOp::kClamped:  // Mth.clamp of ints
+        case ft::IntOp::kClamped:  // Math.clamp of ints
             return std::min(std::max(drawn(ft::kInts[p.c], random), p.a), p.b);
         case ft::IntOp::kClampedNormal: {
-            // Mth.normal, then Mth.clamp of floats: all of it in float.
+            // Mth.normal, then Math.clamp of floats: all of it in float.
             const float value = p.fa + static_cast<float>(random.next_gaussian()) * p.fb;
             const float min = static_cast<float>(p.a), max = static_cast<float>(p.b);
             return proto::java_int(static_cast<double>(value < min ? min : std::min(value, max)));  // (a pack may name any two)

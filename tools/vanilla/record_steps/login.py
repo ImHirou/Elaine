@@ -15,7 +15,8 @@ PARTS = {"login_told", "login_animals", "login_voices", "login_cube", "login_pla
 MINE = "probe_login:"
 KINDS = ("chat_type", "trim_pattern", "trim_material", "wolf_variant", "wolf_sound_variant", "pig_variant", "pig_sound_variant", "frog_variant", "cat_variant",
          "cat_sound_variant", "cow_variant", "cow_sound_variant", "chicken_variant", "chicken_sound_variant", "zombie_nautilus_variant", "painting_variant",
-         "sulfur_cube_archetype", "banner_pattern", "jukebox_song", "instrument", "decorated_pot_pattern", "dialog")
+         "sulfur_cube_archetype", "banner_pattern", "jukebox_song", "instrument", "decorated_pot_pattern", "dialog",
+         "dispense_behavior", "block_sound_set")
 ANIMALS = {"cow": mc.COW_DATA, "pig": mc.PIG_DATA, "chicken": mc._constants("entities.hpp", "chicken"), "frog": mc.FROG_DATA, "cat": mc.CAT_DATA,
            "wolf": mc._constants("entities.hpp", "wolf"), "zombie_nautilus": mc.ZOMBIE_NAUTILUS_DATA}
 

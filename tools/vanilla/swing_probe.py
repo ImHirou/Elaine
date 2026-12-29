@@ -158,19 +158,27 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     def step(name: str, actions=None, ticks: int = 8, b_alive: bool = True, runs: bool = False, chance: bool = False,
              told: bool = False):
         """`actions`: what B does at the start of which client tick - one callable for
-        tick 0, or {tick: callable}. Then log what arrived. `runs`: the game takes ticks in it.
+        tick 0, or {tick: callable}. Then log what arrived. `runs`: the game takes ticks in it. {"munch": callable} is done as soon as
+        A has heard B eat, once: a client tick is one loop of the server or two, by how soon it answers, and a munch comes with
+        every fourth - so what breaks a meal off is done behind the first, and not at a tick of the client's. How many follow
+        before the server has read it is not compared.
         `chance`: how much health it takes is a draw of the server's. `told`: each time B is told its health while it is on
         a cooldown is a row."""
         if only and section[0] not in only and section[0] != "setup":
             return
         if callable(actions):
             actions = {0: actions}
-        actions = actions or {}
+        actions = dict(actions or {})
+        munch = actions.pop("munch", None)
+        broken = munch is not None
         mark_a, mark_b = len(a.log), len(b.log)
         ends = {"A": [], "B": []}   # how much of its log each has had by the end of each tick
         for i in range(ticks):
             if i in actions:
                 actions[i]()
+            if munch and any(kind == "sound" and mc.Reader(bytes.fromhex(h)).varint() - 1 in EATING for kind, h in a.log[mark_a:]):
+                munch()
+                munch = None
             if not b_alive:
                 lock.leave(b)
             elif b in lock.bots:
@@ -179,7 +187,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             ends["A"].append(len(a.log) - mark_a)
             ends["B"].append(len(b.log) - mark_b)
         lock.sync()
-        steps.append({"step": name, "part": section[0], "runs": runs, "chance": chance, "told": told, "ends": ends,
+        steps.append({"step": name, "part": section[0], "runs": runs, "chance": chance, "told": told, "broken": broken, "ends": ends,
                       "A": a.log[mark_a:], "B": b.log[mark_b:]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
@@ -576,7 +584,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     rest()
     step("a fist that has not rested: a fifth of a point", tired_hit)
     rest()
-    step("a hit within the cooldown of another: nothing more", {0: hit, 3: tired_hit}, ticks=10)
+    # (An arm that has begun to swing begins anew when it is more than half done - SwingState.startIfAble: four of its player's ticks -,
+    # and a client tick is one of those or two: the second hit is dealt when the first swing is over on either server.)
+    step("a hit within the cooldown of another: nothing more", {0: hit, 8: tired_hit}, ticks=15)
     rest()
     step("an iron sword, rested: six, and a sweep of nobody", {0: lambda: b.select(SWORD_), 20: hit}, ticks=28)
     rest()
@@ -832,15 +842,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # A cake is eaten where it stands (CakeBlock.eat): a slice a click, by who may eat.
     cake = above(ground(-1, -2))
     step("the console stands a cake", lambda: lock.console("setblock {} {} {} minecraft:cake".format(*cake)))
-    step("a creative player takes a slice", lambda: (b.select(6), b.use_on(cake)))
+    # (What is in a hand is told in its player's own tick, behind the level's: another slot and what is done with it, sent one behind the
+    # other, are read in one loop or in two, and are told in the one order or the other. So the hand first, and then the rest.)
+    step("a creative player takes a slice", {0: lambda: b.select(6), 3: lambda: b.use_on(cake)}, ticks=11)
     step("...and with the off hand none", lambda: b.use_on(cake, hand=1))
     step("the console makes B a survivor to eat", lambda: lock.console(f"gamemode survival {name_b}"))
     step("full: an apple is not begun", lambda: (b.select(0), b.use()), ticks=12)
     step("...and no slice taken", lambda: (b.select(6), b.use_on(cake)))
     step("the console takes the block under the cake", lambda: lock.console(
         "setblock {} {} {} minecraft:air".format(cake[0], cake[1] - 1, cake[2])))
-    step("...and puts it back", lambda: (lock.console("setblock {} {} {} minecraft:grass_block".format(cake[0], cake[1] - 1, cake[2])),
-                                         b.select(0)))
+    step("...and puts it back", {0: lambda: lock.console("setblock {} {} {} minecraft:grass_block".format(cake[0], cake[1] - 1, cake[2])),
+                                 3: lambda: b.select(0)}, ticks=11)
     step("a golden apple can always be eaten: regeneration and four hits in store",
          {0: lambda: (b.select(3), b.use()), 40: unseen}, ticks=46)
     step("a stew leaves its bowl where it was, and its eater seeing in the dark", {0: lambda: (b.select(1), b.use()), 40: unseen}, ticks=46)
@@ -852,11 +864,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # A totem in a hand, and a hit that would be the end: one point of health, the totem gone, and what it gives.
     step("a totem keeps death off", {0: lambda: b.select(8), 3: lambda: lock.console(f"damage {name_b} 100"), 10: unseen}, ticks=16)
     step("the console heals B again", lambda: lock.console(f"effect give {name_b} instant_health 1 5"), ticks=6)
-    step("another slot ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.select(0)}, ticks=45)
-    step("letting go ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.action(RELEASE_USE)}, ticks=45)
+    step("another slot ends it", {0: lambda: (b.select(3), b.use()), "munch": lambda: b.select(0)}, ticks=45)
+    step("letting go ends it", {0: lambda: (b.select(3), b.use()), "munch": lambda: b.action(RELEASE_USE)}, ticks=45)
     step("throwing one of four away does not: another is eaten",
-         {0: lambda: (b.select(3), b.use()), 10: lambda: b.action(DROP_ONE), 40: unseen, 44: lambda: lock.console("kill @e[type=minecraft:item]")}, ticks=50)
-    step("the other hand ends it", {0: b.use, 10: lambda: b.action(SWAP_HANDS)}, ticks=45)
+         {0: lambda: (b.select(3), b.use()), "munch": lambda: b.action(DROP_ONE), 40: unseen, 44: lambda: lock.console("kill @e[type=minecraft:item]")}, ticks=50)
+    step("the other hand ends it", {0: b.use, "munch": lambda: b.action(SWAP_HANDS)}, ticks=45)
     step("eaten with the off hand", {0: lambda: b.use(1), 40: unseen}, ticks=46)
     step("an adventurer eats too", {0: lambda: lock.console(f"gamemode adventure {name_b}"), 3: lambda: b.use(1), 44: unseen}, ticks=50)
     # Chorus fruit: somewhere else within eight blocks - where is each server's own draw - told to
@@ -1222,7 +1234,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if holder - 1 in EATING:
                     volume, pitch = r.f32(), r.f32()
                     assert volume in (0.5, 1.0) and 0.6 <= pitch <= 1.4, (volume, pitch)
-                    rows.append((name, f"{EATING[holder - 1]} source {source}"))
+                    row = (name, f"{EATING[holder - 1]} source {source}")
+                    # (A meal that is broken off: how many munches there were by then hangs on how soon the client was heard.)
+                    if not (st.get("broken") and rows and rows[-1] == row):
+                        rows.append(row)
                 elif source in (SOURCE_BLOCKS, SOURCE_PLAYERS):
                     rows.append((name, f"event {holder - 1} source {source} volume {r.f32():g} pitch {r.f32():g}"))
             elif name == "block_update":

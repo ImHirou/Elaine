@@ -16,8 +16,8 @@ namespace older_bytes {
 using Bytes = std::vector<u8>;
 
 // A chunk's bytes (world/chunk_io.hpp) as one of the versions before 6 had them, which did not say their data version
-// - the two bytes behind the flags -, of a chunk each of whose sections has one biome: that was written as it is. What it holds by
-// numbers is taken for 26.3's then.
+// - the two bytes behind the flags -, of a chunk each of whose sections has one biome: that was written as it is. What it holds
+// by numbers is taken for 26.3's then.
 inline Bytes chunk_of_version(u8 version, std::span<const u8> now) {
     EXPECT_EQ(now[0], 7);
     EXPECT_EQ(now[2] | now[3] << 8, proto::gen::kWorldVersion);

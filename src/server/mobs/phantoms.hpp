@@ -14,7 +14,7 @@
 
 namespace server::phantoms {
 
-constexpr i32 kMaxSize = 64;  // setPhantomSize: "Mth.clamp(size, 0, 64)"
+constexpr i32 kMaxSize = 64;  // setPhantomSize: "Math.clamp(size, 0, 64)"
 
 // Phantom.getDefaultDimensions: "originalDimensions.scale(1 + 0.15f * (float)size)".
 constexpr float scale_of(i32 size) { return 1.0f + 0.15f * static_cast<float>(size); }

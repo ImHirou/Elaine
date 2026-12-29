@@ -37,6 +37,12 @@ void build_terrain(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& 
 void build_terrain_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& biomes, const CarvingMask* mask,
                              Terrain& terrain);
 
+// How the ground deep under a biome is made, of a world that is made the quick ways: all of a chunk's in bulk, by the biome's
+// rule or by itself where that has more to say, or every block asked by itself, which is some four times the work for the whole
+// ground. (What comes out is the same, so no golden says that a new version's rule has fallen out of the first: a test does.)
+enum class Deep : u8 { kInBulk, kAskedInBulk, kBlockByBlock };
+Deep deep_under(const NoiseWorld& world, u16 biome);
+
 // Biome.BIOME_INFO_NOISE - the same in every world: what the count of some features goes by.
 float biome_info_noise(double x, double z);
 

@@ -392,7 +392,7 @@ void Game::make_mad(u32 row) {
     if (const u32 sound = voice_of(ents_.type[row], age_of(row) < 0).angry) make_sound(row, sound);
 }
 
-// modifyTemper: "Mth.clamp(getTemper() + amount, 0, getMaxTemper())"
+// modifyTemper: "Math.clamp(getTemper() + amount, 0, getMaxTemper())"
 void Game::modify_temper(u32 row, i32 amount) {
     entity::Cold& c = ents_.make_cold(row);
     c.temper = std::min(std::max(java_add(c.temper, amount), 0), max_temper(ents_.type[row]));

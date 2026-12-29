@@ -80,7 +80,7 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # the network; 0, the default: one, and in online mode one for every
                                                            # 250 seats begun, a quarter of the processors at the most)
                                                            # (`white-list`: only who is on the whitelist, or an operator, comes in - off
-                                                           # unless it is set, where vanilla 26.3's default is on; `/whitelist on` and
+                                                           # unless it is set, where vanilla's default is on; `/whitelist on` and
                                                            # `off` stand over it until it is changed (access.json); `enforce-whitelist`:
                                                            # who is not on it is put out as well; `profile-server`: who is asked, in
                                                            # online mode, whose a name is that a command names)
@@ -89,6 +89,10 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # asked for the keys that is checked by)
                                                            # (`ops-file`: the operators; whitelist.json, banned-players.json,
                                                            # banned-ips.json and usercache.json, in vanilla's formats, lie beside it)
+                                                           # (`key-rotation-period-seconds`: how long logins are shown one public key - 60,
+                                                           # 0: each its own; `allowed-connection-ids`: who names none of these behind the
+                                                           # host in its handshake is not let in; `status-contact-details`: whom to ask
+                                                           # about this server, told in its status)
                                                            # (`allow-flight`: nobody is put out who hangs in the air for eighty ticks;
                                                            # false unless it is set, as in vanilla)
                                                            # (`pause-when-empty-seconds`: with nobody on for so long the world is saved and nothing
@@ -117,6 +121,9 @@ python3 tools/mcgen/mcgen.py setup                         # only the tables: wh
                                                            # worldgen is not done yet, then generate, then compare with the lock
 python3 tools/mcgen/mcgen.py data blocks '^minecraft:oak_stairs$'   # a fact that only exists at runtime (shapes, hooks,
                                                            # fields, attributes, enums, menus): see the mc-reference skill
+python3 tools/mcgen/cdiff.py --old 26.3 Zombie             # what a version changed in a class (docs/vanilla-reference.md)
+python3 tools/mcgen/older.py [--write]                     # the numbers of older versions' files: src/world/older_rows.hpp, out of the
+                                                           # reports of every version in its RELEASES (not part of `mcgen.py check`)
 python3 tools/mcgen/mcgen.py worldgen_packs                # what vanilla makes of worlds out of data packs, written down for the unit tests
                                                            # (it runs Mojang's code: ask first)
 python3 tools/vanilla/compare.py records_probe -k tall_ --pack tools/vanilla/packs/tall   # a probe with a data pack in both servers' worlds;

@@ -37,7 +37,7 @@ bool start_anywhere(const PlaceWorld& in, u32 structure, i32 cx, i32 cz, OwnStar
     StartContext ctx{in.world, none, climate, column, cx, cz, made, false, true, in.ground};
     if (!make_start(ctx, structure) || made.empty()) return false;
     const u32 pieces = made.starts().front().pieces;
-    if (pieces == 0) return false;  // StructureStart.isValid
+    if (pieces == 0) return false;  // StructurePiecesBuilder.build
     world::GenStarts square{cx >> world::kStartsShift, cz >> world::kStartsShift, made.finish()};
     const Starts read(square);
     out.start = {read.first, read.base};

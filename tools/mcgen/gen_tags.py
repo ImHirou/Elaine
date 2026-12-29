@@ -40,7 +40,7 @@ CODE = {
               "wall_corals", "wall_hanging_signs", "wooden_shelves"),
     "item": ("arrows", "candles"),
     "entity_type": ("beehive_inhabitors", "deflects_projectiles", "does_not_break_brittle_ice", "impact_projectiles", "not_affected_by_geysers", "redirectable_projectile"),
-    "fluid": ("axolotl_tries_to_find", "bubble_column_can_occupy", "dolphin_tries_to_find", "frog_tries_to_find_land_near", "supports_frogspawn", "supports_lily_pad", "water"),
+    "fluid": ("axolotl_tries_to_find", "bubble_column_can_occupy", "dolphin_tries_to_find", "frog_tries_to_find_land_near", "supports_frogspawn", "supports_lily_pad"),
     "worldgen/biome": ("produces_corals_from_bonemeal", "water_on_map_outlines"),
     "enchantment": ("curse",),
     "block_sound_set": ("sounds_wooden",),

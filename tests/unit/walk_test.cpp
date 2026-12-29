@@ -264,7 +264,7 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
                 if (dx * dx + dy * dy + dz * dz < close_enough * close_enough) ai::nav_stop(mind.nav, pool);
                 // LookAtTargetSink, for as long as it sees who leads it (EntityTracker.isVisibleBy) - and that is as its sensor
                 // found it at its last turn, whose phase is drawn: behind a wall it is the recording that says when. A head that
-                // looks at nothing is level (LookControl.resetXRotOnTick), and what was looked at is for one tick more.
+                // looks at nothing is level (StandardLookControl.resetXRotOnTick), and what was looked at is for one tick more.
                 const auto level = [&](usize at) { return at < walk.states.size() && walk.states[at].pitch == 0.0f; };
                 if (!level(t) && !level(t + 1))
                     ai::set_look_at(mind, walk.lure[0], eye, walk.lure[2], static_cast<float>(led->head_rot_speed),

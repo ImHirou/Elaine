@@ -91,7 +91,7 @@ u32 Game::nearest_player(const MobTick& t, const Targeting& how, double x, doubl
     }
     return found;
 }
-// EntityGetter.getNearestEntity(getEntitiesOfClass(<class>, area), conditions, mob, x, y, z): of the living of
+// ServerEntityGetter.getNearestEntity(getEntitiesOfClass(<class>, area), conditions, mob, x, y, z): of the living of
 // these types whose boxes touch `area` and whom `selector` and the conditions take, the nearest to (x, y, z) -
 // the first of two as near, as the grids hand them out. kNone: there is none.
 template <class Selector>

@@ -55,7 +55,7 @@ struct FoodTick {
     bool starve = false;
 };
 
-// FoodData.tick. `hurt`: Player.isHurt - alive, and with less health than it may have.
+// FoodData.tick. `hurt`: LivingEntity.canHealNaturally - alive, and with less health than it may have.
 inline FoodTick food_tick(Food& f, Difficulty difficulty, bool natural_regeneration, bool hurt, float health) {
     FoodTick out;
     if (f.exhaustion > 4.0f) {

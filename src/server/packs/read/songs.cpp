@@ -47,8 +47,8 @@ void read_instruments(const Reading& r, Once& out) {
     const Numbers::Of& instruments = r.numbers.of(kFolder);
     WrittenSounds& sounds = sounds_of(out);
     // (One whose file is wrong is heard by nobody, and is not to be waited for.)
-    std::vector<food::Instrument> rows = r.rows<food::Instrument>(
-        kFolder, food::jar::kInstruments, {proto::gen::kNoSound, 0, 0.0f, 0});
+    std::vector<food::Instrument> rows =
+        r.rows<food::Instrument>(kFolder, food::jar::kInstruments, {proto::gen::kNoSound, 0, 0.0f, 0});
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Record its(r, e, why);
         const u16 sound = sounds.of(its, "sound_event");

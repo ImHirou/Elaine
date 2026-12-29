@@ -938,11 +938,20 @@ void Game::kill(u32 row) {
         kill_entity(row, kNone);
 }
 
-// Entity.kill, ArmorStand.kill(level, attributedTo): "remove(KILLED); gameEvent(ENTITY_DIE, attributedTo != null ? attributedTo :
-// this)" - told while it is still here: who listens asks of it no more than vanilla does of one that is gone.
+// Entity.kill: "remove(KILLED); gameEvent(ENTITY_DIE)" - told while it is still here: who listens asks of it no more than vanilla
+// does of one that is gone. `by`: who broke what hangs, or an armor stand, whose kill(level, source) keeps the source as its last
+// (setLastDamageSource) for whoever asks: the event itself is never the breaker's.
 void Game::kill_entity(u32 row, u32 by) {
     const u32 slot = ents_.slot[row];
-    game_event_of(events::kEntityDie, row, by != kNone ? by : row);
+    if (UNLIKELY(listeners_.any())) {
+        EventSource source = event_source(row);
+        if (by != kNone) {
+            source.broken_by = ents_.handle(by);
+            if (by < players_.size()) source.has_player = true, source.player = ents_.uuid[by];
+            if (living(row)) vitals_of(row).last_damage_by = source.broken_by;  // (what an enchantment makes of its experience)
+        }
+        post_game_event(events::kEntityDie, ents_.x[row], ents_.y[row], ents_.z[row], row, world::Section::kNoState, &source);
+    }
     remove_entity(slot);
 }
 
@@ -1095,7 +1104,8 @@ constexpr u8 kFallWater = 1, kFallLadder = 2, kFallVines = 3, kFallWeepingVines 
 
 // LivingEntity.causeFallDamage: a fall of so far hurts by the blocks past what is safe
 // (calculateFallDamage), with the thud of its kind - a small one, or a big one for more than
-// four points - and with the sound of the block it fell on (playBlockFallSound). True: it hurts - whether that hurt anybody or not.
+// four points - and with the sound of the block it fell on (playBlockFallSound). True: it hurts - whether that hurt anybody or
+// not.
 bool Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type) {
     const u32 kind = ents_.type[row], slot = ents_.slot[row];
     const dmg::Entity& e = dmg::kEntity[kind];
@@ -1197,8 +1207,8 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
         }
         case gp::kFallHay: cause_fall_damage(row, distance, 0.2f, dmg::kFall); break;
         case gp::kFallHoney: {
-            // HoneyBlock.fallOn: the slide first, and of a fall that hurts the block's own sound behind it - which playBlockFallSound
-            // has made once already.
+            // HoneyBlock.fallOn: the slide first, and of a fall that hurts the block's own sound behind it - which
+            // playBlockFallSound has made once already.
             const auto heard = [&](u32 sound, float volume, float pitch) {  // Entity.playSound; Player's: to all but itself
                 const bool player = row < players_.size();
                 const entity::Cold* cold = ents_.cold(row);
@@ -1513,7 +1523,7 @@ Game::Player::CombatEntry Game::combat_entry(u32 row, const DamageSource& source
         const u32 who = slot == entity::kNoEntity ? kNone : ents_.by_slot(slot);
         return who == kNone ? 0 : ents_.handle(who);
     };
-    // FallLocation.getCurrentFallLocation: what it last climbed, or else the water it is in.
+    // FellFromLocation.getCurrentFellFromLocation: what it last climbed, or else the water it is in.
     // (Of a mob what it climbed is not known: it is in the water, or nowhere to speak of.)
     const phys::Body& body = movers_[ents_.slot[row]].body;
     const u8 climbed = row < players_.size() ? players_[row].climbed : u8{0};

@@ -1039,7 +1039,7 @@ void append_utf8(std::string& out, std::string_view mutf8) {
 
 namespace {
 
-// SnbtGrammar.escapeControlCharacters
+// StringTag.escapeControlCharacters
 bool control_escape(char c, std::string& out) {
     switch (c) {
         case '\b': out += "\\b"; return true;

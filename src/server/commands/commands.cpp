@@ -519,7 +519,27 @@ Text Game::item_display_name(const ItemStack& stack, usize most) {
     return std::move(shown).hover_item(world::item_name(stack.item()), stack.count(), {components.data, components.len});
 }
 
+// ServerCommonPacketListenerImpl.disconnect: it is told why, and its connection closes behind that. (Until 26.4 it also left the
+// world on the spot: "this.server.executeBlocking(this.connection::handleDisconnection)".) A second word would reach nobody.
 void Game::kick(u32 pi, const Text& reason) {
+    if (UNLIKELY(players_[pi].put_out)) return;
+    tell_to_go(pi, reason);
+    players_[pi].put_out = true;
+    slot_to_player_[players_[pi].reactor][players_[pi].slot] = kNone;
+    put_out_.push_back(ents_.handle(pi));
+}
+
+// ServerConnectionListener.tick, of a connection that is closed: "connection.handleDisconnection()". Vanilla's closes on a
+// thread of its own, as a rule before the tick that it was told to go in comes to it: so its player is there for whatever else
+// that tick's packets and commands do - the answer to a `/kick` comes before "left the game" -, and gone at its end. Here it is
+// that always; and whoever is put out behind the connections' tick goes as the loop ends, not with the next.
+void Game::let_go() {
+    for (usize i = 0; i < put_out_.size(); ++i)
+        if (const u32 pi = ents_.resolve(put_out_[i]); pi < players_.size() && players_[pi].put_out) remove_player(pi);
+    put_out_.clear();
+}
+
+void Game::tell_to_go(u32 pi, const Text& reason) {
     Player& p = players_[pi];
     LOG_INFO("%s kicked: %s", p.name.c_str(), reason.plain().c_str());
     text_scratch_.clear();
@@ -528,8 +548,7 @@ void Game::kick(u32 pi, const Text& reason) {
     base::ByteBuf* b = out_[pi];
     b->tag = net::buf_tag(owner_);
     post(p.reactor, {p.slot, p.gen, net::OutKind::SendClose, 0, b});
-    out_[pi] = pool_.get(kOutInitial);
-    remove_player(pi);  // the reactor still owns the socket until its Leave record arrives
+    out_[pi] = pool_.get(kOutInitial);  // (the reactor owns the socket until its Leave record arrives)
 }
 
 // ---------------------------------------------------------------------------- running a line

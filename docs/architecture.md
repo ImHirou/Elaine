@@ -8,6 +8,9 @@ what makes blocks act on each other and by themselves: neighbour updates, schedu
 random ticks. This document explains how the pieces fit and why; `AGENTS.md` has the rules in
 short form, `docs/blocks-roadmap.md` the blocks that are still to come.
 
+Where it names 26.3 - a comparison, a measurement, a jar that was read - that is what was done then: the server is
+of 26.4, and not all of it has been done again since.
+
 ## Threads and the data between them
 
 ```
@@ -83,14 +86,15 @@ split is no call on the path of a packet. `docs/conventions/platforms.md`.
   through. A pass of the loop does 8 KiB of each stream (0.2 ms), or as much as makes sixteen sends, and then submits and looks
   for completions without sleeping; every 2 KiB it looks whether an owner has rung, and reads what that has posted ahead of
   the submit. Who is sent much (more than 16 KiB) has at most half of the lanes while anybody is told little. What was queued
-  before the key goes plain (`Conn::ready`).
+  before `options_applied` was read goes plain (`Conn::ready`); each direction has a key and an IV of its own
+  (`docs/conventions/access.md`, "How a login goes").
 - **Close**: `shutdown(SHUT_RDWR)` forces the armed recv and any in-flight send to complete; the fd is
   closed only after both completions arrived (so no stale completion can hit a reused slot — and the
   24-bit generation in `user_data` guards anyway). A kick is `close_after_flush`: send what is queued (it has
   30 s to go, as in vanilla), `shutdown(SHUT_WR)`, wait for the peer's FIN or 5 s. A full close with unread
   input would become a RST and could discard the disconnect message before the client reads it.
-- **Limits** of what may be sent to us: a frame, and what it inflates to, by phase (1 KiB handshake/status,
-  64 KiB login, 256 KiB configuration; in play a frame of 2 MiB and a body of 8 MiB, as vanilla); a megabyte in
+- **Limits** of what may be sent to us: a frame, and what it inflates to, by phase (3 KiB handshake, 1 KiB
+  status, 64 KiB login, 256 KiB configuration; in play a frame of 2 MiB and a body of 8 MiB, as vanilla); a megabyte in
   all, and a deadline (`login-timeout`, default 30 s), to reach the play state. In play a body is held against
   the most its id's codec can read (`proto/body_limits.hpp`), and against 2 MiB, before it is copied: a longer
   one is cut to a byte more than that, so that whoever reads it finds it malformed and says so - or, of a stack
@@ -120,7 +124,7 @@ split is no call on the path of a packet. `docs/conventions/platforms.md`.
 
 ```
 accept ─▶ Handshake ─▶ Status ─▶ close
-                  └──▶ Login ─▶ [encryption + session server] ─▶ [compression] ─▶ Config ─▶ Play
+                  └──▶ Login ─▶ [session server] ─▶ [encryption] ─▶ [the door] ─▶ [compression] ─▶ Config ─▶ Play
 slot:   allocated on accept ─────────────────────────────────────────────────── promote_to_play ──▶
         freed by the reactor on close (pre-play)          Leave record ─▶ tick removes player ─▶ Release ─▶ freed
 ```
@@ -154,14 +158,16 @@ the one a player crosses from one dimension to the next by.
 One tick, in vanilla's order (`MinecraftServer.tickChildren`):
 
 ```
-chunks in ─▶ drain packets ─▶ block ticks ──▶ block + light changes ─▶ chunks out ─▶ entity tracker ─▶ block events ─▶ entity ticks ─▶ block entities ─▶ per-player tick ─▶ send chunks ─▶ flush
-(what the    (move, click…)   (the clock;     (ChunkHolder             (saved,        (ChunkMap.tick)   (a chest's      (items, TNT,     (furnaces)       (ack, equipment,     (PlayerChunk
- workers                       scheduled,      .broadcastChanges)       unloaded)                        lid)            falling blocks;                   head, pickup, pose)  Sender)
+chunks in ─▶ drain packets ─▶ block ticks ──▶ block + light changes ─▶ chunks out ─▶ tracker looks ─▶ block events ─▶ entity ticks ─▶ block entities ─▶ tracker tells ─▶ per-player tick ─▶ send chunks ─▶ flush
+(what the    (move, click…)   (the clock;     (ChunkHolder             (saved,        (who sees        (a chest's      (items, TNT,     (furnaces)       (sendEntity-      (ack, equipment,     (PlayerChunk
+ workers                       scheduled,      .broadcastChanges)       unloaded)        whom)            lid)            falling blocks;                   Changes)          head, pickup, pose)  Sender)
  finished)                     then random)                                                                              menus)
 ```
 
 The order is observable, so it is copied: a block change reaches a client before the entity
-movement of the same tick; the tracker runs before a player's own tick, which is why other players
+movement of the same tick; the tracker looks who sees whom ahead of the entities and tells what
+they did behind them and the block entities (since 26.4: a move is told in the tick it is made),
+and it tells before a player's own tick, which is why other players
 see a head turn one tick after the body and a new pose one tick after the key that caused it; a
 menu is brought up to date (`ServerPlayer.tick`) before the player's connection ticks, so a slot
 changed by a pickup is sent with the pickup and one changed by a key (F) a tick later; block
@@ -223,7 +229,7 @@ entities to a plugin will read ("Plugins", below).
 
 ### Who sees whom, and telling them (`entity::Tracker`)
 
-A port of vanilla's `ChunkMap.TrackedEntity` + `ServerEntity` (26.3 - which differs from 1.21.x in
+A port of vanilla's `ChunkMap.TrackedEntity` + `ServerEntity` (26.x - which differs from 1.21.x in
 ways no one documents: movement deltas are "stepped paths" with a tick count, `move_entity_rot` has
 its fields in another order, pairing is sent as a bundle, visibility is re-evaluated on every
 movement packet). State: one bit per (player, entity) pair - a row of words per player, indexed by
@@ -591,7 +597,7 @@ adventurer, by a creative player with a sword - the cracks stage by stage, the e
 drops, the slots and the acks are the same. The bot counts the server's own ticks of mining
 (its level events) and every case ends in the middle of a stage; in a step of mining what is
 told of items is compared apart from the rest (a vanilla server shows a new entity the moment it
-is made, ours when the tracker next looks: the same tick, another place in it). The modifiers of
+is made, ours when the tracker next shows what is new: the same tick, another place in it). The modifiers of
 enchantments are in `command_probe.py`, section `attribute`. What differs, or is not there:
 
 - **Whether a player stands on the ground** is what its client last said. A vanilla server moves
@@ -613,7 +619,7 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
 
 ### Attributes (`entity::Attributes`, `server/entities/attributes.cpp`)
 
-Every living entity has an `AttributeMap`: forty attributes in 26.3, of which its type's
+Every living entity has an `AttributeMap`: forty attributes, of which its type's
 supplier gives it some thirty with a base each (`DefaultAttributes`), and on each a base that may
 be set and modifiers that come and go. Nearly every entity is exactly what its supplier makes
 it, and that decides the layout:
@@ -948,7 +954,7 @@ what it cannot vouch for. Read today:
   stack says of itself", from `food` to `block_transformer`, each read to a bound, for it is gone through again with every bite and
   every hit.
 
-That is all 122. Not read, and the stack that has it is refused: a registry entry written out in place of its name (a trim material, an
+That is all 123, `dispense_behavior` among them (26.4: a tag on the wire). Not read, and the stack that has it is refused: a registry entry written out in place of its name (a trim material, an
 instrument); a test of a component (`predicates`) in a block predicate or a lock; more of a list than its bound; and in a text the parts
 listed under "Text components".
 
@@ -1279,8 +1285,8 @@ spills, it takes the two entries out and fills the 27 slots by `loot::fill` (`Lo
 "Mining and loot" in docs/conventions) - with a `LegacyRandomSource` of the seed, or, for a seed
 of 0, the world's sequence of that table (`RandomSequences`: a Xoroshiro state per name, begun
 from the world's seed and the name's MD5, kept in `world.json` and drawn on from chest to chest).
-The place it is filled at is the block: the biome there (`Game::biome_at`, `BiomeManager.getBiome`
-over the chunks that are loaded) is what a table's `location_check` is asked about. A spectator
+The place it is filled at is the block: the biome there (`Game::biome_at`, `Level.getBiome`: the
+block's in its chunk) is what a table's `location_check` is asked about. A spectator
 is not shown such a chest (`RandomizableContainerBlockEntity.canOpen`) and is told so over the
 hotbar. Known differences: a table that is not one of the jar's tables of containers - a data
 pack's, or one of another kind that a command named - fills nothing, where vanilla would run the
@@ -1691,8 +1697,8 @@ ticks has none of this: its `ChunkTicks` is made with its first tick.
 A level has two such lists, the blocks' and the fluids' (`ServerLevel.blockTicks`,
 `fluidTicks`: the same class, the fluids' run second), and so a chunk has two containers
 (`Chunk::block_ticks`, `fluid_ticks`); a `LevelTicks` is told which of them is its own. The
-type of a fluid's tick is the fluid's id - a flowing fluid and its source are two types, a tick
-is for the one it was asked for. Vanilla numbers the ticks of both lists from one counter; here
+type of a fluid's tick is the fluid's id - since 26.4 a flowing fluid and its source are one, and
+a tick is for the fluid, whichever of the two its cell is by then. Vanilla numbers the ticks of both lists from one counter; here
 each list counts for itself, which orders a list's ticks the same way, because the number of a
 tick is only ever held against another of its own list.
 
@@ -1860,7 +1866,7 @@ change in a house of slabs stay a load and a branch each. Its wet states have on
 tick.
 
 **Water.** A block that can hold water (`SimpleWaterloggedBlock`) is placed `waterlogged` into
-a source of it and dry anywhere else, flowing water included (`FluidState.is(Fluids.WATER)`);
+a source of it and dry anywhere else, flowing water included (`FluidState.isSourceOfType(Fluids.WATER)`);
 it keeps the water while it stands, leaves the water's block behind when it goes
 (`Level.removeBlock`), resists an explosion as water does while it holds some
 (`ExplosionDamageCalculator`: the more of the block's resistance and the fluid's), and the
@@ -2029,7 +2035,7 @@ A fluid is nothing of its own in the world. A cell of water is the block `water`
 sixteen levels, a waterlogged slab is a slab - and what either *holds*, which fluid and how
 much of it and whether it is falling, is a `FluidState`, which vanilla works out from the block
 state (`BlockState.getFluidState`) and this server reads from a table of that name
-(`state::kFluid`: the id of the fluid state, of which there are 37; `fluid::kType`, `kAmount`,
+(`state::kFluid`: the id of the fluid state, of which there are 33; `fluid::kType`, `kAmount`,
 `kFlags` and `kLegacy` say what each is, `kFlowingOf` and `kSourceOf` lead back - all mcgen's,
 from the game as it runs). So a flow is block changes and nothing else: a tick works out what a
 cell should hold and puts the block that is exactly that (`FluidState.createLegacyBlock`) with
@@ -2052,7 +2058,7 @@ feeds it - the middle last, into which the water beside it flows back until that
 
 Where a fluid may go is three questions, and each is a table load:
 
-- *Does the block there give way to a fluid at all* (`FlowingFluid.canHoldAnyFluid`)? In 26.3
+- *Does the block there give way to a fluid at all* (`FlowingFluid.canHoldAnyFluid`)? In 26.x
   that is a tag, `#washed_away_by_fluids`, and an interface, `LiquidBlockContainer` - here a bit
   a state (`state::kFluidFacts`).
 - *Does anything stand between the two cells* (`canPassThroughWall`: of the two collision
@@ -2077,17 +2083,17 @@ named after `FlowingFluid`'s methods, so that the test can hold the search to th
 without its memory, on worlds thrown together at random; what a tick then does to the world is
 `server/blocks/fluids.cpp`.
 
-What gives way is washed away: it drops what its loot table gives an empty hand, with no sound
-and no particles of a block breaking (`WaterFluid.beforeDestroyingBlock`), and the water's
-block takes its place - a torch, a flower, three petals as a stack of three.
+What gives way breaks as a block that breaks by itself does (`FlowingFluid.spreadTo`: `Level.destroyBlock` -
+heard and seen, with what its loot table gives an empty hand), and the water's block takes its
+place - a torch, a flower, three petals as a stack of three.
 
 Lava is the same algorithm with other numbers (`world::FluidRules`: `LavaFluid`'s answers) -
 thirty ticks a block, two levels a block, a way down within two blocks: three blocks from its
 source and no further; no source between two sources unless the rule `lava_source_conversion` says so;
 in a dimension whose lava is fast (`EnvironmentAttributes.FAST_LAVA`: the nether's type, read
-by mcgen into `dimension::Type`) water's numbers but for the ten ticks. What it reaches burns
-with a hiss and leaves nothing (level event 1501, which a client turns into the sound and the
-smoke). `LavaFluid.getSpreadDelay` - lava that rises in its cell waits four times as long,
+by mcgen into `dimension::Type`) water's numbers but for the ten ticks. What it reaches it hisses
+at (level event 1501, which a client turns into the sound and the smoke) and then breaks as water
+does, with its drop (26.4: `LavaFluid.spreadTo`). `LavaFluid.getSpreadDelay` - lava that rises in its cell waits four times as long,
 three times in four - is ported and decides nothing, here as there: the block that the tick
 sets asks for its own tick as it is placed (`LiquidBlock.onPlace`), with the plain delay, and
 the tick's second request for the same cell is dropped. (The probe has lava rise and sink
@@ -2098,7 +2104,8 @@ beside it whenever it is placed or a block beside it changes (`LiquidBlock.shoul
 up, north, south, west, east), and with water there it is obsidian if it was a source and
 cobblestone if it flowed - in the tick the water came, before any water has moved; over soul
 soil and beside blue ice it is basalt. Lava that flows down onto water makes stone of the
-water (`LavaFluid.spreadTo`). Each with the hiss.
+water (`LavaFluid.spreadTo`). Each with the hiss. Water beside blue ice is brittle ice (26.4),
+and says nothing.
 
 A block that holds water by itself - a slab, a fence, a chest (`SimpleWaterloggedBlock`) - is
 a source of it where it stands. Its water is ticked when the block's shape is asked (above),
@@ -2506,7 +2513,7 @@ same four patterns come out of this server).
 Every tick an entity looks at the fluids around it (`phys::update_fluids`:
 `Entity.updateFluidInteraction`). The cells its box is in - a thousandth less on every side -
 are asked for their fluid; of water and of lava it keeps how high each stands over its feet,
-and whether it is in water at all, which ends its fall. Then a current carries it: every cell
+and whether it is in water at all, which takes its fall. Then a current carries it: every cell
 says which way its fluid runs (`world::fluid_flow`, `FlowingFluid.getFlow`: towards where there
 is less of it, a block down past the edge of what does not hold it up, straight down beside a
 wall when it falls), the answers are added up, and the entity gets a push of a fixed size
@@ -2515,11 +2522,10 @@ lies still. Two things about it are in vanilla's order because the order is the 
 cells are walked x, then y, then z, and a current counts for less while the entity is less
 than 0.4 deep *as far as the walk has found by then*.
 
-Who looks when is the entity's class, and is copied: an item looks twice a tick, before it
-moves and after (so a current pushes it twice, and it is told to its viewers every tick it is
-in a fluid); what lives looks in its base tick and, if that did not find it in water, once more
-inside its move; a primed TNT looks last, has no base tick, and so is never "in lava" (which
-is "not its first tick, and lava about"); a falling block never looks. What follows from the
+Who looks when is the entity's class, and is copied: once a tick, in its base tick; an item looks
+again at the end of its own (so a current pushes it twice, and it is told to its viewers every tick
+it is in a fluid), a cart and primed TNT at the end alone, a falling block never. Nothing looks
+inside a move: who comes into water knows it a tick later, and splashes then (26.4). What follows from the
 look: an item more than a tenth deep floats up instead of falling (`ItemEntity.setFluidMovement`),
 what lives travels by `travelInWater` or `travelInLava` - sinks by a sixteenth of gravity,
 keeps four fifths of its speed sideways, and is lifted out against a bank (`jumpOutOfFluid`).
@@ -2652,10 +2658,6 @@ latter, and one cache miss an item was two thirds of the pass.
   the hiss of a fire going out, an item burning up in lava - each compared with vanilla's
   (`block_probe.py`, `afloat`). A player's splash and strokes are as loud as the velocity of its own body here
   ("A player's body"). Particles: none anywhere.
-- A fall that is faster than a block a tick looks ahead for what breaks it, and water does
-  (`ClipContext.Fluid.WATER`). Vanilla keeps the shape of each fluid state as it was first
-  asked for (`FlowingFluid.getShape`, a map by state): whether a cell under more water counts
-  as full there depends on what an earlier fall happened to ask. Here it is what the cell is.
 - What a tick takes of what lives - a fall, a wall, its breath, fire, lava, the void - is the
   game's, by what `phys` says of the tick: "Health and damage".
 - A player is moved by its client. It and the mobs it walks into push each other: what it gets is a
@@ -2680,7 +2682,7 @@ latter, and one cache miss an item was two thirds of the pass.
 
 ## Health and damage (src/entity/damage.hpp, src/server/entities/damage.cpp, tools/mcgen/gen_damage.py)
 
-What lives has health, and everything that takes of it goes one way. This is vanilla 26.3's
+What lives has health, and everything that takes of it goes one way. This is vanilla's
 `LivingEntity.hurtServer` with `Player`'s and `ServerPlayer`'s in front of it - with what a
 shield takes and what armor and its enchantments keep off ("Combat", below), and with what an
 effect keeps off, the hits it has in store and the totem in its hand ("Mob effects").
@@ -2888,7 +2890,7 @@ A mob's own `DeathLootTable` is kept and dropped by, and the game rules of what 
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
 
-A player hits something. This is `Player.attack` of 26.3 with what stands around it - the
+A player hits something. This is `Player.attack` of 26.x with what stands around it - the
 packet's checks before, the weapon's hooks and enchantments after, and on the victim's side what
 it wears and holds up - read from the jar and held to a vanilla server step by step
 (`tools/vanilla/swing_probe.py`, section `hit`).
@@ -2898,7 +2900,7 @@ it wears and holds up - read from the jar and held to a vanilla server step by s
 Nothing about a weapon is a list in code. `gen_combat.py` reads every item's own components off
 the jar's report - ATTRIBUTE_MODIFIERS, WEAPON, DAMAGE_TYPE, ATTACK_RANGE, KINETIC_WEAPON,
 PIERCING_WEAPON, BLOCKS_ATTACKS, and of EQUIPPABLE what a hit and a right click ask - into rows,
-one for each different combination (65 of them for 1658 items), with the defaults of each
+one for each different combination (far fewer than there are items), with the defaults of each
 component's codec filled in where the report leaves a field out. And it reads the enchantments:
 their effects are data, any JSON could stand there, and the jar's own are a handful of shapes -
 a value added by level, for an entity of a type or damage of a tag; set alight; hurt and wear at
@@ -2989,9 +2991,7 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
   add to one value (sharpness and smite on one sword, by a command) the sum may differ in its last bit.
 - Lunge's push is made of the look by sines of our own, where vanilla has JOML's quaternion in
   float: the same to what a velocity packet can say.
-- Not there: the dust a
-  landing raises after a smash (`ServerPlayer.setSpawnExtraParticlesOnFall`) and of any hard
-  landing; what a burst of wind triggers besides what opens (buttons, bells, candles: not ported);
+- Not there: what a burst of wind triggers besides what opens (buttons, bells, candles: not ported);
   what an entity does when it is clicked (`interact` is
   read for the crouch it carries, no more).
 
@@ -3085,7 +3085,7 @@ the diff counts as once.)
 ## Mob effects (src/entity/effects.*, src/server/entities/effects.cpp, tools/mcgen/gen_effects.py)
 
 `LivingEntity.activeEffects`, `MobEffectInstance` and the classes of `net.minecraft.world.effect`,
-from the 26.3 jar.
+from the jar.
 
 ### Where they are kept
 
@@ -3196,7 +3196,7 @@ server's, and held by a scenario of ours alone (`effects_of_the_dead_and_the_hur
 
 ## Experience (src/server/entities/experience.*, src/phys/physics.*, tools/mcgen/gen_experience.py)
 
-`Player`'s three numbers, `ExperienceOrb`, and the three places experience comes from (26.3). The
+`Player`'s three numbers, `ExperienceOrb`, and the three places experience comes from (26.x). The
 rule of the port is the usual one: vanilla's expressions as they are written, the tables from the
 jar, and the two things a client can check for itself - its bar and the orb it moves by itself -
 held to a vanilla server.
@@ -3329,7 +3329,7 @@ entity that is gone, and flies on to where it was.
 
 `Projectile`, `ThrowableItemProjectile` (a snowball, an egg, an ender pearl) and `AbstractArrow` (an
 arrow, with a potion or without, and a spectral one), with the bow and the dispenser that shoot
-them (26.3). The rules of the area are `docs/conventions/projectiles.md`; this is why it is built
+them (26.x). The rules of the area are `docs/conventions/projectiles.md`; this is why it is built
 the way it is.
 
 ### A tick in parts
@@ -3503,11 +3503,13 @@ whole chunk - the new one or the one before. (`sync-chunk-writes=false` leaves t
 the kernel: a crash of the process loses nothing, a crash of the machine may lose a batch.)
 
 A chunk's bytes (`world/chunk_io.hpp`) are its sections in the layout they have in memory, its
-biomes, its light layers as they are - a layer that stores nothing is saved as such - and three
+biomes (a block's; a chunk that 26.3 wrote has those of cells of four, and is read twice, the second
+time with those around it: `ChunkStore::look_around`), its light layers as they are - a layer that stores nothing is saved as such - and three
 parts nobody in `world` reads: the game's block entities, the game's entities
 (`server/save/persist.cpp`), and whatever an import kept. Heightmaps, sky sources and counts are not
-stored; the worker that reads a chunk derives them. Ids are this version's: `world.json` names
-the data version a world was saved by, and another version refuses it until there is a converter. (What a data pack adds
+stored; the worker that reads a chunk derives them. Ids are those of the data version that the file
+says: what 26.3 wrote is read by what its numbers meant then (`world/older.*`, conventions/what-is-kept-on-disk.md),
+and what a newer version wrote is refused. (What a data pack adds
 to a registry has the number this world gave it: `docs/conventions/data-packs.md`, "Numbers".)
 
 ### The stages of a chunk
@@ -3716,7 +3718,7 @@ is neither - heightmaps - follows from the blocks.
 
 ### Compared with vanilla
 
-`tools/vanilla/world_probe.py` has a vanilla 26.3 server build a world from its console - states
+`tools/vanilla/world_probe.py` has a vanilla server build a world from its console - states
 with properties, light sources at chunk borders and a roof across one, sections with two and with
 nine biomes, chests plain, double, named and with a damaged sword in one, a furnace, a sign,
 entities - save it and stop; then starts vanilla on it again, and this server on a copy, and
@@ -3772,7 +3774,7 @@ then structures. What is there is said at the end of this section.
 **What data packs say of any of it** becomes rows of the same tables as the server starts, and the same code walks them. This section is about the jar's worlds; how a
 pack's are read, compiled and bounded is `docs/conventions/data-packs.md` ("Worlds of noise", "Biomes", "Dimensions") and `docs/conventions/world-generation.md`.
 
-### 26.3 is not the generator of 1.18
+### 26.x is not the generator of 1.18
 
 The terrain of 26.x was rewritten, and what is remembered of 1.18 - 1.21 is wrong for it:
 
@@ -3786,10 +3788,13 @@ The terrain of 26.x was rewritten, and what is remembered of 1.18 - 1.21 is wron
 - Surface rules are "material rules" (`MaterialSystem`), ore veins are one kind of them, aquifers
   have a block of their own in the noise settings, and noise, surface and carvers are one chunk
   status, `terrain`.
+- 26.4 moved it again: a function says how what lies between its corners is mixed (`upscale`, a
+  mode an axis; `interpolated` is gone) and may warp its domain (`domain_warp`), a chunk's biomes are
+  a block's and not a cell's, and the ground of a chunk is made in one go down each column.
 
 So the program that is run here is not derived from the JSON of the jar's data pack. The extractor
 (`mcgen.py worldgen`, `WorldgenRef.java`) has vanilla compile the overworld's functions and dumps
-the sampler objects field by field: 359 of them for the 30 functions something asks for (the
+the sampler objects field by field, for the 30 functions something asks for (the
 noise router, the aquifers', the spawn target's, the ore veins'). It compiles for two seeds and
 stops if anything differs but what a seed draws - a noise's permutation and offsets. From that
 dump `gen_worldgen.py` makes a flat table (`kNodes`: a node per sampler, a child before its
@@ -3860,7 +3865,7 @@ megabytes a worker (a view of ten in a new world: 113 MiB with one, 161 with eig
 
 ### Biomes (`climate.*`)
 
-A place has a climate - six of the density functions - and the overworld's biomes are 7594 boxes
+A place has a climate - six of the density functions - and the overworld's biomes are 7595 boxes
 in that space; the biome is the nearest box, found in an R-tree. The tree is not data: the boxes
 come from `OverworldBiomeBuilder` and the tree is built when the game loads, so the extractor
 dumps it and the generator lays it out, a node's children in the order the search visits them.
@@ -3905,13 +3910,13 @@ row at a time.
 
 ### The surface (`material.*`)
 
-After `doFill` a chunk is stone, water, lava and air. `MaterialSystem.buildSurface` goes down
-every column and asks one rule about each block of stone; the rule answers with a block or with
-nothing. The overworld's rule is 42 files of the data pack (`worldgen/material_rule`,
+Once the density and the aquifers have spoken a chunk is stone, water, lava and air. `ChunkTerrainBuilder`
+goes down every column - one pass for the surface, what the carvers marked and the icebergs (26.4) - and
+asks one rule about each block of stone; the rule answers with a block or with
+nothing. The overworld's rule is 44 files of the data pack (`worldgen/material_rule`,
 `material_condition`): bedrock at the bottom, two ore veins, the surface of each biome - grass
 over dirt, sand over sandstone, snow, the bands of the badlands - and deepslate below.
-`gen_worldgen.py` makes flat tables of it (`kMaterialRules`: 316 rules, `kMaterialConditions`:
-153), a named rule compiled anew wherever it is named, as vanilla compiles it; a rule or a
+`gen_worldgen.py` makes flat tables of it (`kMaterialRules`, `kMaterialConditions`), a named rule compiled anew wherever it is named, as vanilla compiles it; a rule or a
 condition of a type it has no word for stops it. `material.cpp` says what each means and runs
 the tables as vanilla runs its evaluators - the first rule of a sequence that answers, a
 condition asked once a column or once a block where vanilla's class remembers it.
@@ -3925,14 +3930,15 @@ What the step reads besides the block:
   neighbour's own filling makes them: a cell where no second biome is exactly as near is found by
   itself; where one is, the answer depends on the cell asked before it, and the neighbour is
   filled whole (`fill_biome_grid`; the unit test holds the grid to nine chunks filled the long
-  way).
+  way). Each block's biome of the chunk is made of the same grid before the surface (`upscale_biomes`,
+  the status `biomes`).
 - **The column as it stands**: how much stone is above and below, where the water over it
-  begins, and the slope - off the surface heightmap, which the columns before have changed.
-  Hence vanilla's order of columns, x before z, the other way round from `doFill`.
+  begins, and the slope - off the tops of the noise's columns, which no column before has changed
+  (the heightmaps are counted once, at the end: `Terrain::finish`).
 - **The chunk's context**: an ore vein samples its density and its richness over the chunk
   before the first column, and how far down the surface goes is the terrain's level before its
   noise (`chunk_surface_level`), sampled when the first block asks. Both are questions to the
-  context `doFill` asked its own of, and are asked where vanilla asks them.
+  context the density asked its own of, and are asked where vanilla asks them.
 - **Chance**, by position: a surface's depth, the gradients of bedrock and deepslate, the blocks
   of a vein - each from the factory vanilla names for it (`kRandomNames`).
 
@@ -3994,17 +4000,17 @@ chunk's corner). Every biome of the overworld names the same three, and where al
 ### A chunk by its cells (`cells.*`, `noise.*`, `fill_from_noise`)
 
 Vanilla fills a chunk by sampling its final density for all 98 304 blocks: every noise at every
-corner of every cell, both branches of every choice, every interpolated function for every block,
+corner of every cell, both branches of every choice, every upscaled function for every block,
 and then the expression over those. Nearly all of it is thrown away. Of a block one thing is asked,
 whether its density is above nothing - and of an open one near a wall between two waters, how far
 below. So here a density is worked out where something hangs on it, by vanilla's operations in
 vanilla's order (`sampleVolume`'s), and what is left out is what vanilla computes and does not look at.
 
 How this is done is no formula of the overworld's: as a world is made, its functions become a list of steps over whatever is
-interpolated in them (`CellPlans`: one plan for the density, the ore veins and their richness), so a data pack's go the same way. What is said below in
+upscaled along straight lines in them (`CellPlans`: one plan for the density, the ore veins and their richness), so a data pack's go the same way. What is said below in
 numbers is the overworld's.
 
-The final density is taken apart where it is *interpolated*:
+The final density is taken apart where it is *upscaled* along straight lines, interpolated between corners:
 
 - **Under that**, functions sampled at the corners of cells of 4 x 8 x 4 blocks (`CornerGrid`), a
   column of 49 corners at a time, eight corners a vector. (A world's cells are 4 or 8 across and 4 or 8 high, as most of its interpolated functions have them; one that
@@ -4038,14 +4044,14 @@ beside the permutation, so a cell is four loads. Points that lie anywhere go eig
 piece by piece over the box of each: a chunk of a village is in reach of dozens, a block of a few. What
 those cells are is not told by limits.
 
-`fill_from_every_density` is the chunk filled as vanilla fills it, `build_surface_by_blocks` its
-surface as vanilla builds it. `WorldgenWays` holds the quick ways to these - in all three dimensions,
+`fill_from_every_density` is the chunk filled as vanilla fills it, `build_terrain_by_blocks` its ground
+as vanilla builds it. `WorldgenWays` holds the quick ways to these - in all three dimensions,
 with structures and without, in any square and alone, for every biome - and a world for which they would not
 be right to the bit is made the plain way in every step (`NoiseWorld::quick`, `not_quick`: "Which way a chunk is made", `data-packs.md`). A column that a
 structure asks for (`base_height`) goes by the same cells, eight of them from the top down at a time, as
 far as it is looked at.
 
-**What a chunk costs** - of the overworld, in thousands of cycles of user space (`bench "gen stages"`, i5-9300H, 2026-12-22, both
+**What a chunk costs** - of 26.3's overworld, in thousands of cycles of user space (`bench "gen stages"`, i5-9300H, 2026-12-22, both
 builds in turn, the least of four runs): as vanilla goes about it, which is how it was done here until then, and now.
 
 | Step | block by block | now |
@@ -4087,7 +4093,7 @@ as their bits. `tests/unit/worldgen_test.cpp` replays them:
 For the last, the extractor builds a `ProtoChunk` - and the eight around it, for their biomes -
 and calls `NoiseBasedChunkGenerator`'s own (private) steps on it. A few chunks are in the file
 whole, so that a difference is told block by block; of the rest there is a hash. The chunks are
-some anywhere, one for each of the overworld's 56 biomes, and more where the surface step builds
+some anywhere, one for each of the overworld's 57 biomes, and more where the surface step builds
 icebergs and pillars.
 
 ### Held to a vanilla server (`tools/vanilla/terrain_probe.py`)
@@ -4166,22 +4172,14 @@ four of an area decorated in each: "Features: one order, and the workers").
 **Nothing reads further than it writes.** `mcgen.py worldgen census` runs vanilla's own
 features - the real `WorldGenRegion`, on a stand without a server
 (`tools/mcgen/extract/WorldgenFeatures.java`) - over chunks of every biome: in 660 decorated
-chunks, with each of the overworld's 171 placed features run, not one read went beyond the nine
+chunks of 26.3, with each of the overworld's 171 placed features run, not one read went beyond the nine
 chunks and not one write was refused. (Mojang's own region stops their debugger at such a read.)
 The rule for one that did - it finds a chunk with nothing in it - is never asked for.
 
-**Light is asked, and the answer is a thread's.** A mushroom stands only where it is dark
-(`MushroomBlock.canSurvive`: raw brightness under 13, unless it stands on mycelium or podzol) -
-the one thing a feature asks the light engine. A chunk that is being decorated is not lit, and
-the engine says 15 of a column it knows nothing of. But once a chunk *beside* it has been handed
-to the engine, the engine keeps layers for the sections around that chunk, empty until light is
-let into them (`LayerLightSectionStorage.updateSectionStatus`,
-`SkyLightSectionStorage.getLightValue`): then it says 0, and later whatever spills over from the
-lit chunk. Which of these a feature gets depends on when the light thread ran. A chunk made
-beside older chunks - every chunk a player walks towards - gets the dark answer: mushrooms are
-put wherever they have ground, and those that stand too bright go when the chunk first ticks
-(a mushroom marks itself for that, `BlockBehaviour.Properties.postProcess`). That is the rule
-here: while a chunk is decorated it is dark, and the light decides when the chunk first ticks.
+**Light was asked, until 26.4.** A mushroom stood only where it was dark (`MushroomBlock.canSurvive`: raw brightness under 13,
+unless it stood on mycelium or podzol), and what the light engine said of a chunk that is being decorated was up to its thread.
+Since 26.4 `canSurvive` asks for what holds it up and nothing else, and the game's mushrooms say in their placement where
+they may be (`below_heightmap`, `#overrides_mushroom_light_requirement`).
 
 **The order can be had from the server.** Started with `--jfrProfile`, a vanilla server keeps a
 flight recording with an event for every status of every chunk (`minecraft.ChunkGeneration`);
@@ -4190,8 +4188,7 @@ order out, has the stand replay exactly that run, and compares every chunk the s
 before it became a chunk of the world: 352 chunks - 160 with their own features, 192 with
 their terrain and what a neighbour put into it - the same block for block, with their
 heightmaps, the blocks marked for the first tick in order, the scheduled ticks in order, the
-block entities. (A replay answers 15 where a mushroom asks, and names the blocks where the
-server may have said otherwise; those are left out.) So the stand is the server, and whatever
+block entities. (That was 26.3's, where a replay left out the blocks a mushroom asked the light about.) So the stand is the server, and whatever
 is ported can be held to the server through the same replay.
 
 **`Math.sin` is not `std::sin`.** HotSpot computes `Math.sin`, `cos`, `pow`, `log` with stubs
@@ -4207,7 +4204,7 @@ Everything around a feature, and then the features, a kind at a time. How the ch
 the section after this one.
 
 **A chunk between its terrain and the world** is a `world::GenChunk`: packed sections in an
-arena of its own, the biome of every cell, vanilla's six heightmaps (the two the terrain was made
+arena of its own, the biome of every block, vanilla's six heightmaps (the two the terrain was made
 by, frozen from then on, and the four a chunk keeps, counted when the terrain is done as
 `Heightmap.primeHeightmaps` counts them), the blocks marked for its first tick, its scheduled
 ticks, its block entities. `finish_chunk` hands it on as the `LoadedChunk` a worker makes: the
@@ -4219,7 +4216,7 @@ that holds nothing but air of some kind, whatever kind - `ProtoChunk.getBlockSta
 (the four heightmaps follow as `Heightmap.update` moves them, a block that has a block entity
 leaves a placeholder, a mushroom or a magma block marks what is to be looked at when the chunk
 first ticks; air into a section of nothing but air is not set at all), `put_raw` (the block
-alone, as an ore sets it), the heightmaps, the biome of a block through `BiomeManager`'s zoom,
+alone, as an ore sets it), the heightmaps, the biome of a block as the chunk has it,
 ticks (one a block and type, due at once), the region's own random source. A section is spread
 out into 4096 states of the thread's own the first time it is touched and packed again at the
 end if it was written to; a section's bytes follow from its states alone, so the same chunk is
@@ -4280,7 +4277,7 @@ sphere, once (a bit a block of the blob's box - `java.util.BitSet`, which grows 
 beyond its size, and so does this one), set to the ore of the first target whose rule holds for
 what is there. A rule (`RuleTest`) is a set of block states wherever it asks nothing else -
 `not` and `all_of` over tags are one set - and a few rows of a table where it asks for the
-block's height as well (26.3's ores: a block of the tag `height_specific_ore_replaceables` is
+block's height as well (vanilla's ores: a block of the tag `height_specific_ore_replaceables` is
 replaced by the ore of stone only from y 0 up, by the one of deepslate only from y 8 down). It reads and
 writes the sections themselves, as `BulkSectionAccess` does: no heightmap moves, and where a
 section holds nothing but cave air it sees cave air, not the plain air `ProtoChunk` answers
@@ -4309,8 +4306,8 @@ themselves:
 - *Light.* Snow and ice ask for block light under 10; while a chunk is decorated there is none (`Region::block_light`: what is placed
   in the live world - a tree, `/place feature` - asks the world's).
 
-26.3 again is not 1.21: a spring's fluid is written as a falling source and placed as a full
-one (`FlowingFluid.getLegacyLevel`), the lake's hollow is cave air with a tick of its own, the
+26.x again is not 1.21: a spring is written with its fluid's source of level 8 and placed as a full
+block of it (`FlowingFluid.getLegacyLevel`), the lake's hollow is cave air with a tick of its own, the
 features are records with their predicates in the data (`can_place_on`, `can_replace`,
 `can_replace_with_barrier`). An iceberg's angle comes from a double: its sine is our own
 (above), and what it decides is which side of an ellipse a block lies on - all 48 icebergs of
@@ -4319,7 +4316,7 @@ the golden script come out the same.
 **One block of a plant** (`SimpleBlockFeature`, the predicate `would_survive`) is where the
 blocks themselves have a say: a flower is placed if `canSurvive` says it can stay. That is
 forty classes of block code - and nearly all of them ask one thing, what the block below is
-(26.3 has a tag for most: `supports_vegetation`, `supports_cactus`, ...). So they are not
+(26.x has a tag for most: `supports_vegetation`, `supports_cactus`, ...). So they are not
 ported. `mcgen.py worldgen survive` runs the method itself: in worlds of blocks drawn at
 random it watches what a state asks about, and where that is one block and nothing else - not
 the light, not a second block - it tries every one of the 35723 block states in that place.
@@ -4327,7 +4324,7 @@ What comes of it is a set of states (47 sets for 751 states of the blocks the da
 1025 more stay or go whatever is around). What asks more is a rule written from its class
 (`survive.hpp`): a cactus about its four sides and what is above it, sugar cane about the water
 beside its ground, a lily pad about the water under it and the air it lies in, a mushroom about
-the light, the dripleaves, the spore blossom, tall seagrass. Every rule - made or written - is
+the block under it, the dripleaves, the spore blossom, tall seagrass. Every rule - made or written - is
 then held to the method in 400 worlds drawn at random a state, light and dark. (A data pack may place any block: for the states that no table
 knows the block's own rule is asked, `world/stay.hpp`, which has every class and is the game's as well.)
 
@@ -4342,7 +4339,7 @@ blocks is placed as both halves, each waterlogged or not by where it stands.
 **Columns, corals, the big mushrooms.** `BlockColumnFeature` is layers of blocks one after the
 other - a cactus and its flower, kelp and its tip, cave vines downwards - cut short where the
 way is not free, from the end that does not hold the tip. Bamboo and vines are code of their
-own (what a vine holds on to is a set a direction, asked of the jar). In 26.3 a coral is not
+own (what a vine holds on to is a set a direction, asked of the jar). In 26.x a coral is not
 three features of coral but two shapes - a tree, a claw - that place *a placed feature* at every
 block (`coral/tube_block`: the block, and over it a choice of fans, pickles or nothing, and
 wall fans on the four sides by chance): `place_coral_tree` calls `Decorator::place` as any
@@ -4376,7 +4373,7 @@ decorated in the order it is given). A world is not the same without the feature
 ported - an ore does not lie where a lake is - so vanilla's world has a data pack in which every
 feature of a biome that is not ported places nothing, under its own name: `FeatureSorter` goes
 by which features the biomes name, so the order, and with it each feature's random source,
-stays. With all 171 placed features: 355 chunks the server saved before they
+stays. With all 171 placed features of 26.3: 355 chunks the server saved before they
 were chunks of the world, 163 with their own features and the rest with what the neighbours' put
 into them - blobs of ore, lakes, icebergs and the crowns of trees lie across the borders of
 chunks, so this is the order replayed, too - the same block for block, heightmaps, the marks in
@@ -4650,8 +4647,8 @@ decorations above ("ported": nineteen areas, 4154 features).
 What decides *where* a structure starts is settled before any structure is asked a thing - and so
 could be held to a vanilla server before one was ported.
 
-**The statuses.** A chunk of 26.3 goes `empty -> structure_starts -> structure_references ->
-biomes -> terrain -> features`. What starts in a chunk reads no chunk at all: the seed, the
+**The statuses.** A chunk goes `empty -> structure_starts -> structure_references ->
+noise_biomes -> biomes -> terrain -> features` (`noise_biomes`: the cells of the climate, since 26.4; `biomes`: the blocks'). What starts in a chunk reads no chunk at all: the seed, the
 climate, and columns of terrain it has the generator compute for it. The terrain and the
 features of a chunk then need the starts of the chunks within eight (which is what the squares
 of the pipeline are for, above).
@@ -4937,7 +4934,7 @@ And of the `features` status: ores, disks, springs, lava lakes, magma, forest ro
 spikes, icebergs, blue ice, snow and ice, the plants that are one block (or two), what grows
 in a column, vines, corals, the big mushrooms, trees with what hangs on them and lies under
 them, what grows in caves - moss, dripstone, geodes, lichen, sculk - monster rooms, and what
-is made of structure templates - the desert's well, fossils, sulfur springs: all 171 placed
+is made of structure templates - the desert's well, fossils, sulfur springs: all 197 placed
 features of the biomes, in every chunk of a world.
 
 **Block entities of generation.** A feature that sets a block with a block entity leaves a
@@ -5000,7 +4997,7 @@ SNBT is NBT written out: `{Items:[{Slot:0b,id:"minecraft:stone"}]}`. A command l
 tags that way, and `/data get` shows them that way.
 
 - **The reader** (`nbt::read_snbt`) is a port of `TagParser` and the grammar behind it
-  (`SnbtGrammar`, 26.3) *rule by rule* - every alternative in vanilla's order, every place it
+  (`SnbtGrammar`, 26.x) *rule by rule* - every alternative in vanilla's order, every place it
   gives up and goes back, every "cut" after which it does not try the next one. That is not
   for the tags that are right: a simpler parser reads those as well. It is for the ones that
   are wrong. Vanilla's parser keeps every reason it failed for at the furthest character it

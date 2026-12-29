@@ -86,7 +86,7 @@ bool Game::may_show_key(u32 pi) {
     return false;
 }
 
-// handleChatSessionUpdate, resetPlayerChatState. False: its key is none (ByteBufCodecs.PUBLIC_KEY: a packet that does not
+// handleChatSessionUpdate, resetPlayerChatState. False: no key (ByteBufCodecs.X509_RSA_PUBLIC_KEY: a packet that does not
 // decode). What Mojang signed is looked at here, on this game's thread: once a login, some hundred microseconds
 // (docs/conventions/chat.md, "What it costs").
 bool Game::on_chat_session(u32 pi, const sb::ChatSessionUpdate& u) {

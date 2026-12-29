@@ -302,7 +302,7 @@ void Game::Scores::keep_scored(Game& g, const cmd::Selector& sel, std::vector<u3
 }
 
 // What a client that types is offered: the objectives (ObjectiveArgument), those that somebody's `/trigger` could write
-// (ScoreboardCommand.suggestTriggers, TriggerCommand.suggestObjectives), who is online (SUGGEST_SCORE_HOLDERS).
+// (ScoreboardCommand.suggestTriggers, TriggerCommand.suggestTriggers), who is online (SUGGEST_SCORE_HOLDERS).
 void Game::Scores::suggest(Game& g, u32 pi, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
     using cmd::Type;
     if (asked.type == Type::kScoreHolder || asked.type == Type::kScoreHolders) {

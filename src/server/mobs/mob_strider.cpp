@@ -38,7 +38,7 @@ ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 constexpr std::string_view kSuffocatingId = "minecraft:suffocating";
 constexpr double kSuffocatingAmount = -0.3400000035762787;
 
-// Goal.isRunning, of the one goal of a kind that a mind has ("temptGoal").
+// WrappedGoal.isRunning, of the one goal of a kind that a mind has ("temptGoal").
 bool runs(const ai::Mind& m, u8 kind) {
     const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[m.type]];
     for (u32 left = m.running[0]; left; left &= left - 1)

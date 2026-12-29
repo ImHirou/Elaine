@@ -231,7 +231,7 @@ void Game::enchanting_table_from_stack(BlockPos pos, const ItemStack& stack) {
 void Game::enchant_button(u32 pi, i32 id) {
     Player& p = players_[pi];
     Menu& m = p.menu;
-    if (id < 0 || id >= 3) return;  // ("Util.logAndPauseIfInIde": nothing is done, nothing told)
+    if (id < 0 || id >= 3) return;  // ("DevUtil.logAndPauseIfInIde": nothing is done, nothing told)
     const bool infinite = p.instabuild();
     ItemStack& lapis = m.enchant_slot(1);
     const i32 need = id + 1;  // "enchantmentCost": levels and lapis

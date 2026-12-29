@@ -675,7 +675,7 @@ TEST(Names, WhoCannotBeAskedForIsNobody) {
 // ---------------------------------------------------------------------------- what is suggested
 
 // `=@banned`: the game is asked for the list by its name, and each of its texts is held against what is typed, whatever the case
-// (SharedSuggestionProvider.suggest: from the beginning, or behind a '_', a '.' or a '/').
+// (SuggestionContext.suggest: from the beginning, or behind a '_', a '.' or a '/').
 TEST(Access, AListOfTheGamesIsSuggested) {
     cmd::Registry r;
     r.add("pardon <targets:profile=@banned>", cmd::kAdmins, [](cmd::Invocation&) { return 1; });

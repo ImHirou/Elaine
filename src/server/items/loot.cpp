@@ -250,7 +250,7 @@ void enchant_stack(ItemStack& s, u32 enchantment, i32 level) { enchant(s, enchan
 void set_enchantment(ItemStack& s, u32 enchantment, i32 level, bool add) {
     update_enchantments(s, [&](Enchantments& all) {
         const i64 to = static_cast<i32>(static_cast<u32>(add ? all.get(enchantment) : 0) + static_cast<u32>(level));
-        all.set(enchantment, static_cast<i32>(std::clamp<i64>(to, 0, 255)));  // Mth.clamp(..., 0, 255)
+        all.set(enchantment, static_cast<i32>(std::clamp<i64>(to, 0, 255)));  // Math.clamp(..., 0, 255)
     });
 }
 
@@ -446,7 +446,7 @@ struct Run {
                         float left = lo;  // Mth.nextFloat(random, min, max)
                         if (f.how == rows::number::kUniform && lo < hi) left = next_float() * (hi - lo) + lo;
                         const float sum = left + base;
-                        const float pct = 1.0f - (sum < 0.0f ? 0.0f : std::min(sum, 1.0f));  // Mth.clamp
+                        const float pct = 1.0f - (sum < 0.0f ? 0.0f : std::min(sum, 1.0f));  // Math.clamp
                         const i32 damage = static_cast<i32>(std::floor(pct * static_cast<float>(most)));
                         set_varint(stack, item::component::kDamage, static_cast<u32>(std::clamp(damage, 0, most)));
                     }

@@ -93,7 +93,7 @@ TEST(ScoreArguments, ErrorsAndWhereTheyStand) {
     EXPECT_EQ(read("board style 5").rfind("Invalid style '", 0), 0u);
 }
 
-// ScoreHolderArgument.Info: a byte, whose first bit says any number of them; both ask the server for suggestions, as the
+// ScoreHolderArgument.STREAM_CODEC: a boolean, that says any number of them; both ask the server for suggestions, as the
 // objective of `/trigger` does and no other.
 TEST(ScoreArguments, WhatAClientIsSentOfThem) {
     namespace argument = proto::gen::command::argument;

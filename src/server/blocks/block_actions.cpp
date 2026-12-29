@@ -785,8 +785,9 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     BlockPos at = u.pos;
     const bool replacing = replaceable(world_.block(at.x, at.y, at.z), true);
     if (!replacing) {
-        // DirectionalPlaceContext.canPlace: the block before it gives way, or nothing is placed. (It asks it once more, and by then
-        // `replacingClickedOnBlock()` is the no of the first time: of whatever half a slab is there another makes a whole one.)
+        // DirectionalPlaceContext.canPlace: the block before it gives way, or nothing is placed. (It asks it once more, and by
+        // then `replacingClickedOnBlock()` is the no of the first time: of whatever half a slab is there another makes a whole
+        // one.)
         if (pi != kNone)
             at = {at.x + world::kStepX[u.direction], at.y + world::kStepY[u.direction], at.z + world::kStepZ[u.direction]};
         if (!replaceable(state_for_client(at), false)) return false;

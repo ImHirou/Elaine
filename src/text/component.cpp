@@ -244,9 +244,10 @@ Compilers compilers;
 class Transcoder {
   public:
     // `fill`: what stands for what is the server's to say is put in its place (text::resolve); null: it stays what it is.
-    Result run(Tag in, base::ByteBuf& out, const Fill* fill = nullptr) {
+    Result run(Tag in, base::ByteBuf& out, const Fill* fill = nullptr, bool partial = false) {
         clear();
         fill_ = fill;
+        partial_ = partial;
         u32 root;
         const Result r = resolve(in, 0, root);
         if (r == Result::kOk) {
@@ -255,6 +256,7 @@ class Transcoder {
             emit(root, w);
         }
         fill_ = nullptr;
+        partial_ = false;
         shown_.clear();
         return r;
     }
@@ -302,6 +304,9 @@ class Transcoder {
 
     // ---- reading: ComponentSerialization.CODEC's decode
 
+    // What is wrong with something that need not be there: of a kept tag it is not there, else all of it is wrong.
+    bool left_out(Result r) const { return r == Result::kInvalid && partial_; }
+
     u32 add() {
         comps_.emplace_back();
         return static_cast<u32>(comps_.size() - 1);
@@ -331,7 +336,10 @@ class Transcoder {
                 u32 head = kNone;
                 for (const Tag e : in.elements()) {
                     u32 c;
-                    if (const Result r = resolve(e, depth + 1, c); r != Result::kOk) return r;
+                    if (const Result r = resolve(e, depth + 1, c); left_out(r))
+                        continue;
+                    else if (r != Result::kOk)
+                        return r;
                     if (head == kNone) {
                         head = c;
                     } else {
@@ -339,7 +347,7 @@ class Transcoder {
                     }
                 }
                 out = head;
-                return Result::kOk;
+                return head != kNone ? Result::kOk : Result::kInvalid;  // (ExtraCodecs.nonEmptyList, of what is left)
             }
             case nbt::kCompound: return record(in, depth, out);
             // A number is nothing; an array is a list of numbers, or an empty list.
@@ -363,11 +371,15 @@ class Transcoder {
         fields_of(in, f);
         out = add();
         if (const Result r = contents(f, depth, out); r != Result::kOk) return r;
-        if (const Tag extra = f[kExtra]) {  // optionalFieldOf: absent is fine, wrong is an error
-            if (extra.type != nbt::kList || extra.size() == 0) return Result::kInvalid;
+        const Tag extra = f[kExtra];  // optionalFieldOf: absent is fine, wrong is an error
+        if (extra && (extra.type != nbt::kList || extra.size() == 0) && !partial_) return Result::kInvalid;
+        if (extra.type == nbt::kList) {
             for (const Tag e : extra.elements()) {
                 u32 c;
-                if (const Result r = resolve(e, depth + 1, c); r != Result::kOk) return r;
+                if (const Result r = resolve(e, depth + 1, c); left_out(r))
+                    continue;
+                else if (r != Result::kOk)
+                    return r;
                 append_child(out, c);
             }
         }
@@ -400,7 +412,9 @@ class Transcoder {
             return Result::kInvalid;
         }
         // FuzzyCodec: the first type that can be read from these fields, in the order the types
-        // were registered - text, translatable, keybind, score, selector, nbt, object.
+        // were registered - text, translatable, keybind, score, selector, nbt, object. (Read whole:
+        // "result.result().isPresent()".)
+        const Whole all(*this);
         if (plain()) return Result::kOk;
         if (const Result r = translatable(f, depth, index); r != Result::kInvalid) return r;
         if (keybind()) return Result::kOk;
@@ -418,15 +432,16 @@ class Transcoder {
             return t.type == nbt::kString && proto::parse_identifier(t.str(), id);
         };
         const auto sprite = [&] {
-            if (!identifier(f[kSprite]) || (f[kAtlas] && !identifier(f[kAtlas]))) return Result::kInvalid;
+            const bool atlas = f[kAtlas] && identifier(f[kAtlas]);
+            if (!identifier(f[kSprite]) || (f[kAtlas] && !atlas && !partial_)) return Result::kInvalid;
             Comp& c = comps_[index];
             c.contents = kSpriteContents;
-            c.text = f[kSprite], c.fallback = f[kAtlas];
+            c.text = f[kSprite], c.fallback = atlas ? f[kAtlas] : Tag{};
             return Result::kOk;
         };
         const auto player = [&] {
             const Tag its = f[kPlayer];
-            if (!its || (f[kHat] && !f[kHat].numeric())) return Result::kInvalid;
+            if (!its || (f[kHat] && !f[kHat].numeric() && !partial_)) return Result::kInvalid;
             // ResolvableProfile.CODEC is what an item's `profile` is read by: the item layer has it.
             if (!item_components) return Result::kUnsupported;
             static constexpr std::string_view kProfile = "minecraft:profile";
@@ -439,7 +454,8 @@ class Transcoder {
             if (doc.parse({patch.data, patch.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
                 return Result::kUnsupported;
             const u32 at = side_.len;
-            if (const Result r = item_components(doc.root(), side_); r != Result::kOk) return r;
+            if (const Result r = item_components(doc.root(), side_, partial_); r != Result::kOk) return r;
+            if (side_.len == at + 1) return Result::kInvalid;  // (`partial`: of the profile nothing could be read)
             // (What was written is a compound of that one entry: its type, its name, its payload, and the end behind it.)
             constexpr u32 kHead = 1 + 2 + kProfile.size();
             if (side_.len < at + kHead + 2 || side_.data[at] != nbt::kCompound) return Result::kUnsupported;
@@ -447,7 +463,7 @@ class Transcoder {
             c.contents = kPlayerContents;
             c.player = at + kHead;
             c.player_len = side_.len - 1 - c.player;
-            c.hat = !f[kHat] || f[kHat].as_double() != 0;
+            c.hat = !f[kHat].numeric() || f[kHat].as_double() != 0;
             return Result::kOk;
         };
         Result r;
@@ -455,12 +471,13 @@ class Transcoder {
             if (which.type != nbt::kString) return Result::kInvalid;
             r = which.str() == "atlas" ? sprite() : which.str() == "player" ? player() : Result::kInvalid;
         } else {
+            const Whole all(*this);
             r = sprite();
             if (r == Result::kInvalid) r = player();
         }
         if (r != Result::kOk || !f[kFallback]) return r;
         u32 instead;
-        if (r = resolve(f[kFallback], depth + 1, instead); r != Result::kOk) return r;
+        if (r = resolve(f[kFallback], depth + 1, instead); r != Result::kOk) return left_out(r) ? Result::kOk : r;
         comps_[index].instead = instead;
         return Result::kOk;
     }
@@ -472,12 +489,15 @@ class Transcoder {
         if (f[kTranslate].type != nbt::kString) return Result::kInvalid;
         const usize comps = comps_.size(), args = args_.size();
         u32 first = kNone, last = kNone;
-        if (const Tag with = f[kWith]) {
-            if (!with.collection()) return Result::kInvalid;
+        const Tag with = f[kWith];
+        if (with && !with.collection() && !partial_) return Result::kInvalid;
+        if (with.collection()) {
             for (const Tag e : with.elements()) {
                 Arg a{e, kNone, kNone};
                 if (!e.numeric() && e.type != nbt::kString) {
-                    if (const Result r = resolve(e, depth + 1, a.comp); r != Result::kOk) {
+                    if (const Result r = resolve(e, depth + 1, a.comp); left_out(r)) {
+                        continue;
+                    } else if (r != Result::kOk) {
                         comps_.resize(comps);  // the next type gets its turn at these fields
                         args_.resize(args);
                         return r;
@@ -564,8 +584,9 @@ class Transcoder {
         const usize comps = comps_.size();
         if (f[kSeparator])
             if (const Result r = separator(f[kSeparator], depth, between, hole.separator); r != Result::kOk) {
-                comps_.resize(comps);
-                return r;
+                comps_.resize(comps), between = kNone;
+                if (!left_out(r)) return r;
+                hole.separator.clear();
             }
         if (fill_) return filled(hole, depth, index);
         Comp& c = comps_[index];
@@ -607,12 +628,14 @@ class Transcoder {
         hole.source = source == kEntity ? Hole::kEntity : source == kBlock ? Hole::kBlock : Hole::kStorage;
         u32 between = kNone;
         const usize comps = comps_.size();
-        if (f[kSeparator])
+        if (f[kSeparator]) {
+            const Whole all(*this);  // (lenientOptionalFieldOf: one with a mistake in it is none)
             if (const Result r = separator(f[kSeparator], depth, between, hole.separator); r != Result::kOk) {
                 comps_.resize(comps), between = kNone;
                 if (r != Result::kInvalid) return r;
                 hole.separator.clear();
             }
+        }
         if (fill_) return filled(hole, depth, index);
         Comp& c = comps_[index];
         c.contents = kNbtContents;
@@ -646,45 +669,39 @@ class Transcoder {
     // Style.Serializer.MAP_CODEC: every field optional, and an error when it is there and wrong.
     Result style(const Tag* f, u32 depth, u32 index) {
         Style s;
-        if (const Tag t = f[kColor]) {
-            if (t.type != nbt::kString) return Result::kInvalid;
-            if (const Result r = color(t.str(), s); r != Result::kOk) return r;
-            s.has |= style_bit(kColor);
-        }
-        if (const Tag t = f[kShadowColor]) {  // ExtraCodecs.ARGB_COLOR_CODEC: an int, or four floats
-            if (t.collection()) return Result::kUnsupported;
-            if (!t.numeric()) return Result::kInvalid;
-            s.shadow = t.as_int();
-            s.has |= style_bit(kShadowColor);
-        }
-        for (u32 k = kBold; k <= kObfuscated; ++k) {  // Codec.BOOL of a tag: any number, true unless zero
+        for (u32 k = kColor; k <= kFont; ++k) {
             if (!f[k]) continue;
-            if (!f[k].numeric()) return Result::kInvalid;
-            s.flags |= static_cast<u8>((f[k].as_double() != 0) << (k - kBold));
-            s.has |= style_bit(k);
-        }
-        if (const Tag t = f[kClickEvent]) {
-            if (const Result r = click(t, s); r != Result::kOk) return r;
-            s.has |= style_bit(kClickEvent);
-        }
-        if (const Tag t = f[kHoverEvent]) {
-            if (const Result r = hover(t, depth, s); r != Result::kOk) return r;
-            s.has |= style_bit(kHoverEvent);
-        }
-        if (const Tag t = f[kInsertion]) {
-            if (t.type != nbt::kString) return Result::kInvalid;
-            s.insertion = t;
-            s.has |= style_bit(kInsertion);
-        }
-        if (const Tag t = f[kFont]) {  // FontDescription.CODEC: an Identifier
-            proto::Identifier id;
-            if (t.type != nbt::kString || !proto::parse_identifier(t.str(), id)) return Result::kInvalid;
-            s.font = t;
-            s.has |= style_bit(kFont);
+            if (const Result r = style_field(k, f[k], depth, s); r == Result::kOk)
+                s.has |= style_bit(k);
+            else if (!left_out(r))
+                return r;
         }
         lay_over(s, comps_[index].style);  // (which has none, but where something was put in a score's place)
         comps_[index].style = s;
         return Result::kOk;
+    }
+
+    Result style_field(u32 key, Tag t, u32 depth, Style& s) {
+        switch (key) {
+            case kColor: return t.type == nbt::kString ? color(t.str(), s) : Result::kInvalid;
+            case kShadowColor:  // ExtraCodecs.ARGB_COLOR_CODEC: an int, or four floats
+                if (t.collection()) return Result::kUnsupported;
+                if (!t.numeric()) return Result::kInvalid;
+                s.shadow = t.as_int();
+                return Result::kOk;
+            case kClickEvent: return click(t, s);
+            case kHoverEvent: return hover(t, depth, s);
+            case kInsertion: s.insertion = t; return t.type == nbt::kString ? Result::kOk : Result::kInvalid;
+            case kFont: {  // FontDescription.CODEC: an Identifier
+                proto::Identifier id;
+                s.font = t;
+                return t.type == nbt::kString && proto::parse_identifier(t.str(), id) ? Result::kOk : Result::kInvalid;
+            }
+            default:  // bold .. obfuscated: Codec.BOOL of a tag - any number, true unless zero
+                if (!t.numeric()) return Result::kInvalid;
+                s.flags |= static_cast<u8>((t.as_double() != 0) << (key - kBold));
+                return Result::kOk;
+        }
     }
 
     // TextColor.parseColor: a name, or '#' and what Integer.parseInt(s, 16) makes of the rest -
@@ -822,11 +839,11 @@ class Transcoder {
                     if (++digits % 8 == 0) s.hover_uuid[digits / 8 - 1] = static_cast<i32>(part);
                 }
             } else if (uuid.type == nbt::kIntArray || uuid.type == nbt::kList) {
-                if (uuid.size() != 4) return Result::kInvalid;
+                if (uuid.size() < 4 || (uuid.size() > 4 && !partial_)) return Result::kInvalid;
                 u32 i = 0;
                 for (const Tag e : uuid.elements()) {
                     if (!e.numeric()) return Result::kInvalid;
-                    s.hover_uuid[i++] = e.as_int();
+                    if (i < 4) s.hover_uuid[i++] = e.as_int();  // (Util.fixedSize: of too many the first)
                 }
             } else {
                 return uuid ? Result::kUnsupported : Result::kInvalid;
@@ -836,7 +853,9 @@ class Transcoder {
             const Fill* const fill = std::exchange(fill_, nullptr);
             const Result r = name ? resolve(name, depth + 1, s.hover) : Result::kOk;
             fill_ = fill;
-            return r;
+            if (!left_out(r)) return r;
+            s.hover = kNone;
+            return Result::kOk;
         }
         if (a == "show_item") {  // ItemStackTemplate.MAP_CODEC: id, count (1..99, 1 if absent), components
             const std::string_view item = named(t.get("id"));
@@ -845,16 +864,17 @@ class Transcoder {
             s.hover_id = world::find_item(item);
             if (s.hover_id == world::kNoId || s.hover_id == 0) return Result::kInvalid;  // Item.CODEC: not air either
             if (const Tag count = t.get("count")) {
-                if (!count.numeric() || count.as_int() < 1 || count.as_int() > 99) return Result::kInvalid;
-                s.hover_count = count.as_int();
+                const bool one = count.numeric() && count.as_int() >= 1 && count.as_int() <= 99;
+                if (!one && !partial_) return Result::kInvalid;
+                if (one) s.hover_count = count.as_int();
             }
             // A stack with components: DataComponentPatch.CODEC, which is the item layer's to read.
             if (const Tag components = t.get("components")) {
-                if (components.type != nbt::kCompound) return Result::kInvalid;
-                if (components.size() != 0) {
+                if (components.type != nbt::kCompound && !partial_) return Result::kInvalid;
+                if (components.type == nbt::kCompound && components.size() != 0) {
                     if (!item_components) return Result::kUnsupported;
                     const u32 at = side_.len;
-                    if (const Result r = item_components(components, side_); r != Result::kOk) return r;
+                    if (const Result r = item_components(components, side_, partial_); r != Result::kOk) return r;
                     s.hover_components = at;
                     s.hover_components_len = side_.len - at;
                 }
@@ -1116,6 +1136,15 @@ class Transcoder {
     };
     const Fill* fill_ = nullptr;
     std::deque<Shown> shown_;
+    bool partial_ = false;
+    // While there is one, what is read is right as a whole or none.
+    struct Whole {
+        Transcoder& of;
+        const bool was;
+        explicit Whole(Transcoder& t) : of(t), was(std::exchange(t.partial_, false)) {}
+        ~Whole() { of.partial_ = was; }
+        Whole(const Whole&) = delete;
+    };
 };
 
 // "action" before the field of every click and hover event, but for two: emit_click and emit rely on it.
@@ -1156,8 +1185,8 @@ Result at_level(nbt::Tag tag, Run&& run) {
 
 }  // namespace
 
-Result transcode(nbt::Tag tag, base::ByteBuf& out) {
-    return at_level(tag, [&](Transcoder& t) { return t.run(tag, out); });
+Result transcode(nbt::Tag tag, base::ByteBuf& out, bool partial) {
+    return at_level(tag, [&](Transcoder& t) { return t.run(tag, out, nullptr, partial); });
 }
 Result transcode_style(nbt::Tag tag, base::ByteBuf& out) {
     return at_level(tag, [&](Transcoder& t) { return t.run_style(tag, out); });

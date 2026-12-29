@@ -32,7 +32,7 @@ float sample(const wg::FloatProvider& p, Random& r) {
     switch (p.kind) {
         case wg::FloatKind::kConstant: return p.a;
         case wg::FloatKind::kUniform: return r.next_float() * (p.b - p.a) + p.a;
-        case wg::FloatKind::kClampedNormal:  // Mth.normal, then Mth.clamp: all of it in float
+        case wg::FloatKind::kClampedNormal:  // Mth.normal, then Math.clamp: all of it in float
             return clamp(p.a + static_cast<float>(r.next_gaussian()) * p.b, p.c, p.d);
         case wg::FloatKind::kTrapezoid: {
             const float range = p.b - p.a;
