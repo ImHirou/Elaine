@@ -1149,7 +1149,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 elif name == "add_entity_motion":       # ...and whom it throws how
                     rows.append((name, f"{ids.get(r.varint(), 'itself')} " + " ".join(f"{v:.3f}" for v in mc.read_lp_vec3(r))))
                 elif name == "level_particles":
-                    particle, _, _ = r.varint(), r.bool(), r.bool()
+                    particle = r.varint()
+                    if particle == mc.PARTICLE["kBlock"]:       # (BlockParticleOption: the dust of a landing behind a smash)
+                        particle = f"block {r.varint()}"
+                    r.bool(), r.bool()
                     at = (r.f64() - bx, r.f64(), r.f64() - bz)
                     spread = (r.f32(), r.f32(), r.f32(), r.f32(), r.f32(), r.f32())
                     rows.append((name, f"{particle} at {at[0]:.3f} {at[2]:.3f} by " + " ".join(f"{v:g}" for v in spread)
