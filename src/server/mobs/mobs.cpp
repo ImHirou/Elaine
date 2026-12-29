@@ -401,11 +401,10 @@ void Game::store_self(u32 row, const ai::Self& self) {
 void Game::think(MobTick& t) {
     ai::Mind& m = t.mind;
     const ClassHooks& own_code = hooks_of(m.type);
-    const bool creaking = UNLIKELY(t.type.classes & mobs::kClassCreaking);
     // Mob.isLookControlActive: not in the tick behind a command that turned it (Mob.tick forgets it at its end - of one that dies
     // or has no thought as well).
-    const bool look_held = UNLIKELY(m.bits & ai::kLookHeld);
-    if (look_held) m.bits &= static_cast<u8>(~ai::kLookHeld);
+    if (UNLIKELY(m.bits & ai::kLookHeld)) m.bits &= static_cast<u8>(~ai::kLookHeld), t.self.look_held = true;
+    const bool creaking = UNLIKELY(t.type.classes & mobs::kClassCreaking);
     if (creaking) creaking_looks(t);             // (the head of Creaking.aiStep, which comes before Monster's: mob_creaking.cpp)
     m.steer.xxa *= 0.98f, m.steer.zza *= 0.98f;  // applyInput
     // isImmobile: what dies wants nothing. A horse has its own answer to it (AbstractHorse.isImmobile: "super.isImmobile()
@@ -485,7 +484,7 @@ void Game::think(MobTick& t) {
     } else if (LIKELY(!frozen)) {
         ai::move_control(m, t.self, world_);
     }
-    if (UNLIKELY(frozen || look_held))
+    if (UNLIKELY(frozen || t.self.look_held))
         ;
     else if (UNLIKELY(own_code.look_control != nullptr))
         own_code.look_control(t);

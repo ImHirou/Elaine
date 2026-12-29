@@ -205,11 +205,12 @@ void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, con
             const i32 width = sample(ft::kInts[m.a], random);
             const i32 length = sample(ft::kInts[m.a], random);
             const bool edges = m.flags & 1, inside = m.flags & 2;
-            if (!region.pay(kPlace * (width + 1) * (height + 1) * (length + 1))) return;
-            for (i32 x = 0; x <= width; ++x)
-                for (i32 y = 0; y <= height; ++y)
-                    for (i32 z = 0; z <= length; ++z) {
-                        const bool on_x = x == 0 || x == width, on_y = y == 0 || y == height, on_z = z == 0 || z == length;
+            if (!region.pay(kPlace * width * height * length)) return;
+            for (i32 x = 0; x < width; ++x)
+                for (i32 y = 0; y < height; ++y)
+                    for (i32 z = 0; z < length; ++z) {
+                        const bool on_x = x == 0 || x == width - 1, on_y = y == 0 || y == height - 1,
+                                   on_z = z == 0 || z == length - 1;
                         if (!edges && ((on_x && on_y) || (on_z && on_y) || (on_x && on_z))) continue;
                         if (!inside && !(on_x || on_y || on_z)) continue;
                         out.push_back({at.x + x, at.y + y, at.z + z});
@@ -771,7 +772,8 @@ i32 Decorator::optional_state(const ft::Provider& p, FeatureRandom& random, Pos 
             return prop::turned_to(inner, direction);  // (what stood there, where the provider had nothing to give)
         }
         case ft::ProviderOp::kRandomizedInt: {
-            // RandomizedIntStateProvider: a number is drawn only for a state that has the property.
+            // RandomizedIntStateProvider: a number is drawn only for a state that has the property, and for all numbers there
+            // are.
             const u16 inner = state_of(ft::kProviders[p.a], random, at);
             const ft::IntStates* const row = row_of(&ft::kIntStates[p.b], p.c, inner);
             if (!row) return inner;
@@ -1166,16 +1168,14 @@ bool Decorator::place_huge_fungus(const ft::Fungus& fungus, FeatureRandom& rando
 
 namespace {
 
-// A cap's block of a data pack's with those faces (place_huge_mushroom: `faces`, `up`) - as it is, if it has not all of them:
-// "state.hasProperty(WEST) && state.hasProperty(EAST) && ...".
+// A cap's block of a data pack's with those faces (place_huge_mushroom: `faces`, `up`), as far as it has them
+// (StateHolder.trySetValue).
 u16 with_faces(u16 state, i32 up, u32 faces) {
     using prop::Prop;
     constexpr Prop kSides[] = {Prop::kSouth, Prop::kNorth, Prop::kEast, Prop::kWest};
-    for (const Prop side : kSides)
-        if (!prop::has(state, side)) return state;
-    if (up >= 0 && !prop::has(state, Prop::kUp)) return state;
-    for (u32 i = 0; i < 4; ++i) state = prop::with_flag(state, kSides[i], faces >> i & 1);
-    return up < 0 ? state : prop::with_flag(state, Prop::kUp, up != 0);
+    for (u32 i = 0; i < 4; ++i)
+        if (prop::has(state, kSides[i])) state = prop::with_flag(state, kSides[i], faces >> i & 1);
+    return up < 0 || !prop::has(state, Prop::kUp) ? state : prop::with_flag(state, Prop::kUp, up != 0);
 }
 
 }  // namespace

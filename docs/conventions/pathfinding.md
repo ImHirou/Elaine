@@ -309,7 +309,9 @@ kind, a kind is a byte:
   cut the corner (`canCutCorner`, `shouldTargetNextNodeInDirection`); then `doStuckDetection` - every 100 ticks of
   the navigation's own count it gives up a path that has moved it less than `speed * 100 * 0.25` blocks since the
   last look (the speed squared, when under 1), and a node that takes more than three times `distance / speed * 20`
-  ticks ends the path too.
+  ticks ends the path too. Both looks begin anew with every node that is passed (`advance_path`: `PathNavigation.advancePath` ->
+  `resetStuckCheck`) and with a path that is another than the one it had - being told to go where it is going already starts neither
+  over (`nav_move_to`). A flying navigation passes its nodes by its own `followThePath`, which starts nothing over.
 - **Asking**: `createPath(pos)` of the ground kind asks nothing where the target's chunk is not loaded, and first
   moves the target to the surface (`findSurfacePosition`: a player may say it is twenty million blocks up, so this
   loop, as any other down or up a column from where an entity is, begins inside the world); `maxPathLength` is the

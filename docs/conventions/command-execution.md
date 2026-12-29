@@ -184,7 +184,8 @@ words, 256 of them; one that is more than 64 KiB once it is read is read each ti
 lines of the packs share that have the same words in the same kind of place (a `cmd::Value` is seven hundred bytes). What can be worked out of the words is
 worked out here and not when the line runs: whom it names and what of them is read (`selectors_of`), which biomes a tag has, whether it is one of those of
 `quick.cpp`. A macro's lines are read when they are filled in - and held against their contexts then, all of them behind one another
-(`commands.md`, "What a line names of loot"): a line that is no command is said before one whose loot is not valid; eight fillings of a function are kept, as in vanilla. Of what it is called with only what it
+(`commands.md`, "What a line names of loot"): a line that is no command is said before one whose loot is not valid. One that
+grows over two million characters is an error of the function as well (26.4: `commands.function.error.validation`), and the run goes on; eight fillings of a function are kept, as in vanilla. Of what it is called with only what it
 asks for by name is brought over (`DataAccess::members`): a storage may be megabytes.
 
 **A line that is typed waits for somebody who is on the way between two dimensions** (`dimensions.md`, "Where this differs from vanilla", 5): where the dimensions are searched - `Run::whom`, `Run::anybody`, and

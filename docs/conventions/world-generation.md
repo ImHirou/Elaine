@@ -1,6 +1,6 @@
 # World generation
 
-`src/worldgen` is a port of 26.3's generator, and it is right when a chunk is vanilla's for the
+`src/worldgen` is a port of 26.4's generator, and it is right when a chunk is vanilla's for the
 same seed, block for block. Never from memory, and not from what is known of 1.18 - 1.21: 26.x rewrote it. The density
 functions are run from what vanilla *compiled* (`mcgen.py worldgen` dumps the samplers; `gen_worldgen.py` makes the
 program of them), not from the jar's JSON; what a data pack says is compiled here, and held to that (`data-packs.md`, "Worlds of noise"). A sampler class that is new in the dump is ported in `density.cpp` -
@@ -24,9 +24,13 @@ but by a quicker way for each of its steps - densities by cells (`cells.*`), cli
 (`BiomeColumns`), aquifers, tunnels and corners likewise (`TerrainArea`, `CarverArea`: what is taken once for a square has to be the same whichever of its chunks asks - a random that vanilla makes anew for each chunk is not, once a number is left in it), the surface by a list a biome and the depths in
 bulk (`material.cpp`), ores by rows - and each of these has the plain way it stands in for beside it. **Which way a world goes is said by `NoiseWorld::quick()`**, once and for all of its steps, and `not_quick()` says why not (of a world that may go either way it can be that the plain one is the quicker, which is tried: `NoiseGenerator::take_the_quicker_way`): the quick
 ways ask in an order of their own and leave out what cannot matter, which is right of functions that say the same whoever asks them (`Bounds::steady`), of terrain that is stone, sea and air, and of numbers that are not beyond
-all measure - as the jar's worlds are, and nearly all that packs make. Any other is made as vanilla makes it, question by question: `fill_from_every_density`, `build_surface_by_blocks`, an aquifer a chunk. **A `NoiseWorld(seed, preset, true)` is a world's plain
+all measure - as the jar's worlds are, and nearly all that packs make. Any other is made as vanilla makes it, question by question: `NoiseColumns`, `build_terrain_by_blocks`, an aquifer a chunk. **A `NoiseWorld(seed, preset, true)` is a world's plain
 twin**, and `tests/unit/worldgen_twins.hpp` holds a chunk of the one to that of the other, step by step: of the jar's worlds, of our pack's, and of worlds that nobody wrote (`tests/unit/packs/generation_random_test.cpp`, functions and rules drawn at
 random: `GENERATION_WORLDS=2000` whenever a quick way is changed), and of those in which a quick way was wrong once (`generation_edges_test.cpp`).
+**The ground is one pass over its columns in vanilla, and three here** (`ChunkTerrainBuilder.fillColumn`; `material.cpp`, `ChunkSurface`): what a block comes to - how deep in the ground it lies, how much is under it, where the fluid over it begins - goes by the column as the *noise* has it,
+never by what was carved or laid over it, so the quick way may lay the surface first, then the depths, then carve run by run from the top of each column, and set the icebergs last. What binds it: whatever the rule makes a fluid or air of was ground (`Terrain::given`), a fluid of the noise's is never carved, ground that reaches
+the bottom of the noise goes on for ever, and what is marked to flow is written at the end in vanilla's order (`BlockMarks`: x, then z, from the top). What a rule makes of ground whatever its conditions say is the preset's `default_block`, which no file says any more; of a rule that may say nothing it is air, and such a world goes the plain way.
+**A volume lies here as it always did** (y, then x, then z: `Volume::index`); vanilla's of 26.4 has z before x, and what is compared with it is turned (`worldgen_test.cpp`). The order of *questions* is vanilla's all the same. An upscaled function (`upscale.hpp`) is mixed by weights along x, then z, and goes up in steps from its foot; one layer of it by itself may be another number than that layer among others (`Bounds::layered`).
 What holds there: a value is computed by vanilla's operations in vanilla's order or not at all; what is left out is left out by a
 bound that is proved in the comment above it (a noise's most, an interval through operations that keep the order of numbers), never by
 "it is always so", nor by a figure of vanilla's own (the `f0` of a min or a max is six deviations of a noise, and a noise can go beyond it);
@@ -102,7 +106,7 @@ known to the generator, which makes the tables a feature looks the state up in. 
 every attempt compared - and whole decorations follow by themselves ("ported"). **Trees** (`tree.cpp`, tables: `gen_trees.py`): a trunk
 placer, a foliage placer, a root placer, a decorator is a function named after its class, and a row of numbers; a type that is new
 stops the generator. The blocks a tree set are kept in `JavaHashSet`s and nothing else - a decorator walks them with a draw a block, and
-`updateLeaves` takes leaves off them - because the order of a Java `HashSet` is part of the outcome (`java_hash.*`: written from how
+what grows on it is hung in their order - because the order of a Java `HashSet` is part of the outcome (`java_hash.*`: written from how
 OpenJDK's HashMap behaves, buckets that become trees included, and held to a JVM's sets by `AHashSetOfPositionsHasTheJvmsOrder`; never
 a `std::unordered_set`, never sorted). A property of a state is read and set through `worldgen/props.hpp` (`ft::Prop`: a name and its
 values, entered in `PROPS` of gen_trees.py), never by a table of states written out. What `BlockState.updateShape` does at a tree's

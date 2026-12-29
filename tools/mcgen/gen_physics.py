@@ -195,7 +195,7 @@ MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorS
 SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl", "ShulkerBullet", "SmallFireball", "LargeFireball",
                 "ThrownSplashPotion", "ThrownLingeringPotion", "ThrownExperienceBottle", "DragonFireball",
                 "FireworkRocketEntity", "ThrownTrident", "WindCharge", "BreezeWindCharge", "EyeOfEnder", "FishingHook", "LlamaSpit",
-                "WitherSkull"}
+                "WitherSkull", "IceBall"}
 SHOT_DECLARES = {
     "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
     "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},
@@ -378,6 +378,9 @@ PUSHES = ["everybody", "no_player", "nothing", "nobody"]
 # flag, the game's to set (Game::spider_climbs); what LivingEntity.travel does of it is ported (handleOnClimbable,
 # and the 0.2 up at what it runs into), and recorded: a spider's walks up a wall (mob_probe.py walks()).
 WALL_CLIMBERS = {"Spider"}
+# ...and whom powder snow does not hold, by the digest of its makeStuckInBlock ("if (!state.is(Blocks.POWDER_SNOW))
+# super.makeStuckInBlock(...)"): it is not slowed by it, and its fall is not broken there. phys::Kind::free_in_snow.
+FREE_IN_SNOW = {"Frostbite": "fc59a4d00ca3"}
 # ...and the one whose way is a line of its aiStep behind LivingEntity's, which is ported with it: what a tick
 # leaves of a fall. Chicken.aiStep: "if (!onGround() && movement.y < 0.0) setDeltaMovement(movement.multiply(1.0,
 # 0.6, 1.0))" - the class is entered in gen_mobs.PORTED_MOBS (its aiStep: "ported"), and the fall is recorded: a
@@ -502,7 +505,8 @@ def check_flight(version: str) -> None:
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
         names = {n[:-6].replace("/", ".").rsplit(".", 1)[1]: n[:-6].replace("/", ".") for n in z.namelist()
                  if n.startswith("net/minecraft/world/entity/") and n.endswith(".class")}
-    for cls, methods in ({c: row["methods"] for c, row in FLIES.items()} | {"LivingEntity": FLIGHT_OF_LIVING}).items():
+    for cls, methods in ({c: row["methods"] for c, row in FLIES.items()} | {"LivingEntity": FLIGHT_OF_LIVING}
+                         | {c: {"makeStuckInBlock": digest} for c, digest in FREE_IN_SNOW.items()}).items():
         bodies = gen_steps._bodies(version, names[cls])
         if cls in FLIES and (strangers := {m for m in FLIGHT_METHODS if m in bodies} - set(methods)):
             wrong.append(f"{cls} declares {sorted(strangers)}, which its entry does not name")
@@ -916,6 +920,7 @@ struct Shape {
         kept = (next((FALL_KEPT[c] for c in chain if c in FALL_KEPT), 1.0),
                 next((FALL_KEPT_FIRST[c] for c in chain if c in FALL_KEPT_FIRST), 1.0))
         climber = bool(set(chain) & WALL_CLIMBERS)
+        in_snow = bool(set(chain) & set(FREE_IN_SNOW))
         stays = bool(set(chain) & NEVER_MOVES)
         splash = next((SPLASH[c] for c in chain if c in SPLASH), "kSplashGeneric")
         source = next((SOUND_SOURCE[c] for c in chain if c in SOUND_SOURCE), 6)
@@ -924,7 +929,7 @@ struct Shape {
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
                                                    control, splash, source, kept, climber, stays, bool(set(chain) & PUSHED_ANYHOW),
                                                    bool(set(chain) & LAVA_WALKERS), push or 0.0, sink, bool(set(chain) & DRIFTS),
-                                                   eyes_high)
+                                                   eyes_high, in_snow)
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("""
@@ -960,6 +965,7 @@ struct Shape {
     double water_sink;     // ...and what it sinks by, a tick, unless something keeps it up (phys::Body::keeps_up)
     bool drifts;           // a Squid: its travel is a move by its velocity, and no more
     bool shallow_to_eyes;  // a Breeze: its getFluidJumpThreshold is as high as its eyes are, whatever size it is
+    bool free_in_snow;     // a Frostbite: powder snow does not hold it (its makeStuckInBlock)
     // ---- what is heard of it
     unsigned char splash;        // kSplash*: Entity.getSwimSplashSound()
     unsigned char sound_source;  // Entity.getSoundSource(): a SoundSource, by ordinal
@@ -968,11 +974,11 @@ struct Shape {
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
         (name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays, anyhow,
-         on_lava, push, sink, drifts, eyes_high) = rows[i]
+         on_lava, push, sink, drifts, eyes_high, in_snow) = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
                  f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {'true' if on_lava else 'false'}, "
-                 f"{cfloat32(push)}, {cdouble(sink)}, {'true' if drifts else 'false'}, {'true' if eyes_high else 'false'}, {splash}, {source}}},  "
+                 f"{cfloat32(push)}, {cdouble(sink)}, {'true' if drifts else 'false'}, {'true' if eyes_high else 'false'}, {'true' if in_snow else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     o.append("};\n\n// ---- what flies (gen_physics.FLIES): how its class moves, whether it thinks here yet or not. Nought of everything else.\n"
              "// LivingEntity.travel, or travelFlying in its place: at a speed of its own in the air, at what its mind walks at, or by\n"

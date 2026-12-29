@@ -481,7 +481,7 @@ def check_join(j: dict, name: str, view: int = 2, online: bool = False) -> None:
     cfg, login = j["config"], j["login"]
     assert cfg["features"] == ["minecraft:vanilla"], cfg["features"]
     assert cfg["known_packs"] == [("minecraft", "core", META["version"])], cfg["known_packs"]
-    assert len(cfg["registries"]) == 32, len(cfg["registries"])
+    assert len(cfg["registries"]) == 34, len(cfg["registries"])
     for key in ("minecraft:dimension_type", "minecraft:worldgen/biome", "minecraft:damage_type", "minecraft:enchantment"):
         assert cfg["registries"].get(key), f"{key} missing or empty"
     dims = cfg["registries"]["minecraft:dimension_type"]
@@ -39881,6 +39881,7 @@ def a_command_finds_what_there_is_of_a_mob(srv: Server):
             ("a cow", "cow", "", 0.9, 1.4, 1.3), ("a calf", "cow", ",Age:-24000", 0.45, 0.7, 0.69),
             ("a chick", "chicken", ",Age:-24000", 0.3, 0.4, 0.28125), ("a young zombie", "zombie", ",IsBaby:1b", 0.49, 0.98, 0.775),
             ("a young drowned", "drowned", ",IsBaby:1b", 0.49, 0.98, 0.775),
+            ("a young frostbite", "frostbite", ",IsBaby:1b", 0.49, 0.98, 0.775),
             ("a young zombie villager", "zombie_villager", ",IsBaby:1b", 0.49, 0.98, 0.67),
             ("a camel", "camel", "", 1.7, 2.375, 2.275), ("a camel that lies", "camel", lies, 1.7, 0.945, 0.845),
             ("a young camel that lies", "camel", lies + ",Age:-24000", 0.95, 0.425, 0.41),
@@ -41202,7 +41203,7 @@ DRAWN = {"wolf": {"sound_variant"}, "cow": {"sound_variant"}, "pig": {"sound_var
          "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
          "evoker": {"PatrolLeader"},
          "pillager": {"PatrolLeader", "equipment"},
-         "drowned": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"},
+         "drowned": {"IsBaby", "spawn_reinforcements"}, "frostbite": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"},
          # AbstractHorse.randomizeAttributes, by class. (Of those whose health is drawn, it is what every horse is made with, 53, until its
          # first tick holds it to its most: LivingEntity.onAttributeUpdated. An egg's was saved and loaded: setHealth.)
          "horse": {"max_health", "Health", "movement_speed", "jump_strength", "Variant"},
@@ -41229,7 +41230,7 @@ DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment"
                  "fox": {"equipment"}, "panda": {"max_health", "movement_speed"},      # (a weak one, a lazy one: Panda.setAttributes)
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}, "pillager": {"drop_chances"},
                  "evoker": {"equipment", "drop_chances"},
-                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"},
+                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "frostbite": {"equipment", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"},
                  "piglin": {"equipment", "attack_damage", "armor", "armor_toughness"}}      # (a sword or a crossbow; one piece in ten of its armour)
 
 
@@ -47992,7 +47993,7 @@ def monsters_are_kept():
         assert _entity_tag(c, "@e[tag=p,limit=1]", "anger_end_time") == until
         assert _entity_tag(c, "@e[tag=pb,limit=1]", "angry_at") == "[I; 1, 2, 3, 4]"
         assert _entity_tag(c, "@e[tag=pb,limit=1]", "anger_end_time") == bear_until
-        assert _entity_tag(c, "@e[tag=p,limit=1]", "DrownedConversionTime") == "-1"
+        assert not _trader_is(c, "@e[tag=p,limit=1]", "DrownedConversionTime"), "(it has no use for a zombie's trackers, nor for their keys)"
         (golem,) = of_type(c, "kSnowGolem").values()
         assert golem.data[mc.SNOW_GOLEM_DATA["kPumpkin"]] == (mc.SERIALIZER["kByte"], 0), golem.data
         assert _entity_tag(c, "@e[tag=w,limit=1]", "Pumpkin") == "0b"
@@ -48138,14 +48139,16 @@ OWN_KEYS = {
     "phantom": {"anchor_pos": "[I; 1, -2, 3]", "size": "3"},
     "bat": {"BatFlags": "1b"},
     "creeper": {"powered": "1b", "Fuse": "44s", "ExplosionRadius": "5b", "ignited": "1b"},
-    "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
-    "husk": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
-    "zombified_piglin": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000", **ANGER},
-    # (No offers are {}: "optionalFieldOf("Recipes", List.of())". Neither ever counts a zombie's tracker: convertsInWater.)
+    # (Which of its two trackers a kind of zombie has a use for: convertsInWater, convertsWhenFreezing. No other is written.)
+    "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000", "FrostbiteConversionTime": "5000"},
+    "husk": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000", "FrostbiteConversionTime": "5000"},
+    "frostbite": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
+    "zombified_piglin": {"IsBaby": "1b", "CanBreakDoors": "1b", **ANGER},
+    # (No offers are {}: "optionalFieldOf("Recipes", List.of())".)
     "zombie_villager": {"VillagerData": '{profession: "minecraft:mason", level: 1, type: "minecraft:plains"}',
                         "VillagerDataFinalized": "1b", "Offers": "{}", "Gossips": "[]", "ConversionTime": "3000", "Xp": "9",
-                        "IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
-    "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
+                        "IsBaby": "1b", "CanBreakDoors": "1b"},
+    "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "FrostbiteConversionTime": "5000"},
     "zoglin": {"IsBaby": "1b"},
     "skeleton": {"StrayConversionTime": "6000"},
     "bogged": {"sheared": "1b"},
@@ -48368,6 +48371,15 @@ def a_dragon_that_sits_minds_no_arrow_and_not_much_more(srv: Server):
     assert left == 200 and there is None, (left, there)       # (it says that it was hurt, and is not)
     left, there = shot_at_head(D_SCANNING, ours)
     assert left == 200 and there is True, (left, there)
+    # ...nor of what is thrown (#cannot_hurt_perching_ender_dragon), which breaks on it: one that hovers says that a ball of ice hurt it.
+    for phase, left in ((D_SCANNING, 200), (D_HOVERING, 200 - 3)):
+        _, asked = _dragon(a, x - 10, y + 5, z + 8, f"DragonPhase:{phase}")
+        step_game(a, 2)
+        assert run_command(a, f'summon ice_ball {x - 6} {y + 4.5} {z + 1.5} {{Tags:["s"],{flies.replace("-1.5d", "-2.0d")},{ours}}}')["said"]
+        step_game(a, 4)
+        assert asked("Health") == left, (phase, asked("Health"))
+        run_command(a, "kill @e[type=!player]")
+        settle(a)
 
     # Nearly a quarter gone as it sat: a blow with a sword - seven, to its head - takes it over that.
     give(a, 36, I["kDiamondSword"])
@@ -49684,8 +49696,8 @@ def boosted(c: Client, e) -> int | None:
 def a_pig_is_ridden_by_its_carrot(srv: Server):
     """A saddled pig is got on by a hand that holds none of its food and does not sneak (Pig.mobInteract) - a bare one is not -,
     and is steered by who holds a carrot on a stick: it looks where its rider looks, half as far up or down, and is where its
-    rider's client says. Used, the stick has it run for 140 to 980 ticks (ItemBasedSteering), which everybody is told, and wears
-    by seven; while it runs, by nothing. At its end the stick is a fishing rod, with the name it had (FoodOnAStickItem.use).
+    rider's client says. Used, the stick has it run for 140 to 700 ticks (ItemBasedSteering), which everybody is told and its tag
+    keeps, and wears by seven; while it runs, by nothing. At its end the stick is a fishing rod, with the name it had (FoodOnAStickItem.use).
     Sneaking gets one off; and a pig that dies lets its rider go."""
     a, b = riding_start(srv, "Bob")
     x, y, z = SPAWN
@@ -49731,7 +49743,9 @@ def a_pig_is_ridden_by_its_carrot(srv: Server):
     collect(a, 3, teleports=[])
     settle(b)
     runs = boosted(a, pig)
-    assert runs == boosted(b, seen) and 140 <= runs <= 980, (runs, seen.data)
+    assert runs == boosted(b, seen) and 140 <= runs <= 700, (runs, seen.data)
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "item_based_steering.boosting") == "1b"
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "item_based_steering.boost_time_total") == str(runs)
     assert _entity_tag(a, "@s", DAMAGE) == "7"
     # (SUCCESS_SERVER: its arm is shown to itself too.)
     assert [what[0] for name, who, what in a.entity_log[mark:] if (name, who) == ("swing_animation", me)] == [0], a.entity_log[mark:]
@@ -49760,7 +49774,7 @@ def a_pig_is_ridden_by_its_carrot(srv: Server):
     slot = server_menu(a)[37]
     assert slot[:2] == (I["kFishingRod"], 1) and "kDamage" not in slot[2] and "kCustomName" in slot[2], slot
     # It has nothing to be steered by now, and goes its own way again; its rider sits on.
-    assert a.rides() == two.id and 140 <= boosted(a, two) <= 980
+    assert a.rides() == two.id and 140 <= boosted(a, two) <= 700
     run_command(a, "kill @e[tag=two]")
     assert loops_until(a, lambda: a.rides() is None, 40) is not None, two.passengers
     assert _entity_tag(a, "@s", "Health") == "20.0f"
@@ -49850,7 +49864,7 @@ def a_strider_is_ridden_over_lava(srv: Server):
     use(a, 2, -90.0, 0.0)
     collect(a, 3, teleports=[])
     settle(b)
-    assert 140 <= boosted(b, seen) <= 980 and _entity_tag(a, "@s", DAMAGE) == "1"
+    assert 140 <= boosted(b, seen) <= 700 and _entity_tag(a, "@s", DAMAGE) == "1"
 
 
 @test()
@@ -49937,7 +49951,7 @@ def a_camel_carries_two_and_dashes(srv: Server):
     ready = loops_until(c, lambda: S["kEntityCamelDashReady"] in [s[0] for s in c.sounds], 80)
     assert ready is not None and 38 <= ready <= 50, ready
     (sound,) = [s for s in c.sounds if s[0] == S["kEntityCamelDashReady"]]
-    assert sound[1:] == (6, (math.floor(x + 2) + 0.5, y + 0.5, math.floor(z) + 0.5), 1.0, 1.0), sound
+    assert sound[1] == 6 and math.dist(sound[2], camel.pos) < 0.2 and sound[3:] == (1.0, 1.0), sound     # (where it is itself)
 
     # The one in front gets off: the other steers it now.
     gets_off(a)
@@ -50009,8 +50023,8 @@ def water_bears_who_carries_somebody(srv: Server):
 @test()
 def a_mount_that_runs_leaves_with_its_rider(srv: Server):
     """A mount that carries one player and nobody else leaves with that player and is there again with it, under it and saddled
-    (ServerPlayer.saveParentVehicle); what it was about is over - a pig runs no more, a camel's dash has ended: no file keeps
-    either -, and it is made to run anew at once. Nor does what takes its place among the entities meanwhile have any of it. Shears
+    (ServerPlayer.saveParentVehicle): a pig that ran runs on, for as long as it was to (ItemBasedSteering.save); a camel's dash has
+    ended, for no file keeps that, and it is made to dash anew at once. Nor does what takes its place among the entities meanwhile have any of it. Shears
     take no saddle off under a rider (Mob.canShearEquipment: "!isVehicle()")."""
     a, b = riding_start(srv, "Bob")
     x, y, z = SPAWN
@@ -50022,7 +50036,7 @@ def a_mount_that_runs_leaves_with_its_rider(srv: Server):
             assert boosted(c, e) is None, e.data
             use(c, 1, 0.0, 0.0)
             collect(c, 3, teleports=[])
-            return 140 <= (boosted(c, e) or 0) <= 980
+            return 140 <= (boosted(c, e) or 0) <= 700
         assert e.data.get(D_DASH, (BOOL, False)) == (BOOL, False), e.data
         c.send("player_command", varint(c.entity_id) + varint(3) + varint(50))
         return loops_until(c, lambda: e.data.get(D_DASH) == (BOOL, True), 3) is not None
@@ -50041,6 +50055,7 @@ def a_mount_that_runs_leaves_with_its_rider(srv: Server):
         settle(b)
         assert gets_on(b, b.entities[one.id])
         assert runs(b, b.entities[one.id], kind), (kind, one.data)
+        ran = boosted(b, b.entities[one.id]) if kind == "pig" else None
         if kind == "pig":           # (a camel would take her on, shears in hand or not: it has room for two)
             hold(a, 0)
             a.send("interact", mc.interact(one.id))
@@ -50059,7 +50074,7 @@ def a_mount_that_runs_leaves_with_its_rider(srv: Server):
         assert b.rides() is not None, (kind, of_type(b, "k" + kind.capitalize()))
         back = b.entities[b.rides()]
         assert back.type == mc.ENTITY_TYPE["k" + kind.capitalize()] and back.equipment == {SADDLE: plain("kSaddle")}, (kind, back.equipment)
-        assert runs(b, back, kind), (kind, back.data)
+        assert boosted(b, back) == ran if kind == "pig" else runs(b, back, kind), (kind, ran, back.data)
         gets_off(b)
         run_command(a, f"kill @e[type={kind}]")
         step_game(a, 22)

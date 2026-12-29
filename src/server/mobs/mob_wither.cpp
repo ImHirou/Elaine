@@ -193,7 +193,7 @@ struct ClassCode<Wither> {
                     if (UNLIKELY(g.ents_.by_slot(t.slot) == kNone)) return void(t.row = kNone);
                 }
         t.row = g.ents_.by_slot(t.slot);
-        if (destroyed) g.level_event(kLevelEventWitherBreaksBlock, at, 0);
+        if (destroyed && !g.silent(t.row)) g.level_event(kLevelEventWitherBreaksBlock, at, 0);
     }
 
     // The end of its gathering: "level.explode(this, getX(), getEyeY(), getZ(), 7.0f, false, ExplosionInteraction.MOB); if
@@ -292,11 +292,11 @@ struct ClassCode<Wither> {
         // "source.is(DamageTypeTags.WITHER_IMMUNE_TO) || source.getEntity() instanceof WitherBoss"
         if (source.is(dmg::kTagWitherImmuneTo) || by == entity_type::kWither) return false;
         if (gathers(g, row) > 0 && !source.is(dmg::kTagBypassesInvulnerability)) return false;
-        // "if (isPowered()) if (source.getDirectEntity() instanceof AbstractArrow || .. instanceof WindCharge) return false": a
-        // player's charge, or a dispenser's - a breeze's is a BreezeWindCharge.
+        // "if (isPowered()) if (source.getDirectEntity() instanceof AbstractArrow || .. instanceof WindCharge || .. instanceof
+        // IceBall) return false": a player's charge, or a dispenser's - a breeze's is a BreezeWindCharge.
         if (powered(g, row) && source.direct != entity::kNoEntity && g.is_shot(source.direct)) {
             const u8 kind = g.shots_[source.direct].kind;
-            if (Game::arrow_kind(kind) || kind == Game::kShotWindCharge) return false;
+            if (Game::arrow_kind(kind) || kind == Game::kShotWindCharge || kind == Game::kShotIceBall) return false;
         }
         if (cause != kNone && is_friend(by)) return false;
         if (ai::Mind* m = g.mind_of(g.ents_.slot[row])) {

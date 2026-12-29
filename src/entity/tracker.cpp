@@ -73,7 +73,7 @@ ALWAYS_INLINE bool is_arrow(u32 type) {
 ALWAYS_INLINE bool is_thrown_item(u32 type) {
     return type == entity_type::kSnowball || type == entity_type::kEgg || type == entity_type::kEnderPearl ||
            type == entity_type::kSplashPotion || type == entity_type::kLingeringPotion ||
-           type == entity_type::kExperienceBottle || type == entity_type::kEyeOfEnder;
+           type == entity_type::kExperienceBottle || type == entity_type::kEyeOfEnder || type == entity_type::kIceBall;
 }
 // AbstractHurtingProjectile, of those that fly here: told with what it speeds up by.
 ALWAYS_INLINE bool is_hurting(u32 type) {
@@ -381,6 +381,7 @@ u32 monster_data(u32 type, u16 monster) {
     if (classes & mobs::kClassZombie) {
         if (monster & cold::kBabyZombie) mask |= bit_of(ed::zombie::kBaby);
         if (monster & cold::kConverting) mask |= bit_of(ed::zombie::kDrownedConversion);
+        if (monster & cold::kFreezing) mask |= bit_of(ed::zombie::kFrostbiteConversion);
     } else if (classes & mobs::kClassCreeper) {
         if (monster & cold::kSwelling) mask |= bit_of(ed::creeper::kSwellDir);
         if (monster & cold::kPowered) mask |= bit_of(ed::creeper::kIsPowered);
@@ -750,6 +751,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
                     if (mask & bit_of(ed::zombie::kDrownedConversion))
                         p = cb::put_entity_bool(p, ed::zombie::kDrownedConversion, (c->monster & cold::kConverting) != 0);
+                    if (mask & bit_of(ed::zombie::kFrostbiteConversion))
+                        p = cb::put_entity_bool(p, ed::zombie::kFrostbiteConversion, (c->monster & cold::kFreezing) != 0);
                 } else if (classes & mobs::kClassCreeper) {
                     if (mask & bit_of(ed::creeper::kSwellDir))
                         p = cb::put_entity_varint(p, ed::creeper::kSwellDir, ed::serializer::kInt,

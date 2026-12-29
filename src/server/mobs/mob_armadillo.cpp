@@ -40,6 +40,8 @@ constexpr i32 kRollingTicks = 10, kUnrollingTicks = 30, kScaredTicks = 50;  // a
 
 // Entity.playSound(sound, volume, pitch): where it is, by its kind's source - unless it is silent.
 void Game::mob_play_sound(u32 row, u32 sound, float volume, float pitch) {
+    if (UNLIKELY(sound == mobs::kNoSound))
+        return;  // (a sound variant's that a data pack made without: "ifPresent(this::playSound)")
     const entity::Cold* cold = ents_.cold(row);
     if (cold && (cold->bits & entity::cold::kSilent)) return;
     play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], volume, pitch);

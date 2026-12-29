@@ -193,10 +193,13 @@ struct ClassCode<Turtle> {
         if (o.lay_egg_counter < 1) {
             set_laying(t, true);
         } else if (o.lay_egg_counter > ai::adjusted_tick_delay(kLayTicks, (row.bits & mobs::kRowEveryTick) != 0)) {
-            // "level.playSound(null, turtlePos, SoundEvents.TURTLE_LAY_EGG, SoundSource.BLOCKS, 0.3f, 0.9f + nextFloat() * 0.2f)"
-            const float pitch = 0.9f + t.next_float() * 0.2f;
-            g.play_sound(gen::sound::kEntityTurtleLayEgg, cb::Sound::kSourceBlocks, floor_int(t.self.x) + 0.5,
-                         floor_int(t.self.y) + 0.5, floor_int(t.self.z) + 0.5, 0.3f, pitch);
+            // "if (!turtle.isSilent()) level.playSound(null, turtlePos, SoundEvents.TURTLE_LAY_EGG, SoundSource.BLOCKS, 0.3f,
+            // 0.9f + nextFloat() * 0.2f)"
+            if (!g.silent(t.row)) {
+                const float pitch = 0.9f + t.next_float() * 0.2f;
+                g.play_sound(gen::sound::kEntityTurtleLayEgg, cb::Sound::kSourceBlocks, floor_int(t.self.x) + 0.5,
+                             floor_int(t.self.y) + 0.5, floor_int(t.self.z) + 0.5, 0.3f, pitch);
+            }
             const BlockPos at{s.at.x, s.at.y + 1, s.at.z};  // "blockPos.above()"
             const u32 eggs = t.next_int(4) + 1;
             const auto laid =
@@ -351,7 +354,7 @@ struct ClassCode<Turtle> {
         const BlockPos pos{floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
         const world::BlockState below = g.world_.block(pos.x, pos.y - 1, pos.z);
         if (!sand(below)) return false;
-        g.level_event(Game::kLevelEventDestroyBlock, pos, below);
+        g.destroy_block_event(row, pos, below);
         g.game_event_of(events::kEntityAction, row);
         return false;  // (what goes on with it is its goal, which runs at rest too)
     }

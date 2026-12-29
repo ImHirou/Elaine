@@ -229,6 +229,9 @@ u16 Pools::element(Record& in, const bool* rigid, u32 deep) {
         return in.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:worldgen/structure_pool_element]: " + type),
                0;
     }
+    // (CornerConstraint: a density function that has to lie between two numbers at the corners of its box. None of the jar's asks
+    // for one, and what would be placed without it is another structure.)
+    if (kind != "empty_pool_element" && in.has("corner_constraint")) in.no("A corner_constraint is not read by this server yet");
     if (!in.good()) return 0;
 
     for (usize i = 0; i < elements_.size(); ++i)
