@@ -5412,8 +5412,9 @@ def tnt(srv: Server):
     collect(b)
     (eid, e), = of_type(b, "kTnt").items()
     assert abs(e.pos[0] - 8.5) < 0.2 and abs(e.pos[2] - 12.5) < 0.2, e.pos
-    sound, source, where, volume, pitch = b.sounds[-1]
-    assert (sound, source, where, volume, pitch) == (mc.SOUND["kEntityTntPrimed"], 4, (8.5, -60.0, 12.5), 1.0, 1.0)
+    # TntBlock.useItemOn: it is primed, and then the flint is struck - which whoever struck it hears from the server too.
+    assert b.sounds[-2] == (mc.SOUND["kEntityTntPrimed"], 4, (8.5, -60.0, 12.5), 1.0, 1.0), b.sounds
+    assert b.sounds[-1][:3] == (mc.SOUND["kItemFlintandsteelUse"], 7, (8.5, -59.5, 12.5)) and a.sounds[-1] == b.sounds[-1], (a.sounds, b.sounds)
     settle(a, b, ticks=30)
     e = b.entities[eid]
     hops = [w[1][1] for n, i, w in b.entity_log if i == eid and n == "move_entity_pos"]
@@ -8031,12 +8032,13 @@ def attributes_are_told(srv: Server):
     a.send("player_loaded")
     ida = ja["login"]["entity_id"]
     settle(a, ticks=6)
-    # Its first ticks: how far a creative player reaches (ServerPlayer.updatePlayerAttributes) and
-    # its speed (LivingEntity.aiStep) - one packet, with its next update. What it transmits to a
+    # Its first tick: how far a creative player reaches (ServerPlayer.tick: updatePlayerAttributes), told as the level's tick ends; and
+    # its speed (LivingEntity.aiStep), which is the connection's tick behind that, and told with the next. What it transmits to a
     # locator bar is no client's business.
     creative = {SPEED: (walk, []), BLOCK_RANGE: (4.5, [("minecraft:creative_mode_block_range", 0.5, 0)]),
                 ENTITY_RANGE: (3.0, [("minecraft:creative_mode_entity_range", 2.0, 0)])}
-    assert a.attribute_log == [(ida, creative, False)], a.attribute_log
+    ranges, speed = {k: v for k, v in creative.items() if k != SPEED}, {SPEED: creative[SPEED]}
+    assert a.attribute_log == [(ida, ranges, False), (ida, speed, False)], a.attribute_log
     assert a.own_attributes == creative
 
     # Bob comes: Alice appears to him with the one of those a client reads of another player.
@@ -8048,8 +8050,8 @@ def attributes_are_told(srv: Server):
     settle(a, b, ticks=6)
     shown_range = {BLOCK_RANGE: creative[BLOCK_RANGE]}
     assert b.entities[ida].attributes == shown_range and a.entities[idb].attributes == shown_range
-    assert b.attribute_log[0] == (ida, shown_range, True), b.attribute_log        # ...in the bundle she comes in
-    assert [told for told in b.attribute_log if told[0] == idb] == [(idb, creative, False)]
+    assert [told for told in b.attribute_log if told[0] == ida] == [(ida, shown_range, True)], b.attribute_log        # ...in the bundle she comes in
+    assert [told for told in b.attribute_log if told[0] == idb] == [(idb, ranges, False), (idb, speed, False)], b.attribute_log
     # (He appeared to her as he joined, before a tick of his had asked for any attribute: told since.)
     assert [told for told in a.attribute_log if told[0] == idb] == [(idb, shown_range, False)], a.attribute_log
 
@@ -17587,6 +17589,13 @@ def thrown(c: Client, eid: int, since: int) -> list:
     return next([round(v, 4) for v in e[2]] for e in c.entity_log[since:] if e[0] == "set_entity_motion" and e[1] == eid)
 
 
+def a_tick_on(east: float, up: float, south: float, ground: float = 0.6) -> list:
+    """...and what a tick of its own leaves a mob of that, who stood as it was thrown (LivingEntity.travelInAir: the friction of what is under
+    it, and its weight): who is thrown ahead of the entities' ticks - by a packet, by a command - has had one by the time that anybody is told
+    (ServerLevel.tick: ChunkMap.sendEntityChanges, behind them). A player has not: its body goes on behind all levels (tickConnection)."""
+    return [round(east * ground * 0.91, 4), round((up - 0.08) * 0.98, 4), round(south * ground * 0.91, 4)]
+
+
 def strike(srv: Server, a: Client, b: Client, target: int, tired: bool = False) -> None:
     """Bob's left button on an entity: `attack`, then the punch - or, `tired`, a punch first, in the
     same loop: an arm that has not rested a tick. Then the ticks that tell of it."""
@@ -17681,7 +17690,7 @@ def a_player_hits(srv: Server):
     assert heard(a, mark[0]) == heard(b, mark[1]) == [S["kEntityPlayerAttackStrong"]], (a.sounds[mark[0]:], b.sounds[mark[1]:])
     assert S["kEntityPigHurt"] in [s[0] for s in a.sounds[mark[0]:]]
     # LivingEntity.knockback, away from where Bob stands: south, and up off the ground.
-    assert thrown(a, pig, mark[3]) == [0.0, 0.3608, 0.4], a.entity_log[mark[3]:]
+    assert thrown(a, pig, mark[3]) == a_tick_on(0.0, 0.3608, 0.4), a.entity_log[mark[3]:]
     assert not a.animations and not a.particles, "a point is no heart to show, and a fist has no stars"
 
     # ---- an arm that has not rested: a fifth of that, and it sounds weak
@@ -17749,7 +17758,7 @@ def a_player_hits(srv: Server):
     mark = (len(a.sounds), len(a.entity_log))
     strike(srv, a, b, pig)
     assert heard(a, mark[0]) == [S["kEntityPlayerAttackKnockback"], S["kEntityPlayerAttackStrong"]], a.sounds[mark[0]:]
-    assert thrown(a, pig, mark[1]) == [0.0, 0.4, 0.7], a.entity_log[mark[1]:]
+    assert thrown(a, pig, mark[1]) == a_tick_on(0.0, 0.4, 0.7), a.entity_log[mark[1]:]
     assert a.entities[idb].data[D_FLAGS] == (BYTE, 0), "Player.causeExtraKnockback: setSprinting(false)"
 
     # ---- an axe: nine, and two points of wear; a sword with one use left breaks
@@ -17850,7 +17859,7 @@ def an_enchanted_weapon(srv: Server):
     again(srv, a, b, 1)
     mark = len(a.entity_log)
     strike(srv, a, b, pig)
-    assert thrown(a, pig, mark) == [0.0, 0.4, 1.2], a.entity_log[mark:]
+    assert thrown(a, pig, mark) == a_tick_on(0.0, 0.4, 1.2), a.entity_log[mark:]
     # Sweeping edge III: who stands beside the victim takes 1 + 3/4 of the six.
     again(srv, a, b, 3)
     assert b.own_attributes[mc.ATTRIBUTE["kSweepingDamageRatio"]] == (0.0, [("minecraft:enchantment.sweeping_edge/mainhand", 0.75, 0)])
@@ -18054,10 +18063,8 @@ def a_mace_smashes(srv: Server):
     (other,) = (i for i in of_type(a, "kPig") if i != pig)
     mark = len(a.entity_log)
     smash(2.0, 0)
-    # "(3.5 - 2) * 0.7f" east for the pig two blocks east of it, with 0.7 upwards (of which its first tick
-    # in the air has taken some when Alice is told)...
-    east, up, south = thrown(a, other, mark)
-    assert east == round((3.5 - 2.0) * f32(0.7), 4) and 0.6 < up <= 0.7 and south == 0.0, a.entity_log[mark:]
+    # "(3.5 - 2) * 0.7f" east for the pig two blocks east of it, with 0.7 upwards, and the tick of gravity that who stands has...
+    assert thrown(a, other, mark) == a_tick_on((3.5 - 2.0) * f32(0.7), 0.7 - 0.0784, 0.0), a.entity_log[mark:]
     # ...and Alice, two and a half blocks from it, by a block's worth less: told at once, with the tick of gravity in it that
     # who stands has (0.7 - 0.0784).
     assert [round(v, 4) for v in a.own_velocity] == [-0.56, 0.6216, -0.42], a.own_velocity
@@ -18509,11 +18516,11 @@ def a_blast_throws_a_player_in_peace_and_does_not_hurt_it(srv: Server):
                 mc.SOUND["kEntityPlayerHurt"] in [s[0] for s in a.sounds[heard:]])
         assert told == (([mc.DAMAGE_TYPE["minecraft:explosion"]], True, True) if takes else ([], False, False)), (difficulty, told)
         if takes:
-            # Whom it hurt is told a velocity as of any hit, a tick later, and that is what his client goes by from then on: the
-            # push has to be in it (Entity.pushFromExplosion). His body here has had a tick of the floor's friction since
-            # (obsidian 0.6 x 0.91); up it was no more than a stander's gravity takes back.
-            assert abs(b.own_velocity[0] - blast["knockback"][0] * 0.6 * 0.91) < 2e-4 and abs(b.own_velocity[2]) < 2e-4 and \
-                0 < blast["knockback"][1] < 0.0784 and round(b.own_velocity[1], 4) == -0.0784, (b.own_velocity, blast)
+            # Whom it hurt is told a velocity as of any hit, in the same tick, and that is what his client goes by from then on: the
+            # push has to be in it (Entity.pushFromExplosion), whole, and the tick of gravity that who stands has.
+            push = blast["knockback"]
+            assert abs(b.own_velocity[0] - push[0]) < 2e-4 and abs(b.own_velocity[2]) < 2e-4 and push[1] > 0 and \
+                abs(b.own_velocity[1] - (push[1] - 0.0784)) < 2e-4, (b.own_velocity, blast)
     assert pushes[0] and pushes[0][0] < -0.2 and pushes == [pushes[0]] * 4, pushes
 
 
@@ -34191,10 +34198,10 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     assert launch == [(BLOCKS_SOURCE, (17.0, y + 0.5, 12.5), 1.0, 1.2)], launch
     (arrow,) = of_type(a, "kArrow")
     e = a.entities[arrow]
-    # Made at the middle of the block, seven tenths along the face and a tenth up, shot at 1.1 a tick - give or
+    # Made at the middle of the block, seven tenths along the face (0.7f) and a tenth up, shot at 1.1 a tick - give or
     # take what is drawn, six times a thrower's.
     assert e.object_data == 0 and 0.95 < e.spawned[1][0] < 1.25 and abs(e.spawned[1][2]) < 0.12, (e.object_data, e.spawned)
-    assert all(abs(got - want) < 1e-9 for got, want in zip(e.spawned[0], (17.2, y + 0.6, 12.5))), e.spawned
+    assert all(abs(got - want) < 1e-9 for got, want in zip(e.spawned[0], (16.5 + f32(0.7), y + 0.6, 12.5))), e.spawned
     assert number("data get entity @e[type=arrow,limit=1] pickup") == "1"          # anybody may pick it up
     clear()
     assert fire("spectral_arrow") == [SMOKE] and len(of_type(a, "kSpectralArrow")) == 1
@@ -39268,11 +39275,11 @@ def a_zombie_comes_and_hits(srv: Server):
 def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
     """A vanilla server lets the body of a player travel by itself, with no input, behind the entities of every tick, puts it
     back where its client has it and keeps the velocity that is left (ServerGamePacketListenerImpl.tickPlayer,
-    LivingEntity.travelInAir). So what a mob throws a player with has had a tick of the ground's friction and of gravity when
-    the next tick tells it. A zombie's hit is half of what she had and 0.4 away from it (LivingEntity.knockback), and up, of
-    her who stands with a tick of gravity in her: min(0.4, -0.0784 / 2 + 0.4) = 0.3608. On stone 0.6 x 0.91 of the 0.4 are
-    left, on ice 0.98 x 0.91; and (0.3608 - 0.08) x 0.98 of the height. What a player drinks comes before that travel too
-    (LivingEntity.tick: updatingUsingItem, and then aiStep). And a mob that stands in a player pushes it, as it is pushed:
+    LivingEntity.travelInAir) - and tells what the entities did before that (ServerLevel.tick: ChunkMap.sendEntityChanges). So what a
+    mob throws a player with is told whole. A zombie's hit is half of what she had and 0.4 away from it (LivingEntity.knockback), and up, of
+    her who stands with a tick of gravity in her: min(0.4, -0.0784 / 2 + 0.4) = 0.3608 - on stone as on ice. What a player drinks
+    comes in her own tick, ahead of her travel (LivingEntity.tick: updatingUsingItem, and then aiStep), and the next tells it: 0.6 x 0.91 of
+    the 0.4 are left on stone then, and (0.3608 - 0.08) x 0.98 of the height. And a mob that stands in a player pushes it, as it is pushed:
     whoever sees that is told."""
     a = monster_start(srv)
     x, y, z = SPAWN
@@ -39288,7 +39295,7 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
     # Who stands has a tick of gravity in its velocity, and no more: "(0 - 0.08) * 0.98f", each tick anew.
     motion = _entity_tag(a, "@s", "Motion")
     assert [float(v) for v in re.findall(r"(-?[0-9.E-]+)d", motion)] == [0.0, -0.0784000015258789, 0.0], motion
-    for ground, friction in (("stone", 0.6), ("packed_ice", 0.98)):
+    for ground in ("stone", "packed_ice"):
         run_command(a, f"fill 0 -61 0 15 -61 15 {ground}")
         a.own_velocity, hits = None, len(a.damage_events)
         zombie = _mob(a, "kZombie", f"summon zombie {x + 1.2} {y} {z} {{{NO_SPEED},{_hurt_by('Alice')}}}")
@@ -39297,7 +39304,7 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
             if a.own_velocity:
                 break
         assert a.damage_events[hits:] == [(alice, mc.DAMAGE_TYPE["minecraft:mob_attack"], zombie.id, zombie.id, None)]
-        told = (-0.4 * friction * 0.91, (0.3608 - 0.08) * 0.98, 0.0)
+        told = (-0.4, 0.3608, 0.0)
         assert all(abs(v - w) < 1e-4 for v, w in zip(a.own_velocity, told)), (ground, a.own_velocity, told)
         collect(b)
         assert b.entities[alice].velocity == a.own_velocity, (b.entities[alice].velocity, a.own_velocity)
@@ -39335,8 +39342,8 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
     first = math.sqrt(0.3) * 0.05
     then = math.sqrt(0.3 + first) * 0.05
     seen = [what for name, what in log_of(b, alice, mark) if name == "set_entity_motion"]
-    assert len(seen) == 1, seen
-    assert all(abs(v - w) < 1e-4 for v, w in zip(seen[0], (-first * 0.6 * 0.91 - then, -0.0784, 0.0))), (seen, first, then)
+    told = [(-first, -0.0784, 0.0), (-first * 0.6 * 0.91 - then, -0.0784, 0.0)]      # (the pig's in its tick, hers with the next)
+    assert len(seen) == 2 and all(abs(v - w) < 1e-4 for s, t in zip(seen, told) for v, w in zip(s, t)), (seen, told)
 
 
 @test(gamemode="survival")
@@ -45502,7 +45509,7 @@ def an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it(srv: Server
     so in its tag, "PlayerCreated" - a byte's worth of a number (256 is no). Its blow throws her up (IronGolem.doHurtTarget:
     "0.4 * Math.max(0, 1 - knockbackResistance)" more than the hit's knockback did): of a half that she resists, she gets
     0.1608 of the hit (LivingEntity.knockback on the ground: "Math.min(0.4, dy / 2 + 0.2)", of the -0.0784 she stands
-    with) and 0.2 of the golem - and is told what a tick of gravity and drag has left of that: (0.3608 - 0.08) x 0.98."""
+    with) and 0.2 of the golem, and is told all of it in the same tick."""
     a = monster_start(srv)
     x, y, z = SPAWN
     fx, fz = math.floor(x), math.floor(z)
@@ -45526,7 +45533,7 @@ def an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it(srv: Server
     step_game(a, 30)
     assert "MeleeAttackGoal" in _running(a, wild) and _entity_tag(a, "@e[tag=w,limit=1]", "angry_at") == alice
     assert any(e[0] == a.entity_id and e[2] == wild.id for e in a.damage_events[hits:]), a.damage_events[hits:]
-    assert round(thrown(a, a.entity_id, mark)[1], 4) == 0.2752, thrown(a, a.entity_id, mark)
+    assert thrown(a, a.entity_id, mark)[1] == 0.3608, thrown(a, a.entity_id, mark)
     assert "MeleeAttackGoal" not in _running(a, built)
     assert run_command(a, "data get entity @e[tag=b,limit=1] angry_at")["said"] == [
         failure(tr("arguments.nbtpath.nothing_found", "angry_at"))]
@@ -48316,8 +48323,8 @@ def a_dragon_is_hit_where_its_parts_are(srv: Server):
     assert asked("Health") == was - 2.75
     step_game(a, 21)
     was -= 2.75
-    # A middle click on a part is one on the dragon: its egg.
-    a.send("pick_item_from_entity", varint(dragon.id + 1) + b"\x00")
+    # A middle click on a part is one on the dragon: its egg. (Its body's, the third: its head is out of the reach of one by now.)
+    a.send("pick_item_from_entity", varint(dragon.id + 3) + b"\x00")
     settle(a)
     assert a.slots[36 + a.held_slot] == plain("kEnderDragonSpawnEgg"), a.slots[36:45]
 
@@ -50746,13 +50753,11 @@ def a_goat_rams(srv: Server):
     # Thrown away from where it started: along (15 - 8.0, 8 - 8.5), its block's corner from where it ran to. The hit's own
     # knock, 0.4 the way it touched her, is halved by the second one, which is 0.6 x 1.65 x 2.5 = 2.475 (its speed,
     # RAM_SPEED_FORCE_FACTOR, ADULT_RAM_KNOCKBACK_FORCE); both throw who stands up, 0.4 at the most. The goat's step of that
-    # tick takes it on into her, and it pushes her. She is told what the server's own body of her has left of all that a tick
-    # later (LivingEntity.travelInAir): the ground's friction, 0.6 x 0.91 on grass, along it, and (0.4 - 0.08) x 0.98 up.
+    # tick takes it on into her, and it pushes her. She is told all that in the same tick, ahead of the server's own body of her.
     # (To two thousandths: it touched her in the tick before as well, and of that push there is a trace left - every loop of
     # the server is a tick of hers, and how many of them lie between two steps of the game is not told.)
     way = math.hypot(7.0, 0.5)
-    left = lambda along, ground: (along[0] * ground * 0.91, (0.4 - 0.08) * 0.98, along[1] * ground * 0.91)
-    thrown = left((-0.2 - 2.475 * 7.0 / way + shoved["at_her"], 2.475 * 0.5 / way), 0.6)
+    thrown = (-0.2 - 2.475 * 7.0 / way + shoved["at_her"], 0.4, 2.475 * 0.5 / way)
     assert all(abs(v - w) < 2e-3 for v, w in zip(a.own_velocity, thrown)), (a.own_velocity, thrown)
     step_game(a, 2)
     assert stand.id in a.entities and stand.pos[0] < x - 2.4, stand.pos       # (as hard as she was: 2.469 blocks in its first tick)
@@ -50786,7 +50791,7 @@ def a_goat_rams(srv: Server):
     assert [s[0] for s in a.entity_sounds if s[2] == loud.id] == \
         [S["kEntityGoatScreamingPrepareRam"], S["kEntityGoatScreamingRamImpact"]], a.entity_sounds
     assert not [e for e in a.entity_log[mark:] if e[:2] == ("set_entity_motion", alice)], a.own_velocity
-    thrown = left((-1.2375 * 7.0 / way + _shove(x, loud, 0.75), 1.2375 * 0.5 / way), 0.98)
+    thrown = (-1.2375 * 7.0 / way + _shove(x, loud, 0.75), 0.4, 1.2375 * 0.5 / way)
     seen = b.entities[alice].velocity
     # (On ice more is left of the push of the tick before: three hundredths at the most, to the west.)
     assert -0.03 < seen[0] - thrown[0] < 2e-3 and all(abs(v - w) < 2e-3 for v, w in zip(seen[1:], thrown[1:])), (seen, thrown)

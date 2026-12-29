@@ -58,9 +58,10 @@ def stats_a_way_is_counted_by_what_it_goes_through(srv: Server):
     """ServerPlayer.checkMovementStatistics, jumpFromGround, Player.causeFallDamage, in a game that stands still: a way on the ground
     is walked, sprinted or crouched, by hundredths of a block, each move rounded by itself; one in the air is flown if it is more than a
     quarter of a block; a jump is one off the ground; a fall counts from two blocks on, and not of a creative player. In water, over
-    the eyes or not, and swimming a way counts as that whatever is under the feet - the move that ends in it too. On a ladder only the
+    the eyes or not, and swimming a way counts as that whatever is under the feet - from the tick on that finds her in it (Entity.baseTick
+    alone looks: the move that ends in it is one over land). On a ladder only the
     height counts that is won, and a way on the ground that ends there not at all. On wings every way counts, one of nothing too.
-    What a way through water costs - a hundredth of a point a block - it costs from the move on that ends in it."""
+    What a way through water costs is a hundredth of a point a block."""
     a = wet_start(srv)
     me, y = varint(a.entity_id), SPAWN[1]
     sprint = lambda on: a.send("player_command", me + varint(1 if on else 2) + varint(0))       # noqa: E731
@@ -127,24 +128,24 @@ def stats_a_way_is_counted_by_what_it_goes_through(srv: Server):
     assert _stats_ways(a) == {}, "a command takes nobody anywhere on foot"
     before = _stats_tired(a)
     a.go(5.5, y, 2.5)
-    assert _stats_ways(a) == {"walk_on_water_one_cm": 200}, "the way into it is one through it"
+    assert _stats_ways(a) == {"walk_one_cm": 1001}, "the way into it is one over land"
+    assert _stats_tired(a) == before
+    collect(a)
+    a.go(3.5, y + 0.25, 2.5)
+    assert _stats_ways(a) == {"walk_on_water_one_cm": 200}, "its height is not asked"
     after = _stats_tired(a)
     assert abs(after - before - 0.02) < 1e-5, (before, after)
-    collect(a)
-    a.go(4.5, y + 0.25, 2.5)
-    assert _stats_ways(a) == {"walk_on_water_one_cm": 300}, "its height is not asked"
     # (Who is put four blocks on by a command and has gone half a block meanwhile, into the water that is there.)
     _stats_put(a, 7.5, y, -1.5)
     before = _stats_tired(a)
-    assert _stats_goes_on(a, "~ ~ ~4", 7.0, y, 2.5) == {"walk_on_water_one_cm": 350}, "the way that is in an answer goes through what is there"
-    after = _stats_tired(a)
-    assert abs(after - before - 0.005) < 1e-5, (before, after)
+    assert _stats_goes_on(a, "~ ~ ~4", 7.0, y, 2.5) == {"fly_one_cm": 100}, "no tick has found her in it yet: a way in an answer is one in the air"
+    assert _stats_tired(a) == before
     _stats_put(a, 7.5, y, 6.5)
     a.go(5.5, y, 6.5)
-    assert _stats_ways(a) == {"walk_under_water_one_cm": 200}
+    assert _stats_ways(a) == {"walk_one_cm": 1201}
     collect(a)
     a.go(4.5, y + 0.75, 6.5)
-    assert _stats_ways(a) == {"walk_under_water_one_cm": 325}, "...and here it is"
+    assert _stats_ways(a) == {"walk_under_water_one_cm": 125}, "...and here its height is"
     sprint(True)
     collect(a, ticks=5)                         # (she swims from the tick after next on)
     a.go(3.5, y + 0.75, 6.5)
@@ -153,7 +154,7 @@ def stats_a_way_is_counted_by_what_it_goes_through(srv: Server):
     _stats_put(a, 8.5, y, 12.5)
 
     # ---- a way that is in the answer to a teleport is one in the air: none is walked; a jump, a ladder, a fall count as ever
-    assert _stats_goes_on(a, "~ ~ ~-1", 9.0, y, 11.5) == {"fly_one_cm": 100}
+    assert _stats_goes_on(a, "~ ~ ~-1", 9.0, y, 11.5) == {"fly_one_cm": 150}
     _stats_put(a, 8.5, y, 12.5)
     before = _stats_tired(a)
     assert _stats_goes_on(a, "~ ~ ~-1", 8.5, y + 0.5, 11.5) == {"jump": 4}, "who was put on the ground, and is over it"
@@ -187,15 +188,22 @@ def stats_a_way_is_counted_by_what_it_goes_through(srv: Server):
     a.go(8.5, y, 12.5)
     assert _stats_ways(a) == {"jump": 6}, "who may fly has not fallen"
 
-    # ---- who only watches is in the water it goes through all the same
+    # ---- who only watches is in the water it goes through all the same, once it has been in it for a tick
     change_mode(a, "gamemode spectator")
     _stats_put(a, 7.5, y, 2.5)
     _stats_ways(a)
     a.go(5.5, y, 2.5, False)
-    assert _stats_ways(a) == {"walk_on_water_one_cm": 550}
+    ways = _stats_ways(a)
+    assert ways == {"fly_one_cm": 350}, ways
+    collect(a)
+    a.go(4.5, y, 2.5, False)
+    assert _stats_ways(a) == {"walk_on_water_one_cm": 300}
     _stats_put(a, 7.5, y, 6.5)
     a.go(5.5, y, 6.5, False)
-    assert _stats_ways(a) == {"walk_under_water_one_cm": 525}
+    assert _stats_ways(a) == {"fly_one_cm": 550}
+    collect(a)
+    a.go(4.5, y, 6.5, False)
+    assert _stats_ways(a) == {"walk_under_water_one_cm": 225}
 
 
 @test()
