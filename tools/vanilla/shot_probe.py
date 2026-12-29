@@ -278,8 +278,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("one of a pig's bounces off another that nothing hurts", lambda: (
         lock.console("kill @e[type=arrow]"), summon("pig", -3, 0, 5, f"{still},Invulnerable:1b"),
         summon("arrow", -3, 0.5, 3, f"Motion:[0.0d,0.0d,1.5d],Owner:{SOW},LeftOwner:1b")), run=30, drawn=True)
-    # (Projectile.mayBreak and mayInteract: a mob's shot breaks nothing, nobody's does, and an adventurer's lights a campfire
-    # and breaks nothing. From a quarter of a block nearer than a whole one: "blocks", below.)
+    # (Projectile.mayBreak and mayInteract: a mob's shot breaks something where mobs may (mob_griefing), nobody's does, and an
+    # adventurer's lights a campfire and breaks nothing. From a quarter of a block nearer than a whole one: "blocks", below.)
     POT, STALK, FLOWER, FIRE, level = (-5, 0, 6), (-7, 0, 6), (-7, 1, 6), (-9, 0, 6), "Motion:[0.0d,0.0d,1.0d]"
 
     def at_both(more: str = "") -> None:
@@ -287,11 +287,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         summon("arrow", POT[0], 0.5, 4.75, level + more)
         summon("arrow", FLOWER[0], 1.5, 4.75, level + more)
 
-    step("a pot and a chorus flower: arrows of the pig's break neither", lambda: (
-        lock.console(f"setblock {block(*POT)} minecraft:decorated_pot"), lock.console(f"setblock {block(*STALK)} minecraft:end_stone"),
-        lock.console(f"setblock {block(*FLOWER)} minecraft:chorus_flower"), at_both(f",Owner:{SOW},LeftOwner:1b")), run=3)
-    step("...nor do B's, who is an adventurer; one of B's that burns lights a campfire", lambda: (
-        lock.console(f"gamemode adventure {name_b}"), lock.console(f"setblock {block(*FIRE)} minecraft:campfire[lit=false]"),
+    def both_stand() -> None:
+        lock.console("kill @e[type=item]")
+        for where, what in ((POT, "decorated_pot"), (STALK, "end_stone"), (FLOWER, "chorus_flower")):
+            lock.console(f"setblock {block(*where)} minecraft:{what}")
+
+    step("a pot and a chorus flower: arrows of the pig's break neither where mobs may change nothing", lambda: (
+        lock.console("gamerule minecraft:mob_griefing false"), both_stand(), at_both(f",Owner:{SOW},LeftOwner:1b")), run=3)
+    step("...and both where they may", lambda: (
+        lock.console("gamerule minecraft:mob_griefing true"), at_both(f",Owner:{SOW},LeftOwner:1b")), run=3)
+    step("B's, who is an adventurer, break neither; one of B's that burns lights a campfire", lambda: (
+        both_stand(), lock.console(f"gamemode adventure {name_b}"), lock.console(f"setblock {block(*FIRE)} minecraft:campfire[lit=false]"),
         at_both(f",Owner:{HIS},LeftOwner:1b"),
         summon("arrow", FIRE[0], 0.2, 4.75, f"{level},Fire:200s,Owner:{HIS},LeftOwner:1b")), run=3)
     step("...nobody's break both", lambda: at_both(), run=3)
@@ -1071,6 +1077,24 @@ def _data(data: dict) -> str:
     return "{" + ", ".join(shown) + "}"
 
 
+def _flashes(rows: list) -> set:
+    """The items that came and went within a step and that nobody took: what falls of a mob that the console kills, whose next line kills that
+    too. Vanilla shows one that lives for no tick (ChunkMap.addEntity) and takes it away; ours shows nobody what is gone by the tick's end."""
+    came, gone, taken = set(), set(), set()
+    for name, h in rows:
+        r = mc.Reader(bytes.fromhex(h))
+        if name == "add_entity":
+            eid = r.varint()
+            r.take(16)
+            if KINDS.get(r.varint()) == "item":
+                came.add(eid)
+        elif name == "remove_entities":
+            gone |= {r.varint() for _ in range(r.varint())}
+        elif name == "take_item_entity":
+            taken.add(r.varint())
+    return came & gone - taken
+
+
 def _normalise(rec: dict, who: str) -> dict[str, list]:
     own = rec["ids"][who]
     names = {rec["ids"]["A"]: "A", rec["ids"]["B"]: "B"}
@@ -1100,6 +1124,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
     for st in rec["steps"]:
         appeared, happened, touched, gone = [], [], set(), []
         drawn = st["drawn"]
+        flashes = _flashes(st.get(who, []))
         for name, h in st.get(who, []):
             r = mc.Reader(bytes.fromhex(h))
             if name == "add_entity":
@@ -1107,6 +1132,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 r.take(16)
                 kind = r.varint()
                 x, _, z = r.f64(), r.f64(), r.f64()
+                if eid in flashes and KINDS.get(kind) == "item":
+                    continue
                 if kind not in KINDS or not (near(x, z) or eid in names):     # (a bot joins at the spawn, far from here)
                     continue
                 if eid not in names:

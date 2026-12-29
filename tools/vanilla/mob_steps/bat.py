@@ -91,6 +91,6 @@ def record(p) -> dict:
         last = state["pos"]
         been.add(tuple(round(v) for v in last))
     out.append(("a bat that flies", {"goes about": len(been) > 5, "no faster": fast, "health": p.of_tag(tag, "Health"),
-                                     "fell": last is not None and p.asked(tag)["fall"]}))
+                                     "has fallen": last is not None and p.asked(tag)["fall"] > 0.0}))     # (how far, by where it flew)
     p.away()
     return {"bat": out}

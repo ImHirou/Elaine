@@ -536,6 +536,18 @@ def record_all(args, work: Path, port: int, env: dict, stamp: str) -> dict:
 PROBE_NAME = re.compile(r"[PQ]\d[a-z][0-9a-z]{5}C?")   # a bot of this script (records_probe.py names those who join later c, d, e ...)
 
 
+def seen_once(port: int, name: str) -> None:
+    """Joins under that name and leaves: the server knows from then on whose it is."""
+    c = mc.Client("127.0.0.1", port)
+    try:
+        c.login(name)
+        c.configure()
+        while c.recv()[0] != "login":       # (PlayerList.placeNewPlayer: the name is in the cache before this is sent)
+            pass
+    finally:
+        c.close()
+
+
 def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp: str) -> dict:
     """The probes that record a session on a server that runs: both servers up at once, each probe
     recorded on the two side by side, both stopped at the end. Vanilla in a world of its own, new
@@ -562,9 +574,12 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
         # A recording that broke off left its operator behind, and so did whatever else played on this server: vanilla keeps ops.json for good.
         # All of them go, whoever they were, for with one operator the world's spawn is protected from everybody who is none (server.properties
         # has spawn-protection=16; DedicatedServer.isUnderSpawnProtection: "getPlayerList().getOps().isEmpty()") - and that is where block_probe builds.
+        # Each joins once for it: a name that usercache.json (a thousand of them) has forgotten is looked up in lower case
+        # (CachedUserNameToIdResolver.get), which is somebody else where nobody is asked who they are, and `deop` finds no operator.
         ops = SERVER_DIR / "ops.json"
         for entry in json.loads(ops.read_text()) if ops.exists() else []:
             if re.fullmatch(r"\w{1,16}", entry.get("name", "")):
+                seen_once(vanilla.port, entry["name"])
                 vanilla.type(f"deop {entry['name']}")
         # ...or, of record_steps/access.py, its whitelist on (server.properties says so then) and somebody banned.
         vanilla.type("whitelist off")
@@ -575,7 +590,7 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
         # Whoever joins stands on the block of the world's spawn, as with ours (--respawn-radius=0), and not somewhere about it.
         vanilla.type("setworldspawn 8 -60 8")
         vanilla.type("gamerule minecraft:respawn_radius 0")
-        # ...and no tick is drawn, as with ours (--random-tick-speed=0): grass under a block turned to dirt on one side alone.
+        # ...and nothing grows by itself on either (ours: --random-tick-speed=0): a part that wants it says so to both.
         vanilla.type("gamerule minecraft:random_tick_speed 0")
         print(f"both servers are up after {time.time() - t0:.0f} s" + (" (vanilla stood ready)" if vanilla.waited else ""))
         servers = {"vanilla": (vanilla, vanilla.port), "ours": (ours, our_port)}
