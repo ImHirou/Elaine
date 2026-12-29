@@ -326,6 +326,17 @@ TEST_F(PackBiomes, WhatIsWrongIsNamed) {
            "Failed to get element x:none from registry minecraft:worldgen/placed_feature");
     expect(biome_of("", "[]", "[\"#x:none\"]"), "Missing tag: 'x:none' in 'minecraft:worldgen/placed_feature'");
     expect(biome_of("", "[]", "{}"), "features: Not a json array");
+    // Biome.validateRegistry: a chunk to either side of its own is as far as what grows for it may stand.
+    const auto placed = [&](const std::string& placement) {
+        return biome_of("", "[]", R"([[{"feature":{"type":"no_op"},"placement":[)" + placement + "]}]]");
+    };
+    const std::string in_square = R"({"type":"in_square"})", further = R"({"type":"offset","x":1,"y":0,"z":0})";
+    EXPECT_EQ(of(placed(in_square + "," + in_square)), "");
+    EXPECT_EQ(of(placed(in_square + R"(,{"type":"cuboid","xz_size":16,"y_size":16})")), "");
+    EXPECT_EQ(of(placed(R"({"type":"offset","x":-16,"y":0,"z":{"type":"uniform","min_inclusive":-3,"max_inclusive":16}})")), "");
+    expect(placed(in_square + "," + in_square + "," + further + "," + further), "must be at most [-16, 31]");
+    expect(placed(R"({"type":"offset","x":-16,"y":0,"z":0},{"type":"offset","x":0,"y":0,"z":-1})"), "must be at most [-16, 31]");
+    expect(placed(R"({"type":"fixed_placement","positions":[]})"), "List must have contents");
     expect(biome_of("", "[]", "[]", ",\"temperature_modifier\":\"warm\""), "Unknown element name: warm");
     expect(biome_of("\"visual/none\":1"), "minecraft:environment_attribute]: minecraft:visual/none");
     expect(biome_of("\"gameplay/fast_lava\":true"),

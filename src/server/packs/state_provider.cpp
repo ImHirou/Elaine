@@ -145,7 +145,9 @@ i32 StateProvider::state_at(StateLevel& level, const Draws& draws, BlockPos pos)
             for (u32 i = 0, n = world::block_property_count(block); i < n; ++i) {
                 const world::BlockProperty p = world::block_property(block, i);
                 if (p.name != property || p.values.front().find_first_not_of("0123456789") != std::string_view::npos) continue;
-                // (StateHolder.setValue: "Cannot set property {} to {} on {}, it is not an allowed value")
+                // (Its values are whole numbers, one after the other. If it has not all that may be drawn, it stays as it is.)
+                const i64 first = std::strtol(std::string(p.values.front()).c_str(), nullptr, 10);
+                if (values.least() < first || values.most() >= first + static_cast<i64>(p.values.size())) return its;
                 const std::string value = std::to_string(values.sample(draws));
                 if (draws.threw || std::ranges::find(p.values, value) == p.values.end()) return level.throws();
                 return with_value(its, property, 0, value);

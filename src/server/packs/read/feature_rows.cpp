@@ -624,10 +624,12 @@ u16 FeatureRows::provider_of(Record& in, const StateProvider& p) {
             for (const u16 s : all) {
                 world::BlockProperty q;
                 if (!number_property(world::block_of(s), p.property, q)) continue;
+                // (Of a property that has not all of the numbers that may be drawn the state stays as it is.)
+                const i32 least = static_cast<i32>(std::strtol(std::string(q.values.front()).c_str(), nullptr, 10));
+                if (p.values.least() < least || p.values.most() >= least + static_cast<i32>(q.values.size())) continue;
                 std::vector<world::BlockState> its;
                 for (u32 v = 0; v < q.values.size(); ++v) its.push_back(world::with_property(s, q.name, v));
-                rows.push_back({s, static_cast<i32>(std::strtol(std::string(q.values.front()).c_str(), nullptr, 10)),
-                                static_cast<u16>(its.size()), states(its)});
+                rows.push_back({s, least, static_cast<u16>(its.size()), states(its)});
                 if (!in.good()) return 0;
             }
             row = {Op::kRandomizedInt, inner, run<ft::IntStates>(in, t_->int_states, rows, "states with a number"),
@@ -951,7 +953,9 @@ bool FeatureRows::modifier(Record& in, ft::Modifier& out) {
             break;
         case Op::kFixedPlacement: {
             std::vector<std::array<i32, 3>> all;
-            for (const Record::Both& one : in.elements("positions")) {
+            const std::vector<Record::Both> places = in.elements("positions");
+            if (in.good() && places.empty()) in.no("List must have contents: positions");  // ExtraCodecs.nonEmptyList
+            for (const Record::Both& one : places) {
                 std::array<i32, 3> at{};
                 if (!place_of(in, one, at.data())) return false;
                 // (Beyond any world - Level.isInSpawnableBounds - nothing is placed.)
@@ -971,6 +975,43 @@ bool FeatureRows::modifier(Record& in, ft::Modifier& out) {
         }
     }
     return in.good();
+}
+
+std::array<i32, 2> FeatureRows::domain(u32 placed) const {
+    using Op = ft::ModifierOp;
+    const auto behind = [&](auto&& self, std::array<i32, 2> it, const ft::Modifier& m) -> std::array<i32, 2> {
+        switch (m.op) {
+            case Op::kInSquare:
+            case Op::kCountOnEveryLayer: return {it[0], java_add(it[1], 15)};
+            case Op::kCuboid: return {it[0], java_add(it[1], world_.ends(static_cast<u32>(m.a))[1] - 1)};
+            case Op::kOffset: {
+                const auto x = world_.ends(static_cast<u32>(m.a)), z = world_.ends(static_cast<u32>(m.c));
+                return {java_add(it[0], std::min(x[0], z[0])), java_add(it[1], std::max(x[1], z[1]))};
+            }
+            case Op::kFixedPlacement: {
+                std::array<i32, 2> all{INT32_MAX, INT32_MIN};
+                for (i32 i = m.a; i < m.a + m.b; ++i) {
+                    const std::array<i32, 3>& at = t_->positions[static_cast<usize>(i)];
+                    const i32 x = at[0] & 15, z = at[2] & 15;
+                    all = {std::min(all[0], (it[0] & ~15) + std::min(x, z)), std::max(all[1], (it[1] & ~15) + std::max(x, z))};
+                }
+                return all;
+            }
+            case Op::kRandomlySelected: {
+                std::array<i32, 2> all{INT32_MAX, INT32_MIN};
+                for (i32 i = m.a; i < m.a + m.b; ++i) {
+                    const std::array<i32, 2> one = self(self, it, t_->modifiers[static_cast<usize>(i)]);
+                    all = {std::min(all[0], one[0]), std::max(all[1], one[1])};
+                }
+                return all;
+            }
+            default: return it;
+        }
+    };
+    std::array<i32, 2> it{0, 0};
+    const ft::Placed& its = t_->placed[placed];
+    for (u32 i = 0; i < its.modifiers; ++i) it = behind(behind, it, t_->modifiers[its.first + i]);
+    return it;
 }
 
 bool FeatureRows::place_of(Record& in, const Record::Both& at, i32* out) {

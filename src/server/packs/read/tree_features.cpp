@@ -59,6 +59,9 @@ u16 FeatureRows::Features::trunk(Record& its) {
     out.base_height = its.whole("base_height", 0, 32);
     out.height_rand_a = its.whole("height_rand_a", 0, 24), out.height_rand_b = its.whole("height_rand_b", 0, 24);
     switch (out.type) {
+        case Type::kStraight:
+            if (its.has("trunk_width")) out.a = rows.ints(its, "trunk_width", 1), out.b = 1;
+            break;
         case Type::kBending:
             out.a = its.whole_or("min_height_for_leaves", 1, 1), out.b = rows.ints(its, "bend_length", 1, 64);
             break;
