@@ -292,7 +292,7 @@ def trace_perf_writes_what_every_dimension_did(srv: Server):
     seconds, ticks, rate = stopped["with"]
     assert TRACE_NUMBER.fullmatch(seconds) and TRACE_NUMBER.fullmatch(rate) and ticks >= 20, stopped
     folder = os.path.join(srv.folder, "debug", "profiling")
-    assert os.listdir(folder) == [saved["with"][0]] and saved["with"][0].endswith("-26_4.zip"), (os.listdir(folder), saved)
+    assert os.listdir(folder) == [saved["with"][0]] and saved["with"][0].endswith(f"-{mc.META['version'].replace('.', '_')}.zip"), (os.listdir(folder), saved)
     with zipfile.ZipFile(os.path.join(folder, saved["with"][0])) as z:
         assert z.testzip() is None
         names = set(z.namelist())

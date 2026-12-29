@@ -156,7 +156,7 @@ def biomes_what_spawns_is_the_packs_to_say():
             json.dump(meta, f)
         world_of(w, {})
         kinds = come(w)
-        assert 40 <= kinds.pop("kHusk", 0) <= 90 and set(kinds) <= {"kParched"}, kinds     # (who sits behind it on the camel)
+        assert 40 <= kinds.pop("kHusk", 0) <= 90 and set(kinds) <= {"kParched", "kChicken"}, kinds     # (who sits behind it on the camel, and what a young one now and then rides)
         with open(path, "w") as f:
             json.dump(meta, f)
         shutil.rmtree(os.path.join(w.path, "chunks"), ignore_errors=True)

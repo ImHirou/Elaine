@@ -29166,6 +29166,15 @@ class OnDisk:
         return out
 
 
+
+def _beside(p, q, r) -> float:
+    """How far p is from the straight way between q and r."""
+    way = [b - a for a, b in zip(q, r)]
+    length = sum(v * v for v in way)
+    t = min(max(sum((c - a) * v for c, a, v in zip(p, q, way)) / length, 0.0), 1.0) if length else 0.0
+    return math.dist(p, [a + t * v for a, v in zip(q, way)])
+
+
 @test(heavy=True)
 def the_dragon_is_on_disk_once_or_twice():
     """Whatever chunk the dragon was written in last, its bytes are replaced by others without it only when newer ones have it
@@ -29219,18 +29228,18 @@ def the_dragon_is_on_disk_once_or_twice():
 
         # ---- it is fought
         hears_until(lambda: disk.where("kEnderDragon", dragon), a, ticks=2000, what="it is written")
-        # (An autosave goes by the clock and not by ticks: on a quick machine many hundred of them lie between two. So all she was told of it is kept,
-        # and what was on disk before is passed over.)
-        told, seen, before = [], set(), set(kept().values())
+        # (An autosave goes by the clock and not by ticks: many hundred of them may lie between two, and one may have been made since she was last told
+        # of it. So all that she was told is kept, a place on disk is looked for in it a round later, and what was there before is passed over.)
+        told, seen, before, asked = [], set(), set(kept().values()), []
         for _ in range(80):
             for _ in range(10):
                 hears(1, a)
                 if the_dragon(a):
                     told.append(the_dragon(a).pos)
-            now = kept()
-            seen |= set(now.values())
-            new = [p for p in now.values() if p not in before]
-            assert not new or min(math.dist(p, q) for p in new for q in told) < 4, (now, told[-1])
+            # (Between two that she was told it flew straight, or nearly.)
+            assert not asked or min(_beside(p, q, r) for p in asked for q, r in zip(told, told[1:])) < 4, (asked, told[-12:])
+            asked = [p for p in kept().values() if p not in before]
+            seen |= set(asked)
         assert len(seen) >= 4, "every hundred ticks it is written anew"
 
         # ---- the game stands
@@ -37375,8 +37384,12 @@ def a_cow_keeps_itself_up(srv: Server):
     # (It asks for a place to run to with every look for the forty ticks the hit is remembered, and most places
     # that are drawn will not do: when it starts is drawn too.)
     assert any(eid == hit.id and any(runs and name == "PanicGoal" for _, runs, name in value) for eid, _, value in a.debug_log)
-    # (Where to is drawn - a place within five blocks: it is not where it stood.)
-    assert math.hypot(hit.pos[0] - (SPAWN[0] + 2), hit.pos[2] - (SPAWN[2] + 3)) > 0.5, hit.pos
+    # (Where to is drawn - a place within five blocks: it is not where it stood. And it may have begun to run only now.)
+    gone = lambda: math.hypot(hit.pos[0] - (SPAWN[0] + 2), hit.pos[2] - (SPAWN[2] + 3))     # noqa: E731
+    for _ in range(6):
+        if gone() <= 0.5:
+            step_game(a, 10)
+    assert gone() > 0.5, hit.pos
 
 
 @test()

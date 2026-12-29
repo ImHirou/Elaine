@@ -118,7 +118,7 @@ def _older_has_all(which: str, now_is) -> None:
             srv.console("tick freeze")
             srv.typed()
             b = _older_join(srv)
-            other = _older_differs(srv, asked)
+            other = _older_differs(srv, asked, now_is)
             assert not other, "\n".join(map(str, other))
             # Water, lava and a repeater were due to do something, and do.
             goes_on = ["execute if block 3 -53 4 water", "execute if block 9 -53 4 lava", "execute unless block 20 -60 4 repeater[powered=false]"]
@@ -139,7 +139,7 @@ def _older_has_all(which: str, now_is) -> None:
             srv.console("tick freeze")
             srv.typed()
             b = _older_join(srv)
-            other = _older_differs(srv, asked)
+            other = _older_differs(srv, asked, now_is)
             assert not other, "\n".join(map(str, other))
         finally:
             code = srv.stop()
