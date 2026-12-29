@@ -22,6 +22,7 @@
 #include "server/packs/kinds.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/feature_rows.hpp"
+#include "server/packs/read/generation.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/spawns.hpp"
 #include "server/packs/read/template_rows.hpp"
@@ -114,6 +115,7 @@ bool does_the_same(const jg::Element& a, const jg::Element& b) {
 
 // What structures and features have in common, put in its place: as read_kinds does behind the last reader.
 void put_rows(packs::Once& made) {
+    if (made.generators) made.generators->put(made.rows), made.generators.reset();
     if (made.features) made.features->put(made.rows), made.features.reset();
     if (made.world) made.world->done(), made.world.reset();
     if (made.spawns) made.spawns->put(made.rows);
@@ -802,8 +804,8 @@ TEST_F(PackTemplatesOfAWorld, StandWhereTheirCornersSuit) {
     const auto big = hall(5, 4, 5, {{{4, 1, 2}, "east_up", "x:hall", "x:door", "x:rooms"}});
     const auto room = hall(3, 3, 3, {{{0, 1, 1}, "west_up", "x:door", "x:none", "minecraft:empty"}});
     const Strings templates = {"x/structure/hall.nbt=" + file_of(big), "x/structure/room.nbt=" + file_of(room),
-                               R"(x/worldgen/density_function/height.json={"type":"gradient","axis":"y","from_coordinate":-1000,)"
-                               R"("to_coordinate":1000,"from_value":-1000,"to_value":1000})"};
+                               R"(x/worldgen/density_function/height.json={"type":"gradient","axis":"y","from_coordinate":-1024,)"
+                               R"("to_coordinate":1024,"from_value":-1024,"to_value":1024})"};
     const std::string always = check("[-99,99]", "all", "8");
     const struct {
         std::string hall, room;

@@ -738,6 +738,7 @@ if(MC_TESTS)
       tests/unit/proxy_test.cpp
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
+      tests/unit/import_beneath_test.cpp
       tests/unit/reactor_cipher_test.cpp
       tests/unit/reactor_wake_test.cpp
       tests/unit/dimensions_test.cpp

@@ -60,11 +60,17 @@ def record(p) -> dict:
         eid, tag = p.summon_even("parrot", x + 0.5, y + (1.0 if "air" in whose else 0.0), z + 0.5, STILL + more)
         lock.console(f"tp {p.name_b} {x + 0.5!r} {y} {z + 2.5!r}")
         lock.run(3)
+        # (One that is not on the ground is flying, and does not sit down for a hand: on a busy machine a plot begins to tick late.)
+        for _ in range(20 if "air" not in whose else 0):
+            if p.of_tag(tag, "OnGround") == "1b":
+                break
+            lock.run(1)
         facts = {}
         for item in (None, "kWheatSeeds" if more else None, None):
             p.use_on(eid, item)
             facts[f"{len(facts)}: {item}"] = p.of_tag(tag, "Sitting")
         lock.run(2)
+        a.absorb()
         facts["sits"] = "SitWhenOrderedToGoal" in p.running(eid)      # (whether it looks at B besides is drawn)
         out.append((f"a hand on {whose}", facts))
     for mode in ("creative", "survival"):
