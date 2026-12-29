@@ -638,6 +638,29 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              ticks=50)
         step("the console takes it away: the column goes from the top", lambda: setblock(at(0, 6, 12), "minecraft:air"), ticks=120)
         step("and then it is quiet", ticks=10)
+        # Blue ice beside it (26.4): brittle ice, whichever came first, still or flowing; above, below and in a slab it is water.
+        # (A few ticks each: what brittle ice does by itself is `cracking`'s.)
+        at = place(113)
+        floor(at)
+        step("the console sets blue ice, and water on each of its four sides", ticks=3,
+             action=lambda: (setblock(at(0, 1, 4), "minecraft:blue_ice"), setblock(at(1, 1, 4), "minecraft:water"), setblock(at(-1, 1, 4), "minecraft:water"),
+                             setblock(at(0, 1, 5), "minecraft:water"), setblock(at(0, 1, 3), "minecraft:water")))
+        step("the console sets water in the ground, and blue ice beside it", ticks=3,
+             action=lambda: (setblock(at(0, 0, 8), "minecraft:water"), setblock(at(1, 0, 8), "minecraft:blue_ice")))
+        step("the console sets water in the ground under blue ice and over it, beside packed ice, and a wet slab beside blue ice", ticks=3,
+             action=lambda: (setblock(at(-4, 0, 8), "minecraft:water"), setblock(at(-4, 1, 8), "minecraft:blue_ice"), setblock(at(4, 0, 8), "minecraft:packed_ice"),
+                             setblock(at(5, 0, 8), "minecraft:water"), setblock(at(-4, 0, 12), "minecraft:blue_ice"),
+                             setblock(at(-3, 0, 12), "minecraft:oak_slab[waterlogged=true]")))
+        step("the console sets water three blocks from blue ice, between walls: it comes to it and is ice", ticks=22,
+             action=lambda: (fill(at(-1, 1, 15), at(5, 1, 15), "minecraft:stone"), fill(at(-1, 1, 17), at(5, 1, 17), "minecraft:stone"),
+                             setblock(at(-1, 1, 16), "minecraft:stone"), setblock(at(3, 1, 15), "minecraft:blue_ice"), setblock(at(0, 1, 16), "minecraft:water")))
+        # What lies on a source does not lie on what flows, though both are water.
+        at = place(115)
+        floor(at)
+        step("the console sets lily pads and frogspawn on a source and on water that flows, and a stone beside each", ticks=1,
+             action=lambda: [setblock(at(x, y, z), block) for x, level in ((-4, 0), (0, 3), (4, 8)) for z, lies in ((6, "lily_pad"), (12, "frogspawn"))
+                             for y, block in ((0, f"minecraft:water[level={level}]"), (1, f"minecraft:{lies}"))]
+             + [setblock(at(x + 1, 1, z), "minecraft:stone") for x in (-4, 0, 4) for z in (6, 12)])
 
     # ---- lava: thirty ticks a step, two levels a block - and what it becomes where it meets water
     section("lava")
