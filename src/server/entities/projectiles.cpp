@@ -1312,7 +1312,7 @@ void Game::arrow_hit_block(u32 slot, const world::ClipHit&, BlockState state) {
     forget_pierced(s);
 }
 
-// AbstractArrow.onHitEntity: as hard as it is fast - "Mth.ceil(Mth.clamp(speed * baseDamage, 0, Integer.MAX_VALUE))",
+// AbstractArrow.onHitEntity: as hard as it is fast - "Mth.ceil(Math.clamp(speed * baseDamage, 0, Integer.MAX_VALUE))",
 // and up to half of that and one more for a critical one - by who shot it, or by itself. What it hurt is hit,
 // and the arrow is gone - unless it pierces: that one goes on, and is gone when it comes to one more than it may go through;
 // what it did not hurt sends it back, a tenth as fast - but an enderman, whom it has not met at all.

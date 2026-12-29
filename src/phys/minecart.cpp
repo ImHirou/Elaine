@@ -18,7 +18,7 @@ i32 floor_i(double v) {  // Mth.floor, of a place that may be any number
     if (UNLIKELY(!(std::fabs(v) < 2147483648.0))) return v > 0.0 ? 2147483647 : v < 0.0 ? -2147483647 - 1 : 0;
     return static_cast<i32>(std::floor(v));
 }
-double clamp(double v, double lo, double hi) { return v < lo ? lo : std::min(v, hi); }  // Mth.clamp
+double clamp(double v, double lo, double hi) { return v < lo ? lo : std::min(v, hi); }  // Math.clamp
 
 struct Vec {
     double x, y, z;

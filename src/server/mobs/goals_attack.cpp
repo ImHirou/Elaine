@@ -494,7 +494,7 @@ void Goals::ranged_tick_by(T& t, const Row& row, void* state, i32 least, i32 mos
     if (attack_time == 0) {
         if (!sees) return;
         const float dist = static_cast<float>(std::sqrt(far)) / radius;
-        const float power = dist < 0.1f ? 0.1f : (dist > 1.0f ? 1.0f : dist);  // Mth.clamp(dist, 0.1f, 1.0f)
+        const float power = dist < 0.1f ? 0.1f : (dist > 1.0f ? 1.0f : dist);  // Math.clamp(dist, 0.1f, 1.0f)
         g.perform_ranged_attack(t, target, power);
         if (t.row == kNone) return;
         s.attack_time1 =

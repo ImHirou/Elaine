@@ -172,6 +172,9 @@ def build(world: str) -> None:
         bot.join()
         bot.pump(3.0)
         failed = []
+        # (Grass dies under a stone and under deep snow, and the world is run twice more: between two recordings it is to stay as it is.)
+        v.cmd("gamerule minecraft:random_tick_speed 0")
+        v.until(r"is now set to", timeout=20)
         for line in FIXTURE:
             v.cmd(line)
             # Every command answers with one line; what it says decides whether the fixture stands.
@@ -294,10 +297,15 @@ def parts(hexed: str) -> dict:
         out[f"section {i - 4} biomes"] = [mc.paletted_get(s["biomes"], k) for k in range(4096)]
         out[f"section {i - 4} block palette"] = (s["blocks"]["bits"], s["blocks"]["palette"])
     light = ch["light"]
-    out["light masks"] = (light["sky_mask"], light["block_mask"], light["empty_sky"], light["empty_block"])
+    # A layer of nothing but noughts is told as an array or as empty, and a client has the same of both. Which it is under the
+    # world goes by the order chunks came in, on either server: what is made for a section of no data is the lowest row of the one
+    # above it, if that is there by then (SkyLightSectionStorage.createDataLayer).
     for kind in ("sky", "block"):
+        dark = sum(1 << i for i, a in light[kind].items() if not any(a))
+        out[f"{kind} light masks"] = (light[f"{kind}_mask"] & ~dark, light[f"empty_{kind}"] | dark)
         for i, a in light[kind].items():
-            out[f"{kind} light {i - 5}"] = a
+            if any(a):
+                out[f"{kind} light {i - 5}"] = a
     out["block entities"] = sorted((pos, kind) for pos, kind, tag in ch["block_entities"])
     out["update tags"] = sorted((pos, mc.snbt(tag) if tag is not None else None) for pos, kind, tag in ch["block_entities"])
     return out
@@ -320,7 +328,7 @@ def diff(a_path: str, b_path: str) -> int:
         real = sorted(n for n in pa.keys() | pb.keys() if pa.get(n) != pb.get(n) and n != "update tags")
         if not real:
             # The bytes differ and nothing in them does: the heightmaps, a map on the wire, come in
-            # the order of a HashMap of enums on vanilla's side - another one every time a JVM starts.
+            # the order of a HashMap of enums on vanilla's side - another one every time a JVM starts -, or a layer without light.
             same_content += 1
             continue
         differ += 1
@@ -334,7 +342,7 @@ def diff(a_path: str, b_path: str) -> int:
                 print(f"    {n}: {str(va)[:200]} / {str(vb)[:200]}")
     for key, only_a, only_b in tags:
         print(f"chunk {key}: update tags of block entities: {only_a} / {only_b}")
-    print(f"{same} the same byte for byte, {same_content} the same but for the order of their heightmaps, {differ} different; "
+    print(f"{same} the same byte for byte, {same_content} the same but for the order of their heightmaps or how a dark layer is told, {differ} different; "
           f"{len(tags)} with other update tags")
     return 1 if differ else 0
 

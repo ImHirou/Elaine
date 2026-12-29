@@ -8,7 +8,7 @@
 //   onEquipItem, onItemPickup, take), Zombie, ZombifiedPiglin, AbstractSkeleton and WitherSkeleton (canHoldItem, wantsToPickUp,
 //   getPreferredWeaponType), Pig, Strider, AbstractHorse and AbstractNautilus (canUseSlot, canDispenserEquipIntoSlot), Pig,
 //   Strider, AbstractNautilus and Camel (getSaddleEquipSound, isTamed), ArmorStand.canUseSlot,
-//   EquipmentDispenseItemBehavior.dispenseEquipment.
+//   EquipDispenseBehavior.execute.
 // Which mobs may (CanPickUpLoot) is drawn as they are made: Game::finalize_monster (server/mobs/mob_monsters.cpp) and
 // Game::egg_on_mob; one that becomes another takes it along (ConversionType: Game::convert_mob). What it leaves of all
 // this when it dies is Game::drop_death_loot (server/items/loot.cpp).
@@ -452,7 +452,7 @@ void Game::living_in_block(BlockPos at, std::vector<u32>& slots, bool led_too) {
     std::sort(slots.begin(), slots.end(), [&](u32 a, u32 b) { return order(a) != order(b) ? order(a) < order(b) : a < b; });
 }
 
-// EquipmentDispenseItemBehavior.dispenseEquipment(source, dispensed): one of `stack` - which has a slot it is worn in - is
+// EquipDispenseBehavior.execute(source, dispensed): one of `stack` - which has a slot it is worn in - is
 // put on whoever stands in the block `at` with that slot empty, may wear it and lets a dispenser: a player and an
 // armour stand do, a mob that may pick things up does, and a pig, a strider and a camel their saddle. False: nobody there.
 bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {

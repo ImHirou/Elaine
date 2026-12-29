@@ -247,7 +247,7 @@ void Goals::offer_flower_stop(T& t, const Row&, void* state) {
     g.ents_.make_cold(to).drop_chance[kAntenna] = 2.0f;                     // DropChances.PRESERVE_ITEM_DROP_CHANCE
 }
 
-// tick: "golem.getLookControl().setLookAt(entity, 30.0f, 30.0f)" - at its eyes (LookControl.getWantedY of what lives) -,
+// tick: "golem.getLookControl().setLookAt(entity, 30.0f, 30.0f)" - at its eyes (LookControl.setLookAt(Entity): getEyeY) -,
 // and "--tick".
 void Goals::offer_flower_tick(T& t, const Row&, void* state) {
     OfferFlowerState& s = *static_cast<OfferFlowerState*>(state);

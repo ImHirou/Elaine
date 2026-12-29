@@ -260,7 +260,7 @@ bool say_tag(nbt::Tag t, Spoken& said) {
     for (const std::string_view as_it_stands : {"keybind", "selector"})
         if (const nbt::Tag its = t.get(as_it_stands); its.type == nbt::kString && !its.str().empty() && !said.put(its.str()))
             return false;
-    // ObjectContents.visit: what it says is to stand in its place, or its defaultFallback - of a player's head "[<name> head]",
+    // ObjectContents.visitUnbounded: what stands in its place, or its defaultFallback - of a player's head "[<name> head]",
     // of a sprite "[<sprite>]" or "[<sprite>@<atlas>]".
     if (const nbt::Tag player = t.get("player"), sprite = t.get("sprite"); player || sprite) {
         std::string made = "[unknown player head]";

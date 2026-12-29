@@ -25,8 +25,8 @@ ALWAYS_INLINE __m256 all(float v) { return _mm256_set1_ps(v); }
 ALWAYS_INLINE __m256 absolute(__m256 v) { return _mm256_andnot_ps(_mm256_set1_ps(-0.0f), v); }
 ALWAYS_INLINE __m256 negated(__m256 v) { return _mm256_xor_ps(_mm256_set1_ps(-0.0f), v); }
 
-// What sampleVolume does to a number for the functions of one other, eight at a time. (Mth.clamp's `value < min ? min :
-// Math.min(value, max)`, and `if (other < value) value = other`: a minimum of two numbers whose order is that of _mm256_min_ps.)
+// What sampleVolume does to a number for the functions of one other, eight at a time. (Math.clamp's `Math.min(max,
+// Math.max(value, min))`, and `if (other < value) value = other`: a minimum of two numbers whose order is that of _mm256_min_ps.)
 ALWAYS_INLINE __m256 clamped(__m256 v, __m256 min, __m256 max) { return _mm256_min_ps(max, _mm256_max_ps(min, v)); }
 ALWAYS_INLINE __m256 unary(const Op op, __m256 v, float f0, float f1) {
     switch (op) {

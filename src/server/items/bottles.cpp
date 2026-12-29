@@ -2,7 +2,7 @@
 // A glass bottle that is filled, and a bottle of water that is emptied onto dirt. Ports of (26.4):
 //   BottleItem.use: the breath of a dragon from a cloud of it, water from a source the holder looks at
 //   PotionItem.useOn: mud - of one that is thrown as well (SplashPotionItem and LingeringPotionItem have it from there)
-//   DispenseItemBehavior.bootStrap, of a glass bottle and of a potion: the same by a dispenser
+//   FillBottleDispenseBehavior, ConvertToMudDispenseBehavior: the same by a dispenser
 // A bottle that is held to a cauldron or a hive is the block's (server/blocks/cauldrons.cpp, hives.cpp).
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
@@ -54,7 +54,7 @@ Game::Used Game::use_bottle(u32 pi, u32 hand) {
 }
 
 // What a bottle of water does to `ground`: five splashes over `splash_at`, heard there, and it is mud. (PotionItem.useOn has the
-// two in one place; a dispenser is splashed at itself: DispenseItemBehavior's "pos" is its own.)
+// two in one place; a dispenser is splashed at itself: ConvertToMudDispenseBehavior's "pos" is its own.)
 void Game::water_into_mud(BlockPos splash_at, BlockPos ground) {
     for (u32 i = 0; i < 5; ++i) {
         const double x = splash_at.x + random_double(), z = splash_at.z + random_double();
@@ -79,7 +79,7 @@ Game::Used Game::use_potion_on(u32 pi, const sb::UseItemOn& u, const ItemStack& 
     return Used::kSuccess;
 }
 
-// The dispenser's glass bottle (DispenseItemBehavior.bootStrap, an OptionalDispenseItemBehavior): honey out of a hive that is
+// The dispenser's glass bottle (FillBottleDispenseBehavior): honey out of a hive that is
 // full of it, water out of any - running water too -; `filled` is what it is then. False: nothing before it fills one, and it is
 // dropped.
 bool Game::dispense_bottle(BlockPos front, ItemStack& filled) {

@@ -306,7 +306,7 @@ def _trader_day(world: str, *lines: str) -> tuple:
 def trader_waits_its_day():
     """When a trader comes is the world's (WanderingTraderData: spawn_delay, spawn_chance, in world.json) and goes on where it was:
     a minute less each minute - but not while the rule spawn_wandering_traders is off -, and when it is over it begins anew, a quarter
-    more likely if nobody came (Mth.clamp(chance + 25, 25, 75))."""
+    more likely if nobody came (Math.clamp(chance + 25, 25, 75))."""
     world = tempfile.mkdtemp(prefix="world-trader-")
     srv = None
     try:
@@ -371,7 +371,7 @@ def trader_comes_to_a_bell():
 def trader_menu_is_owed_to_who_chooses_too_fast(srv: Server):
     """To choose a trade has every offer asked whether it is paid for, and a tag may give any number of them: who chooses among a
     thousand fourteen hundred times at once is not answered every time. Its client has moved the stacks already
-    (MerchantScreen.postButtonClick: menu.tryMoveItems), so what is refused is made up for by the menu as it is here - and the next is
+    (MerchantScreen.selectTrade: menu.tryMoveItems), so what is refused is made up for by the menu as it is here - and the next is
     done again. What costs: each of the four times that a payment comes or goes, 32 bytes an offer (Menu::kOfferAsked) and
     an eighth of that (Game::kMadeShare) - 16 KB a choice, of the sixteen megabytes that may be used at once."""
     a = wet_start(srv)

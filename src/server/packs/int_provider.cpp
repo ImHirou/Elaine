@@ -74,7 +74,7 @@ i32 IntProvider::sample(const Draws& d) const {
         case kVeryBiasedToBottom: return java_add(min, d.below(d.below(d.below(java_add(java_sub(max, min), 1)) + 1) + 1));
         case kClamped: return std::min(std::max(terms.front().sample(d), min), max);
         case kWeightedList: return terms[draw_weighted(weights, d)].sample(d);
-        case kClampedNormal: {  // "(int) Mth.clamp(Mth.normal(random, mean, deviation), min, max)", of floats
+        case kClampedNormal: {  // "(int) Math.clamp(Mth.normal(random, mean, deviation), min, max)", of floats
             const float v = mean + static_cast<float>(d.next_gaussian(d.user)) * deviation;
             const float least = static_cast<float>(min), most = static_cast<float>(max);
             return proto::java_int(static_cast<double>(v < least ? least : v > most ? most : v));  // (Math.min: a NaN stays one)

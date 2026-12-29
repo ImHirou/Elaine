@@ -63,8 +63,8 @@ _SIGN = {"canSurvive", "getFluidState", "getMenuProvider", "getShape", "mirror",
 _GATE = {"getBlockSupportShape", "getCollisionShape", "getOcclusionShape", "getShape", "isPathfindable", "mirror",
          "neighborChanged", "onExplosionHit", "rotate", "updateShape", "useWithoutItem", "createBlockStateDefinition",
          "getStateForPlacement"}
-# (getFellFromLocation, of a trapdoor, a ladder, vines and scaffolding: what somebody who falls off it is said to have fallen off: FallLocation in
-# server/entities/damage.cpp.)
+# (getFellFromLocation, of a trapdoor, a ladder, vines and scaffolding: what somebody who falls off it is said to have fallen
+# off: FellFromLocation in server/entities/damage.cpp.)
 _TRAPDOOR = {"getFellFromLocation", "getFluidState", "getShape", "isPathfindable", "mirror", "neighborChanged", "onExplosionHit", "rotate",
              "updateShape", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement"}
 _DOOR = {"canSurvive", "getSeed", "getShape", "isPathfindable", "mirror", "neighborChanged", "onExplosionHit", "rotate",

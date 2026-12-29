@@ -24,8 +24,8 @@
 //                    are its blocks' when it is read (world/store.hpp).
 //                    One that was finished before the world went below y 0, and that a newer vanilla has upgraded and nobody has
 //                    been in since, says that it is not, for there is nothing beneath it yet (ChunkHeightAndBiomeFix, RetroGen):
-//                    what it has is taken as it lies, and what the generator has below y 0 is put beneath as it is read
-//                    (world::put_beneath).
+//                    what it has is taken as it lies, and where the world has a generator, what that has below y 0 is put
+//                    beneath as it is read (world::put_beneath). An overworld that noise made has none here: nothing is.
 //   light            the layers that were saved, queued as vanilla queues them when it loads the
 //                    chunk; a chunk saved lit is not lit again.
 //   block entities   a chest (of wood or copper), a barrel, a furnace, a smoker or a blast furnace

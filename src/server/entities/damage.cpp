@@ -1523,7 +1523,7 @@ Game::Player::CombatEntry Game::combat_entry(u32 row, const DamageSource& source
         const u32 who = slot == entity::kNoEntity ? kNone : ents_.by_slot(slot);
         return who == kNone ? 0 : ents_.handle(who);
     };
-    // FallLocation.getCurrentFallLocation: what it last climbed, or else the water it is in.
+    // FellFromLocation.getCurrentFellFromLocation: what it last climbed, or else the water it is in.
     // (Of a mob what it climbed is not known: it is in the water, or nowhere to speak of.)
     const phys::Body& body = movers_[ents_.slot[row]].body;
     const u8 climbed = row < players_.size() ? players_[row].climbed : u8{0};

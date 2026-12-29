@@ -2463,7 +2463,7 @@ struct ClientInformation {
     bool text_filtering;
     bool allows_listing;
     u32 particle_status;
-    // ChatVisiblity.BY_ID (ByIdMap, WRAP): an id that is none of the three wraps around.
+    // ChatVisiblity.STREAM_CODEC (ByIdMap, WRAP): an id that is none of the three wraps around.
     static constexpr u8 kChatFull = 0, kChatSystem = 1, kChatHidden = 2;
     static u8 visibility(u32 id) { return static_cast<u8>(((static_cast<i32>(id) % 3) + 3) % 3); }
     static ClientInformation decode(Reader& r) {
@@ -2542,7 +2542,7 @@ struct UseItemOn {  // hand, BlockHitResult, sequence
         u.hand = hand == 1 ? 1 : 0;  // ByIdMap ... OutOfBoundsStrategy.ZERO
         u.pos = unpack_block_pos(r.be64());
         const i32 dir = static_cast<i32>(r.varint());
-        u.direction = static_cast<u32>(((dir % 6) + 6) % 6);  // Direction.BY_ID wraps
+        u.direction = static_cast<u32>(((dir % 6) + 6) % 6);  // Direction.STREAM_CODEC wraps
         u.cursor_x = r.f32();
         u.cursor_y = r.f32();
         u.cursor_z = r.f32();

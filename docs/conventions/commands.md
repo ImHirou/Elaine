@@ -65,7 +65,7 @@ than that.
 
 **What a node suggests from a list the game has** - who is banned, who is no operator yet - is `<targets:profile=@banned>`: the word behind
 the '@' is what `Game::ask_server` is asked by (`Registry::Asked::list`; `Game::Gate::suggest`), and each text is held against what is typed
-as `SharedSuggestionProvider.suggest` does - or, of a list written `=@@scheduled`, as `suggestResource` does: which of the two is the jar's to say.
+as `SuggestionContext.suggest` does - or, of a list written `=@@scheduled`, as `suggestResource` does: which of the two is the jar's to say.
 A fixed list (`<rate:float(1,10000)=20>`) goes to the client with the tree, which offers it by itself (`SuggestLiteralString`). **What a client is told
 of a node** is `Registry::encode_tree`'s: the argument's type by its number in `minecraft:command_argument_type`, what that type says of itself
 (`SerializableArgumentTypes`: the `TYPE` of each class), and who completes it by a number of `minecraft:command_suggestion_type` - a new `cmd::Type` gets its

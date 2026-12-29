@@ -862,7 +862,7 @@ TEST_F(Provided, WhatIsAskedIsPaidByWhatItGoesThrough) {
     EXPECT_TRUE(place.over && place.left == 0);
 }
 
-// WorldGenerationContext.of: a height is counted from what the generator fills, whether a place is in the world by the level.
+// VerticalAnchor.Context.from: a height is counted from what the generator fills, whether a place is in the world by the level.
 TEST_F(Provided, HeightsAreTheGenerators) {
     const auto asks = [](const std::string& name, const std::string& predicate) {
         return transform(name, R"({"type":"rule_based","rules":[{"if_true":)" + predicate + R"(,"then":{"id":"clay"}}]})");

@@ -46,7 +46,7 @@ ai::Path* const kOtherPath = reinterpret_cast<ai::Path*>(static_cast<uintptr_t>(
 
 // ---------------------------------------------------------------------------- Swim
 
-// "body.isInFluidDeeperThan(body.getFluidJumpThreshold(), fluid) || body.isInLava()" - canStillUse is the same.
+// "body.isFluidDeepEnoughToSwim(fluid) || body.isInLava()" - canStillUse is the same.
 bool Behaviors::swim_can_start(T& t, const Row&, void*) {
     const phys::Body& body = t.g.movers_[t.slot].body;
     return body.water_height > t.jump_threshold() || t.self.in_lava;

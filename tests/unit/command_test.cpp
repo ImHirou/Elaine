@@ -259,7 +259,7 @@ TEST(CommandParse, ALineGoesOnWhereItsNodeRedirects) {
     node(kArgument | kRedirect, {});
     EXPECT_EQ(rd.varint(), 2u);  // ...to "execute"
     EXPECT_EQ(rd.str(99), "dimension");
-    EXPECT_EQ(rd.varint(), argument::kDimension);  // (no properties: DimensionArgument is a SingletonArgumentInfo)
+    EXPECT_EQ(rd.varint(), argument::kDimension);  // (no properties: DimensionArgument is SerializableArgument.ContextFree)
     EXPECT_EQ(rd.varint(), 0u);                    // the root's index
     EXPECT_TRUE(rd.done());
 }

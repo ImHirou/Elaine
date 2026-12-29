@@ -13,7 +13,7 @@
 namespace server::transport {
 
 inline constexpr u32 kCarries = 16;        // TRANSPORTED_ITEM_MAX_STACK_SIZE
-inline constexpr u32 kContainerMost = 99;  // Container.MAX_STACK_SIZE
+inline constexpr u32 kContainerMost = 99;  // Container.getMaxStackSize
 
 // matchesGettingItemsRequirement: "!container.isEmpty()"
 template <class Slot>

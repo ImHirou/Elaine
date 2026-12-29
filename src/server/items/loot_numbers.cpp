@@ -661,7 +661,7 @@ bool read_level_shape(LootReading& r, nbt::Tag in, std::string_view key, LevelVa
 
 float LevelValue::at(i32 level) const {
     switch (kind) {
-        case kClamped: {  // Mth.clamp: "value < min ? min : Math.min(value, max)"
+        case kClamped: {  // Math.clamp: the codec refuses a max that is not more than min
             const float v = terms[0].at(level);
             return v < a ? a : java_min(v, b);
         }

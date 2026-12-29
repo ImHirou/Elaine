@@ -106,8 +106,8 @@ TEST(VillagerBrain, TheDayOfAVillager) {
 
 // Brain.availableBehaviorsByPriority: within one priority the activities are walked as a HashMap of sixteen buckets has them, and
 // of two that share a bucket the one that was added later is first, for computeIfAbsent puts it ahead of what is there. (The list
-// is what java.util.HashMap itself prints of the ten names, put in as Villager.getActivities adds them.) At night one asks for a
-// bed to go to, or for a place in the village, before it asks for what lies about.
+// is what java.util.HashMap itself prints of the ten names, put in as Villager.BRAIN_PROVIDER lists them.) At night one asks for
+// a bed to go to, or for a place in the village, before it asks for what lies about.
 TEST(VillagerBrain, AsksRestBeforeCore) {
     constexpr std::string_view kAsJava[] = {"play", "rest", "core", "hide", "meet", "pre_raid", "idle", "work", "raid", "panic"};
     for (const u32 brain : {kGrown, kFarmer, kYoung}) {

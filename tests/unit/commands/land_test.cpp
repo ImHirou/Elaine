@@ -480,7 +480,7 @@ TEST(Placed, ATemplateComesOutOfTheTablesWhole) {
 }
 
 TEST(Placed, AStructureStandsOnTheLayersOfAFlatWorld) {
-    // "FlatLevelSource.getBaseHeight": over bedrock, two of dirt and grass, from -64 up: -60.
+    // ChunkGenerator.getFirstFreeHeight of FlatLevelSource.getBaseColumn: over bedrock, two of dirt and grass, from -64 up: -60.
     const worldgen::NoiseWorld world(20261226);
     const u16 layers[] = {static_cast<u16>(blk::kBedrock), static_cast<u16>(blk::kDirt), static_cast<u16>(blk::kDirt),
                           static_cast<u16>(blk::kGrassBlock)};

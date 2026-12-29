@@ -13,7 +13,7 @@
 //
 // The line, how its holder stands with it, and the hook's flight between two updates are the client's own, by whose the hook is
 // - which its add_entity says -, whom it is in, and whether something bites (entity data 8 and 9). Its client runs the same tick,
-// with the same random source where that shows: syncronizedRandom is seeded anew every tick, from the hook's UUID and the
+// with the same random source where that shows: synchronizedRandom is seeded anew every tick, from the hook's UUID and the
 // level's game time, so that a hook that is pulled under goes as deep on both sides.
 //
 // Whom it is in it pulls on both sides as well: here all that is not steered by a client gets its velocity (canSimulateMovement;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Carts. Ports of (26.3):
+// Carts. Ports of:
 //   AbstractMinecart (tick, push, pushOtherMinecart, getMotionDirection, what it saves), OldMinecartBehavior (its run is
 //   phys/minecart.cpp's; pushAndPickupEntities is here), Minecart, AbstractMinecartContainer, MinecartChest, MinecartHopper,
-//   MinecartFurnace, MinecartTNT, MinecartCommandBlock, MinecartSpawner, MinecartItem.useOn, MinecartDispenseItemBehavior.
+//   MinecartFurnace, MinecartTNT, MinecartCommandBlock, MinecartSpawner, MinecartItem.useOn, PlaceMinecartDispenseBehavior.
 //
 // The order of a tick is AbstractMinecart.tick's: what it shows of a hit counts down; under the world it is gone; it runs along
 // its rail or falls (phys::cart_run) - and is told what it came down on; an activator rail does what it does to its kind; what

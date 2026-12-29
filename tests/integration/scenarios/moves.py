@@ -201,8 +201,8 @@ def moves_out_of_what_was_set_where_it_stands(srv: Server):
 
 @test(gamemode="survival")
 def moves_wrongly_and_its_fall_is_over_there(srv: Server):
-    """"teleport(startX, startY, startZ, ...); player.doCheckFallDamage(..., isOnGround)": who falls and says that it stands behind the
-    wall has come down where it is; who does not say so falls on, as deep as before."""
+    """"player.updateFallDistanceAndCheckFallDamageForClientControlledEntity(.., isOnGround)": who falls and says that it is
+    behind the wall has come down where it is; who does not say so falls on, as deep as before."""
     a, b = _moves_start(srv, "Bob")
     _moves_blocks(srv, *(((12, y, 8), "stone") for y in range(-60, -50)))
     for ground, health in ((1, 17.0), (0, 20.0)):

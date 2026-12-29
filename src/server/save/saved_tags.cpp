@@ -125,37 +125,17 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
     if (const nbt::Tag lock = tag.get("lock"); !shelf && !pot && lock.type == nbt::kCompound) {
         // A field of the predicate that is wrong is left out, and the rest is the lock: vanilla
         // goes on with what the failed decode left it (an optional field, absent).
-        base::ByteBuf fields;
-        nbt::Writer fw(fields);
-        fw.root(nbt::kCompound);
-        for (const std::string_view field : {"items", "count", "components", "predicates"}) {
-            const nbt::Tag f = lock.get(field);
-            if (!f) continue;
-            base::ByteBuf one;
-            nbt::Writer ow(one);
-            ow.root(nbt::kCompound);
-            ow.put_raw(field, f.type, f.bytes());
-            ow.end_compound();
-            nbt::Doc alone;
-            alone.parse({one.data, one.len}, nbt::Form::kNameless, nbt::kTrusted);
-            value.clear();
-            const item::Verdict v = item::tag_component(item::component::kLock, alone.root(), value);
-            if (v == item::Verdict::kUnsupported) {
-                why = "Locks that test components";
-                return false;
-            }
-            if (v == item::Verdict::kOk) fw.put_raw(field, f.type, f.bytes());
-        }
-        fw.end_compound();
-        nbt::Doc kept;
-        kept.parse({fields.data, fields.len}, nbt::Form::kNameless, nbt::kTrusted);
         value.clear();
-        if (item::tag_component(item::component::kLock, kept.root(), value) == item::Verdict::kOk)
-            entry("lock", {value.data, value.len});
+        const item::Verdict v = item::tag_component(item::component::kLock, lock, value, true);
+        if (v == item::Verdict::kUnsupported) {
+            why = "Locks that test components";
+            return false;
+        }
+        if (v == item::Verdict::kOk) entry("lock", {value.data, value.len});
     }
     if (const nbt::Tag name = tag.get("CustomName"); !shelf && !pot && name) {
         value.clear();
-        const text::Result v = text::transcode(name, value);
+        const text::Result v = text::transcode(name, value, true);
         if (v == text::Result::kUnsupported) {
             why = "Names with parts of a text this server does not read";
             return false;
@@ -461,7 +441,7 @@ bool read_sign_tag(nbt::Tag tag, SignTag& out, std::string& why) {
     for (u32 side = 0; side < 2; ++side) {
         const nbt::Tag text = tag.get(side == 0 ? "front_text" : "back_text");
         if (!text) continue;
-        const item::Verdict v = item::value_from_nbt(item::component::kSignTextFront, text, out.text[side]);
+        const item::Verdict v = item::value_from_nbt(item::component::kSignTextFront, text, out.text[side], true);
         if (v == item::Verdict::kUnsupported) {
             why = "Signs with parts of a text this server does not read";
             return false;

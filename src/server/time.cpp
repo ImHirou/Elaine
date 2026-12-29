@@ -6,7 +6,7 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names what it follows:
 //   MinecraftServer (tickChildren, forceGameTimeSynchronization), ServerClockManager (tick,
 //   modifyClock, createFullSyncPacket, commandTimeMarkersForClock), PlayerList.sendLevelInfo,
-//   Level.updateSkyBrightness, ServerCommandSuggestionsProvider, TimeCommand (suggestTimeMarkers,
+//   Level.updateSkyBrightness, ServerCommandSuggestionsProvider, TimeCommand (suggestTimeMarker,
 //   suggestTimelines), ServerTickRateManager. The clocks themselves are server/clock.*, the
 //   tick rate's state is server/tick_rate.hpp.
 //
@@ -297,15 +297,15 @@ void Game::answer_suggestions() {
     suggestion_requests_.clear();
 }
 
-// What the arguments marked minecraft:ask_server offer. TimeCommand.suggestTimeMarkers: the
+// What the arguments marked minecraft:ask_server offer. TimeCommand.suggestTimeMarker: the
 // time markers of the clock the line is about that are meant for commands; suggestTimelines:
 // the timelines that run on it.
 //
 // AttributeCommand: the modifiers of the attribute the line names, of the entity it names -
-// "suggestResource(getAttributeModifiers(getEntity(c, "target"), getAttribute(c, "attribute")))",
-// where getAttributeInstance makes the instance that is asked about: a line that was only typed
+// "suggestResource(getAttributeModifierSuggestions(getSuggestedEntities(server, context, "target"), attribute))",
+// where AttributeMap.getInstance makes the instance that is asked about: a line that was only typed
 // leaves the entity with that attribute. An entity that is none, or has no such attribute,
-// throws there, and nothing is suggested.
+// has nothing to add, and nothing is suggested.
 void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
     const AskContext& who = *static_cast<const AskContext*>(ctx);
     if (asked.type == cmd::Type::kStopwatch || !asked.list.empty()) {
@@ -321,7 +321,7 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         return;
     }
     if (asked.type == cmd::Type::kStructure) {
-        // SharedSuggestionProvider.suggestRegistryElements, of everything (ElementSuggestionType.ALL):
+        // SuggestionContext.suggestRegistryElements, of everything (ElementSuggestionType.ALL):
         // the tags behind a '#' - all of them for nothing typed, else what is typed behind its own
         // '#' - then the structures.
         if (asked.typed.empty() || asked.typed[0] == '#')
@@ -344,8 +344,8 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         return;
     }
     if (asked.type == cmd::Type::kCriterion) {
-        // AdvancementCommands: "SharedSuggestionProvider.suggest(ResourceKeyArgument.getAdvancement(c, "advancement").value()
-        // .criteria().keySet(), p)" - which throws for one that there is not: nothing is suggested.
+        // AdvancementCommands: "SuggestionContext.suggest(ResourceArgument.getAdvancement(context, "advancement").value()
+        // .criteria().keySet(), builder)" - which throws for one that there is not: nothing is suggested.
         for (const cmd::Parsed::Step& s : asked.steps) {
             const u32 a =
                 s.has_value && s.value.type == cmd::Type::kAdvancement ? advancement::find(s.value.text) : advancement::kNone;
@@ -372,12 +372,12 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         asked.type == cmd::Type::kTemplate)
         return Land::suggest(asked, static_cast<const AskContext*>(ctx)->game->shared_.templates(), out);
     if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
-    if (asked.type == cmd::Type::kTeam) {  // SharedSuggestionProvider.getAllTeams
+    if (asked.type == cmd::Type::kTeam) {  // SuggestionContext.allTeams
         const TeamView& teams = *static_cast<const AskContext*>(ctx)->game->teams_.view;
         for (usize t = 1; t < teams.teams.size(); ++t) out.push_back(teams.teams[t].name);
         return;
     }
-    if (asked.type == cmd::Type::kRecipe) {  // RecipeCommand.LEARNABLE_RECIPE: "!r.isSpecial()"
+    if (asked.type == cmd::Type::kRecipe) {  // RecipeCommand.SUGGEST_LEARNABLE_RECIPE: "!r.isSpecial()"
         for (const RecipeNumber recipe : learnable_recipes())
             if (const std::string_view id = recipe_id(recipe); cmd::suggests_resource(asked.typed, id)) out.emplace_back(id);
         return;
@@ -402,7 +402,7 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         });
         return;
     }
-    // TimeCommand.getDefaultClock: the source's dimension's - this game's.
+    // TimeCommand.ClockGetter.getClockForSuggestions: the source's dimension's - this game's.
     u32 clock = default_clock(static_cast<const AskContext*>(ctx)->game->dim_.type);
     for (const cmd::Parsed::Step& s : asked.steps)
         if (s.has_value && s.value.type == cmd::Type::kClock) clock = static_cast<u32>(s.value.integer);

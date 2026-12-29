@@ -85,7 +85,7 @@ bool text_of(nbt::Tag entry, std::vector<u8>& out) {
     out.clear();
     if (!entry) return true;
     base::ByteBuf value;
-    const text::Result r = text::transcode(entry, value);
+    const text::Result r = text::transcode(entry, value, true);
     if (r == text::Result::kUnsupported) return false;
     if (r == text::Result::kOk) out.assign(value.data, value.data + value.len);
     return true;

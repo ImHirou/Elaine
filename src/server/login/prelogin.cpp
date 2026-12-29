@@ -480,7 +480,7 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
         if (!rd.done()) return malformed();
         if (info.view_distance >= 2) pre.view_distance = static_cast<u8>(info.view_distance);
         pre.skin_parts = info.skin_parts;
-        pre.main_hand = info.main_hand == 1 ? 1 : 0;  // HumanoidArm.BY_ID: anything unknown is LEFT
+        pre.main_hand = info.main_hand == 1 ? 1 : 0;  // HumanoidArm.STREAM_CODEC: anything unknown is LEFT
         pre.chat_visibility = sb::ClientInformation::visibility(info.chat_visibility);
     } else if (id == sbid::kSelectKnownPacks) {
         // We send registry entries by name only, which is valid only if the client has the

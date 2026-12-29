@@ -28,7 +28,7 @@ void Game::tick_phantom_spawner(bool enemies) {
         if (sky && (at.y < sea_level_ || !sees_sky(at))) continue;
         // "difficulty.isHarderThan(random.nextFloat() * 3.0f)"
         if (!(effective_difficulty(at) > random_float() * 3.0f)) continue;
-        // "random.nextInt(Mth.clamp(<the statistic>, 1, Integer.MAX_VALUE)) >= 72000": the longer, the likelier.
+        // "random.nextInt(Math.clamp(<the statistic>, 1, Integer.MAX_VALUE)) >= 72000": the longer, the likelier.
         const i32 awake = players_[pi].records.stats.get(stat::gen::kTimeSinceRest);
         if (random_int(static_cast<u32>(std::max(awake, 1))) < kSleepless) continue;
         BlockPos place = at;

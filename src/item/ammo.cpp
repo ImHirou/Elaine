@@ -187,7 +187,7 @@ ChargingSounds crossbow_charging_sounds(const ItemStack& crossbow) {
 }
 
 i32 trident_loyalty(const ItemStack& trident) {
-    // "(byte) Mth.clamp(Math.max(0, modifiedAcceleration.intValue()), 0, 127)"
+    // "(byte) Math.clamp(Math.max(0, modifiedAcceleration.intValue()), 0, 127)"
     return std::clamp(static_cast<i32>(add(combat::kTridentReturns, combat::kTridentReturnsCount, trident, 0.0f)), 0, 127);
 }
 

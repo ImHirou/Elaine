@@ -44,7 +44,7 @@ void dragon_fly(Motion& m, float& yaw, DragonBody& d, const double target[3], fl
     double ydd = target[1] - m.pos[1];
     const double dist_to_target = xdd * xdd + ydd * ydd + zdd * zdd;
     const double horizontal = std::sqrt(xdd * xdd + zdd * zdd);
-    if (horizontal > 0.0) {  // "ydd = Mth.clamp(ydd / horizontalDist, -max, max)"
+    if (horizontal > 0.0) {  // "ydd = Math.clamp(ydd / horizontalDist, -max, max)"
         const double most = static_cast<double>(fly_speed), least = static_cast<double>(-fly_speed);
         ydd = ydd / horizontal;
         ydd = ydd < least ? least : std::min(ydd, most);

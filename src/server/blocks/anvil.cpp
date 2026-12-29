@@ -93,7 +93,7 @@ u32 enchantments_type(const ItemStack& s) {
     return s.item() == gen::item::kEnchantedBook ? comp::kStoredEnchantments : comp::kEnchantments;
 }
 
-// DataComponentHolder.set / remove on a stack: its patch with the component set, or as the item has it.
+// ItemStack.set / remove: its patch with the component set, or as the item has it.
 void set_component(ItemStack& s, u32 type, std::span<const u8> value) {
     item::PatchBuilder patch(s.patch());
     patch.set(type, value);

@@ -401,7 +401,7 @@ bool Game::find_free_position(const double centre[3], const double reach[3], con
                     free &= !(mid[0] > g.min[0] && mid[0] < g.max[0] && mid[1] > g.min[1] && mid[1] < g.max[1] &&
                               mid[2] > g.min[2] && mid[2] < g.max[2]);
                 if (!free) continue;
-                double at[3], d2 = 0;  // "Mth.clamp(point, min, max)" on each axis
+                double at[3], d2 = 0;  // "Math.clamp(point, min, max)" on each axis
                 for (u32 a = 0; a < 3; ++a) {
                     at[a] = std::clamp(centre[a], cell_lo[a], cell_hi[a]);
                     d2 += (at[a] - centre[a]) * (at[a] - centre[a]);
@@ -770,7 +770,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // (Asked of who looks up or down alone: to anybody else it says nothing.)
     if (std::bit_cast<u32>(ents_.pitch[row]) != 0 && UNLIKELY(mind ? sleeping(row) : ents_.sleeping(row)))
         ents_.pitch[row] = 0.0f;
-    // LivingEntity.aiStep, of its first tick: removeFrost asks for the speed, and an attribute
+    // LivingEntity.aiStep, of its first tick: updateFrozenEffectMovementSpeedPenalty asks for the speed, and an attribute
     // that is asked for is there from then on - told to whom it is told, and saved.
     if (UNLIKELY(first_tick))
         change_attribute(row, entity::attr::kMovementSpeed,

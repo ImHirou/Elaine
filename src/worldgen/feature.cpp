@@ -105,7 +105,7 @@ bool test(Region& region, const ft::Predicate& p, Pos at) {
         case ft::PredicateOp::kUnobstructed:  // "level.isUnobstructed(null, Shapes.block().move(pos))"
             return region.unobstructed(at.x, at.y, at.z);
         case ft::PredicateOp::kHeightRange: {
-            // HeightRangePredicate: its anchors in the world it is asked in (WorldGenerationContext.of).
+            // HeightRangePredicate: its anchors in the world it is asked in (VerticalAnchor.Context.from).
             const settings::Preset& preset = region.anchors();
             return at.y >= resolve(static_cast<ft::Anchor>(p.to[0]), static_cast<i32>(p.a), preset) &&
                    at.y <= resolve(static_cast<ft::Anchor>(p.to[1]), static_cast<i32>(p.b), preset);

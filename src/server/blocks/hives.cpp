@@ -168,14 +168,15 @@ void Game::hive_freed(u32 gadget) {
 
 // ---------------------------------------------------------------------------- what it keeps
 
-// BeehiveBlockEntity.loadAdditional: its bees ("input.read("bees", LIST_CODEC).orElse(List.of())": a list that does
-// not read is none) and the flower it knows. False: nothing of what the tag says is this server's to refuse - the
+// BeehiveBlockEntity.loadAdditional: its bees ("input.read("bees", LIST_CODEC).orElse(List.of())": those that can
+// be read) and the flower it knows. False: nothing of what the tag says is this server's to refuse - the
 // reading is as lenient as vanilla's.
 bool Game::read_hive_tag(nbt::Tag tag, Hive& out) {
     out.bees.clear();
     out.has_flower = false;
     base::ByteBuf wire;
-    if (const nbt::Tag bees = tag.get("bees"); bees && item::value_from_nbt(comp::kBees, bees, wire) == item::Verdict::kOk &&
+    if (const nbt::Tag bees = tag.get("bees"); bees &&
+                                               item::value_from_nbt(comp::kBees, bees, wire, true) == item::Verdict::kOk &&
                                                !bees_from_wire({wire.data, wire.len}, out.bees))
         out.bees.clear();
     out.has_flower = three_ints(tag.get("flower_pos"), out.flower);
@@ -554,7 +555,7 @@ bool Game::hive_gives_honey(BlockPos pos) {
     return true;
 }
 
-// ShearsDispenseItemBehavior.tryShearBeehive: a hive full of honey is shorn by a dispenser - heard, its combs out of it, and its
+// ShearDispenseBehavior.tryShearBeehive: a hive full of honey is shorn by a dispenser - heard, its combs out of it, and its
 // bees, whatever smoke there is. False: it is none, or not full.
 bool Game::shear_hive(BlockPos pos, const ItemStack& tool) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
