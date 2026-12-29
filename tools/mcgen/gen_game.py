@@ -1861,7 +1861,8 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
             provider = tr["block_state_provider"]
             if provider.get("type") != "minecraft:rule_based" or set(provider) != {"type", "rules"}:
                 die(f"{where}: its provider is not rules alone")
-            if not isinstance(tr["sound"], str):
+            heard = tr.get("sound")     # (Optional: of one that says none nothing is heard, kNoSound)
+            if heard is not None and not isinstance(heard, str):
                 die(f"{where}: a sound that is no registered event")
             start = len(rules)
             for rule in provider["rules"]:
@@ -1912,8 +1913,8 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
             damage = tr.get("item_damage_per_use", 0)
             if not isinstance(damage, int) or not 0 <= damage <= 255:
                 die(f"{where}: item_damage_per_use {damage}")
-            transforms.append((start, len(rules) - start, sound(tr["sound"]), particles[tr.get("particle", "none")],
-                               sum(1 << faces.index(f) for f in tr.get("disallowed_faces", [])), flags, tr["sound"], damage, loot))
+            transforms.append((start, len(rules) - start, 0xFFFF if heard is None else sound(heard), particles[tr.get("particle", "none")],
+                               sum(1 << faces.index(f) for f in tr.get("disallowed_faces", [])), flags, heard or "minecraft:nothing", damage, loot))
         transformer_first.append(len(transforms))
     if any(v >= 1 << 16 for tr in transforms for v in tr[:4]) or len(transforms) > 255:
         die("the block transforms do not fit their table")

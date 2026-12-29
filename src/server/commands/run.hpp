@@ -210,10 +210,8 @@ struct Game::Run {
         Run& run_;
         std::vector<Begun>* const before_;
     };
-    // ServerLevel.getHeight, of a column whose chunk is here (Game::Here::surface asks it too). `kind`: of cmd::kHeightmaps.
-    static i32 height(const Game& g, const world::Chunk& c, u32 kind, i32 x, i32 z);
 
-    // The heightmap of a chunk that is in the world (Heightmap.Types: conditions.cpp has their numbers). Asked by a data pack's providers too (Game::Here).
+    // ServerLevel.getHeight, of a column whose chunk is here (Game::Here::surface asks it too). `kind`: of cmd::kHeightmaps.
     static i32 height(const Game& g, const world::Chunk& c, u32 kind, i32 x, i32 z);
 
   private:

@@ -692,8 +692,8 @@ void Game::blow_raid_horn(const Raid& r, BlockPos at) {
 // - as in vanilla the wave goes on to its next type then.
 u32 Game::make_raider(u32 type, double x, double y, double z) {
     if (!can_spawn(type) || ents_.full()) return kNone;
-    // (LivingEntity's constructor: "setYRot(random.nextFloat() * 6.2831855f)" - degrees, and so hardly a turn.)
-    return summon(type, x, y, z, random_float() * 6.2831855f);
+    // (LivingEntity's constructor: "setYRot(random.nextFloat() * 360.0f)".)
+    return summon(type, x, y, z, random_float() * 360.0f);
 }
 
 // joinRaid(.., exists = false): it is of the raid before it is finished, for its class asks (a vindicator has no axe of its own).

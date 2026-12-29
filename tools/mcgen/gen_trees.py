@@ -208,6 +208,10 @@ class TreeTables:
         elif kind == "poplar_trunk_placer":
             self.need(kind, value, base | {"trunk_height_above_branches", "branch_amount"})
             a, b = self.int_provider(value["trunk_height_above_branches"]), self.int_provider(value["branch_amount"])
+        elif kind == "straight_trunk_placer":
+            self.need(kind, value, base, {"trunk_width"})
+            if "trunk_width" in value:
+                a, b = self.int_provider(value["trunk_width"]), 1
         else:
             self.need(kind, value, base)
         return self.trunks.run([(TRUNKS[kind], int(value["base_height"]), int(value["height_rand_a"]), int(value["height_rand_b"]),
@@ -427,6 +431,7 @@ def emit_trees(t, out: list[str]) -> None:
 
 enum class TrunkType : u8 { """ + ", ".join(dict.fromkeys(TRUNKS.values())) + """ };
 // TrunkPlacer: the height is base + nextInt(rand_a + 1) + nextInt(rand_b + 1); the rest is its type's.
+//   kStraight           b whether a trunk_width is said, a which (kInts); else it is one
 //   kBending            a min_height_for_leaves, b bend_length (kInts)
 //   kUpwardsBranching   a extra_branch_steps, b extra_branch_length (kInts), set can_grow_through, f the chance of a branch a log
 //   kCherry             a branch_count, b branch_horizontal_length, c the first branch's start from the top, d the second's,

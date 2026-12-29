@@ -81,9 +81,7 @@ cmd::Source Game::Run::followed(cmd::Source source) const {
 // "function.instantiate(null, dispatcher)": of a macro "source.sendFailure(exception.messageComponent())", and the next.
 KeptLines::Body Game::Run::traced(u32 i, const cmd::Source& source, Write& write) {
     Text why;
-    std::string thrown;
-    KeptLines::Body body = lines.function(called_[i], {}, why, thrown);
-    if (UNLIKELY(!thrown.empty())) return broke(thrown), KeptLines::Body();
+    KeptLines::Body body = lines.function(called_[i], {}, why);
     if (!body) return g.command_failure(source, why), KeptLines::Body();
     write.says->function = ++write.says->functions == 1 ? body : KeptLines::Body();
     return body;
