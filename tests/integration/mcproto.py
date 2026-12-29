@@ -3263,11 +3263,12 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             # ParticleTypes.STREAM_CODEC, a list of: the type, then its options - of the types an
             # effect shows, the coloured swirl alone has any (ColorParticleOption: an int, ARGB).
             # (An area effect cloud shows one: that swirl as well, unless a tag says another - or a dragon's breath, whose option is
-            # a float: PowerParticleOption.)
+            # a float: PowerParticleOption. What a tag says may be any: those are read as in level_particles.)
             value = []
             for _ in range(1 if ser == SERIALIZER["kParticle"] else r.varint()):
                 kind = r.varint()
-                value.append((kind, r.u32() if kind == EFFECT["kColouredParticle"] else r.f32() if kind == PARTICLE["kDragonBreath"] else None))
+                read = PARTICLE_OPTIONS.get(PARTICLE_NAMES[kind], lambda r: None)
+                value.append((kind, r.u32() if kind == EFFECT["kColouredParticle"] else r.f32() if kind == PARTICLE["kDragonBreath"] else read(r)))
         else:
             raise AssertionError(f"entity data of serializer {ser} is not known to the test client")
         assert index not in out, f"entity data {index} twice in one packet"
