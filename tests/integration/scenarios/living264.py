@@ -25,7 +25,7 @@ def test_living264_the_effect_freezing_freezes(srv: Server):
     begins = [s for s in a.heard[mark:] if s[0] == mc.SOUND["kEventMobEffectFreezing"]]
     assert len(begins) == 3, a.heard[mark:]
     skeleton = _mob(a, "kSkeleton", f"summon skeleton {x} {y} {z + 5} {{NoAI:1b,Tags:[dead]}}")
-    assert said_one(a, "effect give @e[tag=dead] freezing 1000")["translate"].startswith("commands.effect.give.failed")
+    assert said_one(a, "effect give @e[tag=dead] freezing 1000")["extra"][0]["translate"].startswith("commands.effect.give.failed")
 
     step_game(a, 50)
     assert cow.data[frost] == (INT, 50), cow.data.get(frost)
