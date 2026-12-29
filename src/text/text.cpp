@@ -170,10 +170,12 @@ void Text::encode(base::ByteBuf& out) const {
 struct Spoken {
     static constexpr usize kLetters = 1'048'576;
     static constexpr u32 kPieces = 65'536;
+    // Ours: a text of "" says nothing and is no piece, so that vanilla goes through as many of those as there are.
+    static constexpr u32 kLookedAt = 4 * kPieces;
 
     std::string& out;
     usize letters = kLetters;
-    u32 pieces = kPieces;
+    u32 pieces = kPieces, looked_at = 0;
 
     // False: that was it.
     bool put(std::string_view s) {
@@ -229,6 +231,7 @@ bool say_format(Spoken& said, std::string_view fmt, usize args, F&& arg) {
 // Component.getString of a component that is a tag: the text, a translation's English with its
 // arguments, and the children. False: that was it.
 bool say_tag(nbt::Tag t, Spoken& said) {
+    if (++said.looked_at > Spoken::kLookedAt) return false;
     if (t.type == nbt::kString) return t.str().empty() || said.put(t.str());
     if (t.type != nbt::kCompound) return true;
     // (PlainTextContents.create: of "" it is EMPTY, which says nothing.)

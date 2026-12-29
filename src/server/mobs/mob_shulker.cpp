@@ -323,6 +323,18 @@ bool Game::shulker_teleport(u32 row) {
 // ...) of everything but a shulker, what goes through walls and whom it rides with). True: it is not as far open as it shows -
 // the next tick has more to do.
 bool Game::shulker_step(u32 slot, u32 row, ai::Mind& m) {
+    const bool more = shulker_peeks(slot, row, m);
+    // ...and, last of it, "if (getAttachFace() == Direction.DOWN) { ...; if (state.is(Blocks.BRITTLE_ICE))
+    // state.getBlock().stepOn(level(), pos, state, this); }": it stands on that with every tick, though it takes no step.
+    if ((row = ents_.by_slot(slot)) == kNone || ents_.attach(row) != world::kDown) return more;
+    const BlockPos below{floor_int(ents_.x[row]), floor_int(ents_.y[row]) - 1, floor_int(ents_.z[row])};
+    if (const world::BlockState on = world_.block(below.x, below.y, below.z);
+        UNLIKELY(world::block_of(on) == world::block_of(static_cast<world::BlockState>(gen::block::kBrittleIce))))
+        brittle_ice_stepped_on(row, below, on);
+    return more;
+}
+
+bool Game::shulker_peeks(u32 slot, u32 row, ai::Mind& m) {
     const BlockPos at{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
     if (LIKELY(!is_passenger(row)) && !shulker_can_stay(row, at, ents_.attach(row))) {
         // findNewAttachment
@@ -641,7 +653,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
     // ProjectileUtil.getHitResultOnMoveVector: the way is cut short at a block, and an entity in what is left counts.
     const double from[3] = {m.pos[0], m.pos[1], m.pos[2]};
     const double to[3] = {from[0] + m.vel[0], from[1] + m.vel[1], from[2] + m.vel[2]};
-    const world::ClipHit block = world::clip_to_border(world_, from, to);
+    const world::ClipHit block = world::clip_to_border(world_, from, to, movers_[slot].body.fall_distance > 2.5);
     const double end[3] = {block.hit ? block.at[0] : to[0], block.hit ? block.at[1] : to[1], block.hit ? block.at[2] : to[2]};
     double at[3];
     const u32 met = shot_meets(slot, row, from, end, m.vel, owner, at);

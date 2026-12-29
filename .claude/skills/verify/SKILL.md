@@ -61,6 +61,11 @@ timings go wrong, scenarios fail that would not have).
   server that ticks by the clock, a hundred times a second: what fails there too is not about the ticks.
 - A file of the game (one that includes `server/game.hpp`) compiles with a precompiled header (`MC_PCH`, on by default), which
   saves it five seconds; an edit of a header under `game.hpp` rebuilds that first, then every such file, some three hundred.
+- Files of the game are compiled up to six at a time (`MC_UNITY`, `cmake/unity_groups.py`: those whose own names do not meet), which took
+  the server's compile from nothing from 413 s to 267 (2026-12-29, four cores). An edit recompiles its group. The groups are made when
+  a build directory is configured: if a file fails with a name "redefined" or "ambiguous" that is another file's, run
+  `cmake --preset <preset>` again; `-DMC_UNITY=OFF` compiles each by itself.
+- What LTO keeps between links (`build/<preset>/lto-cache`) is held to `MC_LTO_CACHE_ENTRIES` a binary; the directory may be deleted.
 - `mcgen.py generate` rewrites only tables whose content changed; what includes them is recompiled. It takes
   7 s (it was 86: every `javap` answer is kept under `.cache/mc/<version>/javap/`, and so is what `pseudo` and
   `javap` are asked by hand - the second reading of a class costs nothing).

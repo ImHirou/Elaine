@@ -154,9 +154,9 @@ void CubeCode::made(Game& g, ai::Mind& m) {
     const u32 row = g.ents_.by_slot(m.slot);
     g.ents_.make_cold(row);  // (its size is its own: ClassHooks::size)
     // CubeMobMoveControl's constructor: "yRot = 180.0f * cubeMob.getYRot() / 3.1415927f", of what LivingEntity's has just turned
-    // it to, "random.nextFloat() * 6.2831855f": some way or other, all round. It turns there for as long as no goal says another:
+    // it to, "random.nextFloat() * 360.0f": some way or other, all round. It turns there for as long as no goal says another:
     // what is made in the air - a part of one that died - goes that way until it comes down.
-    own<CubeOwn>(m, mobs::kClassAbstractCubeMob).yaw = 180.0f * (g.random_float() * 6.2831855f) / 3.1415927f;
+    own<CubeOwn>(m, mobs::kClassAbstractCubeMob).yaw = 180.0f * (g.random_float() * 360.0f) / 3.1415927f;
     set_size(g, row, kMinSize, true);
 }
 

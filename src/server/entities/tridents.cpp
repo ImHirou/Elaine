@@ -147,7 +147,7 @@ const ItemStack& Game::weapon_of(u32 row) const {
     const u32 slot = ents_.slot[row];
     if (!is_shot(slot)) return kNothing;
     const u32 kind = shots_[slot].kind;
-    if (kind == kShotTrident || kind == kShotSnowball) return ents_.item[row];
+    if (kind == kShotTrident || kind == kShotSnowball || kind == kShotIceBall) return ents_.item[row];
     return arrow_kind(kind) ? shots_[slot].weapon : kNothing;
 }
 

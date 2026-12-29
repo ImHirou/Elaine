@@ -675,7 +675,7 @@ PORTED_MOBS = {
         },
     },
     "Pig": {
-        "class": ENTITY + "animal.pig.Pig",
+        "class": ENTITY + "animal.pig.Pig", "hooks": True, "saves": ["item_based_steering"],     # (server/mobs/mounts.cpp)
         "sounds": "pig_sound_variant", "sound_variants": True, "variants": "pig_variant", "food": "#pig_food", "offspring": "pig",
         "baby": (0.45, 0.45, 0.40625),
         "goals": [
@@ -1562,7 +1562,7 @@ PORTED_MOBS = {
     # server/mobs/mob_strider.cpp: it walks on lava and shivers off it, goes to lava when it is out of it, and one in thirty comes
     # with a rider, one in ten with a young one on its back. Ridden: server/mobs/mounts.cpp.
     "Strider": {
-        "class": ENTITY + "monster.Strider",
+        "class": ENTITY + "monster.Strider", "hooks": True, "saves": ["item_based_steering"],
         "ambient": "entity.strider.ambient",
         "ambient_lines": ["if (this.isPanicking()) goto L14;", "if (!this.isBeingTempted()) goto L16;"],
         "food": "#strider_food", "offspring": "strider", "baby": (0.45, 0.85, 0.4375), "walk_value": "strider", "nav": "strider",
@@ -2212,8 +2212,11 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
         read = [(sel, prio, cls, args) for sel, prio, cls, args, _ in entry.get("goals", [])]
     elif "registerGoals" not in methods and "addBehaviourGoals" in methods:
         # (A class that declares only what registerGoals above it calls - ZombifiedPiglin: Zombie's, with its own
-        # addBehaviourGoals in the place of Zombie's.)
-        lines_of("registerGoals", above(0))
+        # addBehaviourGoals in the place of Zombie's; Frostbite, over a RangedZombie that says nothing of either.)
+        level = above(0)
+        while "registerGoals" not in chain[level][1]:
+            level = above(level)
+        lines_of("registerGoals", level)
     else:
         lines_of("registerGoals")
     _check_facts(version, die_at, entry, methods)
@@ -2741,8 +2744,10 @@ inline constexpr unsigned char kFloor[] = {
             # PanicGoal(mob, speedModifier, panicCausingDamageTypes): a polar bear's lambda - "bear.isBaby() ?
             # PANIC_CAUSES : PANIC_ENVIRONMENTAL_CAUSES" - is f[0] 1; the tag it is given else, PANIC_CAUSES, is 0.
             f[0] = float(bool(params.get("by_age")))
-        if melee and params["follow_unseen"]:
-            opts.append("kOptFollowUnseen")
+        if melee:
+            n = params.get("interval", 20)      # MeleeAttackGoal(mob, speedModifier, followingTargetEvenIfNotSeen, attackInterval = 20)
+            if params["follow_unseen"]:
+                opts.append("kOptFollowUnseen")
         if targets:
             # NearestAttackableTargetGoal(mob, targetType, randomInterval = 10, mustSee, mustReach = false, selector = null)
             if params["target"] == "Player":
@@ -3149,6 +3154,7 @@ inline constexpr unsigned char kNoArrowEffect = 0xFF;
         ("kBurnInDaylight", "entity_type", "burn_in_daylight", "Mob.aiStep: the sun sets it alight (burnUndead)."),
         ("kNoAngerFromWindCharge", "entity_type", "no_anger_from_wind_charge", "LivingEntity.resolveMobResponsibleForDamage: a charge of wind does not turn it on who shot it."),
         ("kIllagerFriends", "entity_type", "illager_friends", "AbstractIllager.considersEntityAsAlly: an illager takes it for its ally."),
+        ("kSheepDyes", "item", "sheep_wool_dyes", "Sheep.mobInteract: what a hand gives a sheep another colour with."),
         ("kCannotBeAgeLocked", "entity_type", "cannot_be_age_locked", "AgeableMob.canUseGoldenDandelion: a golden dandelion does nothing to it."),
         ("kFrogEats", "entity_type", "frog_food", "Frog.canEat: a frog catches it with its tongue (a cube of size one: Game::frog_eats)."))) + """
 // The types that are a Zombie: by whom a villager that is killed becomes a zombie villager (Zombie.killedEntity).

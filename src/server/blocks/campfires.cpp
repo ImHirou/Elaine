@@ -47,7 +47,7 @@ bool smoke_source(BlockState below) { return world::block_of(below) == world::bl
 // over a bale of hay.
 BlockState Game::campfire_for_placement(u32 pi, const BlockInfo& block, BlockPos at) const {
     const bool water = world::holds_water_source(state_for_client(at));
-    const u32 facing = horizontal_direction(ents_.yaw[pi]) - world::kNorth;
+    const u32 facing = placer_looks(pi) - world::kNorth;
     return static_cast<BlockState>(block.first_state + facing * fire::kFacingStride + (water ? fire::kLitStride : 0) +
                                    (smoke_source(state_for_client({at.x, at.y - 1, at.z})) ? 0 : fire::kSignalFireStride) +
                                    (water ? 0 : fire::kWaterloggedStride));

@@ -25,6 +25,7 @@
 #include "server/packs/attributes.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/once.hpp"
+#include "server/packs/read/feature_rows.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/spawns.hpp"
 #include "server/packs/read/world.hpp"
@@ -212,6 +213,10 @@ void read_biomes(const Reading& r, Once& out) {
             }
             if (all.size() > UINT16_MAX || its_lists.size() == kMostSteps)
                 return biome.no("features: There are more of them than there is room for");
+            // Biome.validateRegistry: what would be placed further off than a chunk is no feature to have.
+            for (const u16 row : all)
+                if (const auto [least, most] = features_of(r, out).domain(row); least < -16 || most > 31)
+                    return biome.no("features: Placement(s) cover too large domain in XZ plane, must be at most [-16, 31]");
             its_lists.push_back({steps.of(all), static_cast<u16>(all.size())});
         }
         if (!may.keep(its_lists.size() * sizeof(ft::StepList))) return biome.no(may.why());

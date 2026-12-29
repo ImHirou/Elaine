@@ -88,8 +88,7 @@ Made archetype(Record& of, WrittenSounds& sounds) {
         out.row.horizontal_power = its.number("horizontal_power"), out.row.vertical_power = its.number("vertical_power");
     });
     of.within("sound_settings", [&](Record& its) {
-        const auto sound = [&](std::string_view key) { return its.has(key) ? sounds.of(its, key) : proto::gen::mobs::kNoSound; };
-        out.row.hit_sound = sound("hit_sound"), out.row.push_sound = sound("push_sound");
+        out.row.hit_sound = sounds.if_there(its, "hit_sound"), out.row.push_sound = sounds.if_there(its, "push_sound");
         out.row.push_sound_impulse_threshold = its.number("push_sound_impulse_threshold");
         out.row.push_sound_cooldown = its.number("push_sound_cooldown");
     });

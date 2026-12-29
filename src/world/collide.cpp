@@ -1022,7 +1022,7 @@ bool clip_shape(std::span<const Box> boxes, i32 x, i32 y, i32 z, const double fr
 
 }  // namespace
 
-ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipBlock shape, ClipFluid fluid) {
+ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipBlock shape, ClipFluid fluid, bool fallen) {
     ClipHit found;
     if (from[0] == to[0] && from[1] == to[1] && from[2] == to[2]) return found;
     const auto distance = [&](const ClipHit& h) {
@@ -1047,6 +1047,10 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
         if (UNLIKELY(dynamic || (physics::kState[s] & 6) == physics::kLarge) && (shape != ClipBlock::kOutline || !boxes.empty()))
             if (dynamic || (physics::kMaterials[physics::kState[s] >> physics::kMaterialShift].flags & physics::kMovingShape))
                 boxes = collision_boxes_now(w, s, x, y, z, own);
+        static constexpr Box kFallingSnow{{0.0, 0.0, 0.0}, {1.0, 0.8999999761581421, 1.0}};
+        if (UNLIKELY(fallen) &&
+            physics::kMaterials[physics::kState[s] >> physics::kMaterialShift].inside == physics::kInsidePowderSnow)
+            boxes = {&kFallingSnow, 1};
         double moved[3];
         const bool moves = shape == ClipBlock::kOutline && outline_offset(s, x, z, moved);
         if (clip_shape(boxes, x, y, z, from, to, block, moves ? moved : nullptr) &&
@@ -1091,8 +1095,8 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
     return found;
 }
 
-ClipHit clip_to_border(const Dimension& w, const double from[3], const double to[3]) {
-    ClipHit hit = clip(w, from, to, ClipBlock::kCollider, ClipFluid::kNone);
+ClipHit clip_to_border(const Dimension& w, const double from[3], const double to[3], bool fallen) {
+    ClipHit hit = clip(w, from, to, ClipBlock::kCollider, ClipFluid::kNone, fallen);
     const Border& border = w.border();
     const double* const end = hit.hit ? hit.at : to;  // (BlockHitResult.miss is at the end of the way)
     if (LIKELY(border.within(end[0], end[2])) || !border.within(from[0], from[2])) return hit;

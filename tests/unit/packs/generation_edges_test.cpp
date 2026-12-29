@@ -30,10 +30,7 @@ std::string of_one(const char* type, const std::string& input) {
 std::string clamped(const std::string& input, const char* min, const char* max) {
     return R"({"type":"clamp","input":)" + input + R"(,"min":)" + min + R"(,"max":)" + max + "}";
 }
-std::string cells(const std::string& input, i32 xz = 4, i32 y = 8) {
-    return R"({"type":"interpolated","cell_size_xz":)" + std::to_string(xz) + R"(,"cell_size_y":)" + std::to_string(y) +
-           R"(,"input":)" + input + "}";
-}
+std::string cells(const std::string& input, i32 xz = 4, i32 y = 8) { return in_cells(input, xz, y); }
 std::string choice(const std::string& input, const std::string& from, const std::string& to, const std::string& within,
                    const std::string& without) {
     return R"({"type":"range_choice","input":)" + input + R"(,"min_inclusive":)" + from + R"(,"max_exclusive":)" + to +
@@ -56,9 +53,11 @@ struct Settings {
     i32 sea = 63;
 
     std::string json() const {
-        return R"({"settings":{"noise":)" + noise + R"(,"default_block":"stone","default_fluid":"water","noise_router":{)" +
+        // (What no rule before it has made something of is stone: else it is air.)
+        const std::string all = R"({"type":"sequence","sequence":[)" + rule + "," + kStone + "]}";
+        return R"({"settings":{"noise":)" + noise + R"(,"default_fluid":"water","noise_router":{)" +
                R"("temperature":0,"vegetation":0,"continents":0,"erosion":0,"depth":0,"ridges":0,"chunk_surface_level":)" +
-               level + R"(,"final_density":)" + density + R"(},"material_rule":)" + rule + R"(,"spawn_target":[],"sea_level":)" +
+               level + R"(,"final_density":)" + density + R"(},"material_rule":)" + all + R"(,"spawn_target":[],"sea_level":)" +
                std::to_string(sea) + R"(,"disable_mob_generation":false,"legacy_random_source":false)" +
                (aquifers.empty() ? "" : R"(,"aquifers":)" + aquifers) + R"(},"biome_source":)" + source + "}";
     }

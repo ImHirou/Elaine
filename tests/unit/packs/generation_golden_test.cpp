@@ -94,7 +94,7 @@ TEST_F(GenerationPack, ItsFunctionsAreVanillas) {
         for (const gs::Function& f : of.functions) {
             std::string why;
             const u32 preset = worlds.add(
-                R"({"settings":{"noise":{"min_y":-64,"height":384},"default_block":"stone","default_fluid":"water","noise_router":)"
+                R"({"settings":{"noise":{"min_y":-64,"height":384},"default_fluid":"water","noise_router":)"
                 R"({"temperature":0,"vegetation":0,"continents":0,"erosion":0,"depth":0,"ridges":0,"chunk_surface_level":0,)"
                 R"("final_density":")" +
                     f.name + R"("},"material_rule":"mine:nothing","spawn_target":[],"sea_level":63,"disable_mob_generation":)" +
@@ -111,8 +111,8 @@ TEST_F(GenerationPack, ItsFunctionsAreVanillas) {
         const worldgen::NoiseWorld world(gs::kSeed, preset);
         EXPECT_TRUE(gs::same_function(gs::In(f->script), world, world.preset().final_density)) << f->name;
     }
-    EXPECT_GT(asked.size(), 380u);
-    EXPECT_EQ(refused, 2 * 197 - asked.size());
+    EXPECT_GT(asked.size(), 410u);
+    EXPECT_EQ(refused, 2 * 214 - asked.size());
 }
 
 // Its dimensions, and all the settings that none of them goes by.

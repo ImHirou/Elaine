@@ -24,6 +24,7 @@
 #include "server/packs/library.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
+#include "world/gen_chunk.hpp"
 #include "worldgen/normal_noise.hpp"
 #include "worldgen/random.hpp"
 #include "worldgen/structure.hpp"
@@ -490,6 +491,9 @@ TEST_F(Provided, EveryKindOfBlockStateProvider) {
              R"({"type":"randomized_int","source":{"id":"wheat"},"property":"age","values":{"type":"uniform","min_inclusive":2,"max_inclusive":5}})"),
          transform("int_none", R"({"type":"randomized_int","source":{"id":"stone"},"property":"age","values":2})"),
          transform("int_far", R"({"type":"randomized_int","source":{"id":"wheat"},"property":"age","values":99})"),
+         transform(
+             "int_some",
+             R"({"type":"randomized_int","source":{"id":"wheat"},"property":"age","values":{"type":"uniform","min_inclusive":6,"max_inclusive":8}})"),
          transform("turned", R"({"type":"rotated","direction":"north","state":)" + log + "}"),
          transform("turned_any", R"({"type":"rotated","state":{"id":"dispenser"}})"),
          transform("turned_flat", R"({"type":"rotated","state":{"id":"furnace"},"direction":"up"})"),
@@ -528,7 +532,9 @@ TEST_F(Provided, EveryKindOfBlockStateProvider) {
     EXPECT_EQ(makes("x:none", place), -1);
     EXPECT_EQ(makes("x:mine", place), dirt) << "one of the registry, by its name";
     EXPECT_EQ(makes("x:int_none", place), stone);
-    EXPECT_EQ(makes("x:int_far", place), -1) << "(vanilla throws)";
+    EXPECT_EQ(makes("x:int_far", place), first_of("minecraft:wheat")) << "it has no such number, and stays as it is";
+    for (i64 seed = 0; seed < 20; ++seed)
+        EXPECT_EQ(makes("x:int_some", place, seed), first_of("minecraft:wheat")) << "nor all of these";
     EXPECT_EQ(makes("x:turned", place), wood + 1);
     EXPECT_EQ(makes("x:turned_flat", place), first_of("minecraft:furnace")) << "it faces no way up";
     EXPECT_EQ(makes("x:rules", place), clay) << "what has no state is passed over, and then it is the fallback's";
@@ -603,6 +609,8 @@ TEST_F(Provided, EveryKindOfBlockPredicate) {
         {R"({"type":"height_range","min_inclusive":{"below_top":10},"max_inclusive":{"absolute":2031}})", false},
         {R"({"type":"volume_match","min":[0,0,0],"max":[0,1,0],"match":)" + not_air, true},
         {R"({"type":"volume_match","min":[0,0,0],"max":[0,3,0],"match":)" + not_air, false},
+        {R"({"type":"below_heightmap","heightmap":"OCEAN_FLOOR"})", true},
+        {R"({"type":"below_heightmap","heightmap":"MOTION_BLOCKING"})", false},
     };
     const Strings none = {
         "{}",
@@ -636,6 +644,7 @@ TEST_F(Provided, EveryKindOfBlockPredicate) {
         place.blocks[{0, 0, 0}] = blk::kStone;
         place.blocks[{0, 1, 0}] = first_of("minecraft:water");
         place.blocks[{0, 2, 0}] = static_cast<BlockState>(first_of("minecraft:water") + 3);  // five of eight of it, and it flows
+        place.surfaces[world::heightmap::kOceanFloor] = 1;
         EXPECT_EQ(makes("x:p" + std::to_string(i), place) >= 0, asked[i].second) << asked[i].first;
     }
     Around place;
@@ -883,29 +892,29 @@ TEST_F(Provided, HeightsAreTheGenerators) {
     EXPECT_EQ(from_to("x:in", -64, 384, 0, 384), (Ends{-64, 319}));
 }
 
-// ---------------------------------------------------------------------------- Codec.xor
+// ---------------------------------------------------------------------------- Codec.xor, ExtraCodecs.singleKeyDispatch
 
 TEST_F(Provided, WhatIsEitherOfTwoAndNotBoth) {
     const auto height = [](const std::string& anchor) {
         return R"({"type":"rule_based","rules":[{"if_true":{"type":"height_range","min_inclusive":)" + anchor +
                R"(,"max_inclusive":{"absolute":0}},"then":{"id":"clay"}}]})";
     };
-    put("a", {transform("a", R"({"id":"dirt","type":"foo"})"), transform("b", R"({"id":"dirt","type":"simple"})"),
-              transform("c", R"({"id":"x:none","type":"simple","state":"stone"})"),
-              transform("d", height(R"({"absolute":0,"below_top":99999})")),
-              transform("e", height(R"({"absolute":0,"above_bottom":1,"below_top":1})")),
-              transform("w0", R"({"id":"dirt","type":"simple","state":"stone"})"),
-              transform("w1", R"({"id":"x:none","type":"foo"})"), transform("w2", height(R"({"above_bottom":1,"below_top":1})")),
-              transform("w3", height(R"({"absolute":99999})")), transform("w4", height("{}"))});
+    put("a",
+        {transform("a", R"({"id":"dirt","type":"foo"})"), transform("b", R"({"id":"dirt","type":"simple"})"),
+         transform("c", R"({"id":"x:none","type":"simple","state":"stone"})"),
+         transform("w0", R"({"id":"dirt","type":"simple","state":"stone"})"), transform("w1", R"({"id":"x:none","type":"foo"})"),
+         transform("w2", height(R"({"above_bottom":1,"below_top":1})")), transform("w3", height(R"({"absolute":99999})")),
+         transform("w4", height("{}")), transform("w5", height(R"({"absolute":0,"below_top":99999})")),
+         transform("w6", height(R"({"absolute":0,"above_bottom":1,"below_top":1})")),
+         transform("w7", height(R"({"absolute":0,"nobody":1})")), transform("d", height(R"({"above_bottom":64})"))});
     read({"a"});
-    EXPECT_EQ(wrong.size(), 5u);
-    for (u32 i = 0; i < 5; ++i) EXPECT_NE(why("x:w" + std::to_string(i)), "") << i;
+    EXPECT_EQ(wrong.size(), 8u);
+    for (u32 i = 0; i < 8; ++i) EXPECT_NE(why("x:w" + std::to_string(i)), "") << i;
     Around place;
     EXPECT_EQ(makes("x:a", place), first_of("minecraft:dirt"));
     EXPECT_EQ(makes("x:b", place), first_of("minecraft:dirt"));
     EXPECT_EQ(makes("x:c", place), blk::kStone);
     EXPECT_EQ(makes("x:d", place), first_of("minecraft:clay"));
-    EXPECT_EQ(makes("x:e", place), first_of("minecraft:clay"));
 }
 
 // ---------------------------------------------------------------------------- more of tags

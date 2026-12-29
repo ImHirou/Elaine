@@ -161,21 +161,6 @@ NoiseWorld::NoiseWorld(i64 seed, u32 preset, bool plain, std::shared_ptr<const F
     }
 }
 
-i32 Terrain::highest_filled_section() const {
-    for (i32 s = static_cast<i32>(sections) - 1; s >= 0; --s) {
-        // (A section over the ground is air from end to end: seen by its bits, sixteen blocks at a time.)
-        const u16* const states = &blocks[static_cast<u32>(s) * 4096];
-        static_assert(world::kAir == 0);
-        __m256i any = _mm256_setzero_si256();
-        for (u32 i = 0; i < 4096; i += 16)
-            any = _mm256_or_si256(any, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(states + i)));
-        if (_mm256_testz_si256(any, any)) continue;
-        for (u32 i = 0; i < 4096; ++i)
-            if (!world::is_air(states[i])) return s;
-    }
-    return -1;
-}
-
 void Terrain::have_room() {
     if (UNLIKELY(room_ < sections)) {
         own_ = std::make_unique_for_overwrite<u16[]>(usize{sections} * 4096);

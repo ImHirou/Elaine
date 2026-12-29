@@ -394,6 +394,16 @@ i32 Invocation::which(std::string_view alternatives) const {
 
 Registry::Registry() { nodes_.emplace_back(); }
 
+Registry::OwnKnownLoot::OwnKnownLoot(packs::Allowance* may) : its(std::make_unique<KnownLoot>(may)) {}
+Registry::OwnKnownLoot::OwnKnownLoot(OwnKnownLoot&&) noexcept = default;
+Registry::OwnKnownLoot& Registry::OwnKnownLoot::operator=(OwnKnownLoot&&) noexcept = default;
+Registry::OwnKnownLoot::~OwnKnownLoot() = default;
+
+void Registry::names_of(const std::shared_ptr<const packs::Library>* packs, packs::Allowance* may) {
+    packs_ = packs;
+    known_loot_ = OwnKnownLoot(may);
+}
+
 // The child of `parent` that is `like` (CommandNode.addChild: a node of that name is merged
 // into), made if it is not there. (Looked for from the back: a line goes on where the line before it did, nearly always.)
 u32 Registry::child(u32 parent, const Node& like, std::string& err) {
@@ -592,6 +602,7 @@ u32 Registry::find(std::string_view path) const {
         std::string_view word = path.substr(0, space);
         path = space == std::string_view::npos ? std::string_view() : path.substr(space + 1);
         if (word.empty()) continue;
+        if (word.size() > 2 && word[0] == '@') word.remove_prefix(2);  // "@3word": whose it is does not matter here
         if (word.starts_with('<') && word.ends_with('>')) {  // "<name:type>": the argument of that name
             word = word.substr(1, word.size() - 2);
             word = word.substr(0, word.find(':'));
@@ -659,9 +670,9 @@ bool Registry::remove(std::string_view name) {
 // ParseResults: how far a reading got - its CommandContextBuilder, where its reader stands,
 // and what the children it tried last threw.
 struct Registry::Reading {
-    // Whether what is named is held against the context it is named for (ValidationWrapper.Provider.IMMEDIATE) - not where it is
-    // only asked what could stand next (LAZY).
-    bool validates = true;
+    // What is named is held against the context it is named for (ValidationWrapper.Provider.IMMEDIATE), and this is what all of
+    // the line may ask of that. Null: it is only asked what could stand next (LAZY).
+    LootLine* loot = nullptr;
     std::vector<Parsed::Step> steps;
     Handler run = nullptr;
     void* user = nullptr;
@@ -672,9 +683,10 @@ struct Registry::Reading {
 };
 
 // ParseContext.getOrCreateValidationWrapper, of what has a context.
-bool Registry::validated(const Node& n, const Value& v, Error& err) const {
+bool Registry::validated(const Node& n, const Value& v, LootLine& line, Error& err) const {
     if (LIKELY(usual_context(n.type).empty())) return true;
-    LootValidation check(loot_key::allowed(proto::gen::command::kContextKeySets[n.context]), packs_ ? packs_->get() : nullptr);
+    LootValidation check(loot_key::allowed(proto::gen::command::kContextKeySets[n.context]), packs_ ? packs_->get() : nullptr,
+                         *known_loot_.its, line);
     if (v.table) check(*v.table);
     if (v.condition) check(*v.condition);
     if (v.modifier) check(*v.modifier);
@@ -1308,7 +1320,8 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
             at = word_end;  // LiteralCommandNode.parse: the word, then a space or the end
         } else {
             step.has_value = true;
-            ok = parse_argument(n, line, at, level, step.value, err) && (!so_far.validates || validated(n, step.value, err));
+            ok = parse_argument(n, line, at, level, step.value, err) &&
+                 (!so_far.loot || validated(n, step.value, *so_far.loot, err));
         }
         if (ok && at < line.size() && line[at] != ' ') {
             err = {Text::translatable("command.expected.separator"), static_cast<i32>(at)};
@@ -1376,7 +1389,7 @@ void Registry::read_on(std::string_view line, u8 level, Reading& r) const {
             return;
         }
         Reading begin, next;
-        begin.validates = r.validates;
+        begin.loot = r.loot;
         begin.cursor = r.cursor;
         begin.steps.reserve(4);
         parse_nodes(from, line, r.cursor, level, std::move(begin), next);
@@ -1390,7 +1403,9 @@ void Registry::read_on(std::string_view line, u8 level, Reading& r) const {
 }
 
 void Registry::parse(std::string_view line, u8 level, Parsed& out) const {
+    LootLine loot;
     Reading start, got;
+    start.loot = &loot;
     start.steps.reserve(8);  // (a list that grows moves what it has, and a step is eight hundred bytes)
     parse_nodes(0, line, 0, level, std::move(start), got);
     read_on(line, level, got);
@@ -1656,7 +1671,6 @@ bool suggests_word(std::string_view typed, std::string_view word) { return match
 // children offers for that word, and all of it as one list (Suggestions.merge).
 void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Suggestions& out) const {
     Reading begin, got;
-    begin.validates = false;
     parse_nodes(0, line, 0, level, std::move(begin), got);
     read_on(line, level, got);
     const std::vector<Parsed::Step>& steps = got.steps;

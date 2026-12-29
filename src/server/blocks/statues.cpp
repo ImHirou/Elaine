@@ -53,7 +53,7 @@ u32 hydration(BlockState state, const BlockInfo& info) {
 
 // CopperGolemStatueBlock.getStateForPlacement: standing, turned to who places it, wet in a source of water.
 BlockState Game::statue_for_placement(u32 pi, const BlockInfo& block, BlockPos at) const {
-    const u32 facing = world::opposite(horizontal_direction(ents_.yaw[pi]));
+    const u32 facing = world::opposite(placer_looks(pi));
     return static_cast<BlockState>(block.first_state + (facing - world::kNorth) * props::golem_statue::kFacingStride +
                                    (world::holds_water_source(state_for_client(at)) ? 0 : 1));
 }
@@ -162,7 +162,7 @@ ItemStack Game::statue_item(BlockPos pos, BlockState state) {
 
 // DriedGhastBlock.getStateForPlacement: turned to who places it, wet in a source of water.
 BlockState Game::dried_ghast_for_placement(u32 pi, const BlockInfo& block, BlockPos at) const {
-    const u32 facing = world::opposite(horizontal_direction(ents_.yaw[pi]));
+    const u32 facing = world::opposite(placer_looks(pi));
     return static_cast<BlockState>(block.first_state + (facing - world::kNorth) * props::dried_ghast::kFacingStride +
                                    (world::holds_water_source(state_for_client(at)) ? 0 : 1));
 }

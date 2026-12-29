@@ -38,6 +38,7 @@
 #include "proto/gen/current.hpp"
 #include "proto/packets.hpp"
 #include "world/block.hpp"
+#include "world/block_sounds.hpp"
 #include "world/collide.hpp"
 #include "world/generator.hpp"
 
@@ -288,15 +289,14 @@ struct Walkers : Sim {
 
     void step(u32 e) {
         Walker& w = walkers[e];
-        const world::BlockInfo& on = world::block_info_of(w.body.step_on);
+        const world::BlockSounds& on = world::sounds_of(w.body.step_on);
         w.body.heard = 0;
         ++steps;
         if (!told) return;
         sound.clear();
         const double x = w.own.heard_at[0], y = w.own.heard_at[1], z = w.own.heard_at[2];
-        proto::write_packet(sound, 256,
-                            proto::cb::Sound{on.step_sound, proto::cb::Sound::kSourcePlayers, x, y, z, on.sound_volume * 0.15f,
-                                             on.sound_pitch, steps});
+        proto::write_packet(
+            sound, 256, proto::cb::Sound{on.step, proto::cb::Sound::kSourcePlayers, x, y, z, on.volume * 0.15f, on.pitch, steps});
         for (const u32 p : players_near(floor_div16(x), floor_div16(z))) {
             const double dx = x - store.x[p], dy = y - store.y[p], dz = z - store.z[p];
             if (p != e && dx * dx + dy * dy + dz * dz < 16.0 * 16.0) outs[p]->append(sound.data, sound.len);
