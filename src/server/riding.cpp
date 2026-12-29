@@ -968,6 +968,7 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
             run_boots(row);
             if (ents_.resolve(self) == kNone) return;
         }
+        raise_dust(ents_.resolve(self), on, at, fell);
         fall_on(ents_.resolve(self), on, at, fell, false);
         if (ents_.resolve(self) != kNone)
             movers_[slot].body.fall_distance = 0;  // (a hit may drop things: the Movers may have moved)

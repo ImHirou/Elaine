@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Villages: the file the points of interest are kept in between two runs, and a place that is given back from another dimension
 // (docs/conventions/villages.md).
-#include <cstdio>
 
 #include "base/log.hpp"
 #include "server/game.hpp"
@@ -15,14 +14,11 @@ namespace server {
 void Game::load_poi() {
     const std::string dir = info_.chunk_dir(dimension_);
     if (dir.empty()) return;
-    std::FILE* f = std::fopen((dir + "/poi.bin").c_str(), "rb");
-    if (!f) return;
+    const std::string path = dir + "/poi.bin";
     std::vector<u8> bytes;
-    u8 part[4096];
-    for (usize n; (n = std::fread(part, 1, sizeof part, f)) > 0 && bytes.size() < Files::kMaxSize;)
-        bytes.insert(bytes.end(), part, part + n);
-    std::fclose(f);
-    if (!poi_.read(bytes)) LOG_WARN("%s/poi.bin is not whole: what it lacks is known when its chunks come", dir.c_str());
+    if (!file_there(path, bytes, Files::kMaxSize) || poi_.read(bytes)) return;
+    set_aside(path, "what it lacks is known when its chunks come", info_.writes);
+    poi_.touch();
 }
 
 // With every autosave in which one came, went, was taken or given back - and where villagers live one always was. Encoded by this

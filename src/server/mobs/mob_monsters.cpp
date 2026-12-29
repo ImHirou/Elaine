@@ -700,7 +700,7 @@ void Game::shear_bogged(u32 row, const ItemStack& tool, u32 source) {
     std::vector<ItemStack> drops = mob_loot(row, gen::loot::kShearBogged, &tool);
     if ((row = ents_.by_slot(slot)) == kNone) return;
     const double x = ents_.x[row], y = ents_.y[row] + static_cast<double>(size_of(row).height), z = ents_.z[row];
-    for (ItemStack& stack : drops) spawn_item(std::move(stack), x, y, z, 10);
+    for (ItemStack& stack : drops) spawn_at_location(std::move(stack), x, y, z);
     if ((row = ents_.by_slot(slot)) != kNone) ents_.set_monster(row, cold::kSheared, true, ed::bogged::kSheared);
 }
 

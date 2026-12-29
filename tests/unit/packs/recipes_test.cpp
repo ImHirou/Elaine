@@ -176,7 +176,7 @@ TEST_F(PackRecipes, AShapedOneAsItIsLaidOrMirrored) {
                   R"("pattern":["   "," ab"],"key":{"a":"dirt","b":["stone","minecraft:granite"]},"category":"equipment",)"
                   R"("group":"boat","show_notification":false,)"
                   R"("result":{"id":"diamond","count":3,"components":{"minecraft:max_stack_size":16}})")});
-    EXPECT_EQ(part->all.size(), 2043u);
+    EXPECT_EQ(part->all.size(), 2108u);
     std::string by;
     const ItemStack made = crafted({one(it::kDirt), one(it::kStone)}, &by);
     EXPECT_EQ(by, "x:shaped");
@@ -222,7 +222,7 @@ TEST_F(PackRecipes, AreTriedInTheOrderOfTheirNames) {
 TEST_F(PackRecipes, OneOfTheJarsIsAnotherOrGone) {
     go_by({"minecraft/recipe/stick.json={\"type\":\"crafting_shapeless\",\"ingredients\":[\"dirt\"],\"result\":\"stick\"}"},
           "recipe/torch.json");
-    EXPECT_EQ(part->all.size(), 2041u);
+    EXPECT_EQ(part->all.size(), 2106u);
     EXPECT_TRUE(crafted({one(it::kOakPlanks), {}, {}, one(it::kOakPlanks)}).empty());
     EXPECT_EQ(crafted({one(it::kDirt)}).item(), it::kStick);
     EXPECT_TRUE(crafted({one(it::kCoal), {}, {}, one(it::kStick)}).empty());
@@ -570,7 +570,7 @@ TEST_F(PackRecipes, AMistakeIsNamedAndTheRestIsThere) {
     put("a", files);
     const std::shared_ptr<const Recipes> made = read({"a"});
     ASSERT_TRUE(made);
-    EXPECT_EQ(made->all.size(), 2043u);
+    EXPECT_EQ(made->all.size(), 2108u);
     ASSERT_EQ(wrong.size(), std::size(kWrong) + 2);
     for (usize i = 0; i < std::size(kWrong); ++i) {
         const auto at = std::ranges::find(wrong, "x:w" + std::to_string(100 + i), &Problems::Wrong::id);
@@ -613,7 +613,7 @@ TEST_F(PackRecipes, WhatCannotBeCarriedYetIsLeftOut) {
     const std::shared_ptr<const Recipes> made = read({"a"});
     ASSERT_TRUE(made);
     EXPECT_TRUE(wrong.empty());
-    EXPECT_EQ(made->all.size(), 2043u);
+    EXPECT_EQ(made->all.size(), 2108u);
 }
 
 TEST_F(PackRecipes, WhatNoClientCouldBeToldOfIsRefused) {

@@ -10,8 +10,8 @@ entity table that nothing moves and a `Hung` by its slot (`Game::hung_`, `server
 - **Where it is.** The block it is in is `Hung::pos` (what the tag calls `block_pos`), the way it faces the table's (`Store::hung_dir`). From
   both, and from what it shows, `Game::rehang` works out its box (`hanging::frame_box`, `painting_box`: pure, `Hanging.*`), and it stands in
   the middle of that. Its box is asked of `Game::box_of`, never made of its type. `add_entity` does not say where it stands but the
-  corner of its block, and which way it faces for `data`; of a painting that corner is what every later packet counts from too
-  (`Painting.trackingPosition`).
+  corner of its block, and which way it faces for `data`; that corner is what every later packet counts from too, of a frame as of a painting
+  (`HangingEntity.trackingPosition`).
 - **What it shows is in columns that others use for something else**, each with one writer in `entity::Store`: `item` (what a frame holds:
   `set_framed`), `fuse` (how that is turned, which picture a painting is: `set_framed_turn`, `set_painting`), `start_pos` and `shot_flags`
   (the block, the direction: `set_hung`). A new use of one of those columns asks `entity::is_attached(type)` first. In the game a frame is

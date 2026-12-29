@@ -244,8 +244,8 @@ def record(p) -> dict:
     # ---- how one is shown that has become another: turned as who it was, and its head as it was made (Entity.copyPosition says nothing of it)
     def shown(kind: str) -> list:
         """Of each of a kind that was shown since the last look: its pitch, its yaw and its head's, a byte each - the head of one that nobody has turned
-        is within the first six degrees, and that is all there is to say of it: it is drawn. (Not of whom summon_even threw out of the world: they
-        become others where they fall.)"""
+        is anywhere (26.4: "random.nextFloat() * 360.0f"), and all there is to say of it is that it is not turned as who it was, by a quarter: that
+        comes once in 256 by itself. (Not of whom summon_even threw out of the world: they become others where they fall.)"""
         rows = []
         for name, packet in a.log:
             if name == "add_entity":
@@ -254,7 +254,7 @@ def record(p) -> dict:
                 if r.varint() == mc.ENTITY_TYPE[kind] and (r.f64(), r.f64(), r.f64())[1] > y - 8:
                     mc.read_lp_vec3(r)
                     pitch, yaw, head = r.take(3)
-                    rows.append((pitch, yaw, "as it was made" if head < 5 else head))
+                    rows.append((pitch, yaw, "as it was made" if head != 64 else head))
         a.absorb()
         return rows
 

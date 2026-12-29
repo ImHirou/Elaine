@@ -1383,7 +1383,7 @@ final class WorldgenFeatures {
         facts.put("kSet a cactus has beside it", state -> !(state.isSolid() || state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)));
         facts.put("kSet a cactus stands on", state -> state.is(net.minecraft.world.level.block.Blocks.CACTUS) || state.is(net.minecraft.tags.BlockTags.SUPPORTS_CACTUS));
         facts.put("kSet that is no liquid", state -> !state.liquid());
-        facts.put("kSet a lily pad lies on", state -> state.getFluidState().is(net.minecraft.tags.FluidTags.SUPPORTS_LILY_PAD) || state.is(net.minecraft.tags.BlockTags.SUPPORTS_LILY_PAD));
+        facts.put("kSet a lily pad lies on", state -> state.getFluidState().isSourceOfType(net.minecraft.tags.FluidTags.SUPPORTS_LILY_PAD) || state.is(net.minecraft.tags.BlockTags.SUPPORTS_LILY_PAD));
         facts.put("kSet that holds no fluid", state -> state.getFluidState().is(net.minecraft.world.level.material.Fluids.EMPTY));
         facts.put("kSet a big dripleaf's stem stands on", state -> state.is(net.minecraft.world.level.block.Blocks.BIG_DRIPLEAF_STEM) || state.is(net.minecraft.tags.BlockTags.SUPPORTS_BIG_DRIPLEAF));
         facts.put("kSet a big dripleaf's stem has above it", state -> state.is(net.minecraft.world.level.block.Blocks.BIG_DRIPLEAF_STEM) || state.is(net.minecraft.world.level.block.Blocks.BIG_DRIPLEAF));
@@ -1470,7 +1470,7 @@ final class WorldgenFeatures {
             && !(state.getBlock() instanceof net.minecraft.world.level.block.FallingBlock));
         facts.put("kSet that is solid", BlockState::isSolid);
         facts.put("kSet that holds water and nothing else of a fluid", state -> state.getFluidState().isEmpty()
-            || state.getFluidState().is(net.minecraft.world.level.material.Fluids.WATER));
+            || state.getFluidState().isSourceOfType(net.minecraft.world.level.material.Fluids.WATER));
         for (var fact : facts.entrySet()) {
             byte[] bits = new byte[(states + 7) / 8];
             for (int id = 0; id < states; ++id)

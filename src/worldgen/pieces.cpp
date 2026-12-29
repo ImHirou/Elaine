@@ -816,7 +816,6 @@ void place_structures(Region& region, FeatureWork& work, FeatureRandom& random, 
 // ---------------------------------------------------------------------------- what a start saves as
 
 void write_start_tag(nbt::Writer& w, const Start& start, const u8* base) {
-    w.put_string("id", st::kStructures[start.structure].name);
     w.put_int("ChunkX", start.cx);
     w.put_int("ChunkZ", start.cz);
     w.put_int("references", 0);  // (how many chunks refer to it: none knows of it when it is made)

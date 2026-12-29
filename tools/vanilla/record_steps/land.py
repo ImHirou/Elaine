@@ -139,6 +139,18 @@ def record(p) -> dict:
     if wants("land_biome"):
         part = "land_biome"
 
+        def by_block(section: dict) -> list:
+            """The biome of each block of a section, by y << 8 | z << 4 | x, in runs. (Where one stands in the palette, and in how many
+            bits, is each server's own: vanilla's has more than there are in the section by then.)"""
+            runs: list = []
+            for at in range(4096):
+                name = BIOMES[mc.paletted_get(section, at)]
+                if runs and runs[-1][0] == name:
+                    runs[-1][1] += 1
+                else:
+                    runs.append([name, 1])
+            return runs
+
         def told(line: str) -> None:
             mark = len(a.log)
 
@@ -152,10 +164,9 @@ def record(p) -> dict:
                     for _ in range(r.varint()):
                         r.u64()         # (where: the place is another in every run)
                         inner = mc.Reader(r.take(r.varint()))
-                        sections = [mc._paletted(inner, 64, 4) for _ in range(24)]
+                        sections = [mc._paletted(inner, 4096, 9) for _ in range(24)]
                         inner.done()
-                        chunks.append([(s["bits"], [BIOMES[v] for v in s["palette"]] if s["palette"] is not None else None, [str(v) for v in s["longs"]])
-                                       for s in sections])
+                        chunks.append([by_block(s) for s in sections])
                     sent.append(chunks)
                 return {"sent": sent}
             step(part, line, facts)

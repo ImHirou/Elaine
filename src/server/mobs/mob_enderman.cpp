@@ -483,7 +483,7 @@ void Game::enderman_drops(u32 row) {
     enchant_by(packs::kEndermanLootDrop, tool, special_multiplier({floor_int(x), floor_int(y), floor_int(z)}));
     std::vector<ItemStack> drops;
     block_drops(carried, {floor_int(x), floor_int(y), floor_int(z)}, tool, true, drops, 0, nullptr, row);
-    for (ItemStack& stack : drops) spawn_item(std::move(stack), x, y, z, 10);  // spawnAtLocation: setDefaultPickUpDelay
+    for (ItemStack& stack : drops) spawn_at_location(std::move(stack), x, y, z);  // spawnAtLocation: setDefaultPickUpDelay
 }
 
 // ---------------------------------------------------------------------------- Enderman.EndermanFreezeWhenLookedAt

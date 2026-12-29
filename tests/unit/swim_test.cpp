@@ -329,16 +329,17 @@ TEST(Swim, ATurtleNearItsHomeDoesNotSink) {
     EXPECT_EQ(fall(true, 21), 0.1 * 0.9 - 0.005);
 }
 
-// Drowned.travelInWater: "if (isUnderWater() && wantsToSwim())" - its eyes were in water as the tick began -, else as a zombie
-// does; and isSwimming, by which no current carries it.
+// Drowned.travelInWater: "if (isUnderWater() && wantsToSwim())" - its eyes are in water, as this tick found it -, else as a
+// zombie does; and isSwimming, by which no current carries it.
 TEST(Swim, ADrownedSwimsWhereItWantsTo) {
     Tank tank;
     const phys::Kind drowned = phys::living_kind(entity_type::kDrowned);
-    const auto tick = [&](bool wants, bool was_under) {
+    const auto tick = [&](bool wants, bool under) {
         phys::Body b;
-        b.wants_to_swim = wants, b.eyes_in_water = was_under;
-        const double fell = swims(tank, drowned, b, 0.0f, 0.0f, kMidY - 1.0).vel[1];
-        EXPECT_EQ(b.swimming, wants && was_under);
+        b.wants_to_swim = wants, b.eyes_in_water = !under;  // (what the last tick found is no matter)
+        // (The water ends three blocks over the middle; it is 1.74 to its eyes.)
+        const double fell = swims(tank, drowned, b, 0.0f, 0.0f, under ? kMidY - 1.0 : kMidY + 3.0).vel[1];
+        EXPECT_EQ(b.swimming, wants && under);
         return fell;
     };
     EXPECT_EQ(tick(true, true), 0.1 * 0.9);

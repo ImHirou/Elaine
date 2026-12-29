@@ -500,7 +500,7 @@ A mob is entered **by family, in files of its own**; what is left to touch of th
 | its tag, its egg, its bucket | `loading` (what it reads **ahead of** "super."), `loaded`, `write`, `components` (`applyImplicitComponents`: what the stack it is made of says of its class), `to_bucket`, `from_bucket` |
 | tame (`taming.md`) | `tamed`, `wants_to_attack`, `flies_to_owner` |
 | a hand on it, what it eats | `interact`, `eats`, `use_item`, `consumes`, `named` |
-| what it takes up and wears | `replaces`, `wants`, `picks_up`, `pickup_reach`, `can_hold`, `preferred_weapon`, `pick_up`, `inventory`, `slots` (the stacks of its own that `/item` reaches), `other_equipment`, `dispenser_slot`, `can_use_slot`, `equip_sound`, `equipped` (what a class makes of what it holds or wears: run where the equipment is found to have changed, `Game::equipment_changed`) |
+| what it takes up and wears | `replaces`, `wants`, `picks_up`, `pickup_reach`, `can_hold`, `preferred_weapon`, `pick_up`, `inventory`, `slots` (the stacks of its own that `/item` reaches), `other_equipment`, `dispenser_slot`, `can_use_slot`, `saddle_sound`, `equipped` (what a class makes of what it holds or wears: run where the equipment is found to have changed, `Game::equipment_changed`) |
 | who rides and leads it (`riding.md`, `leashes.md`) | `ridden`, `boarded`, `got_off`, `can_jump`, `jump`, `open_screen`, `can_be_leashed`, `leads`, `pulled` |
 | what an operator is told | `debug`: the one value a class registers beside Mob's, and the subscription it is of (one of `Game::kOwnDebug`) |
 

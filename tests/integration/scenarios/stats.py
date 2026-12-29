@@ -415,7 +415,7 @@ def _stats_kept(path: str) -> tuple[bytes, int, int, dict]:
         try:
             awake, size = r.i32(), r.varint()
             begins, end = r.i, r.i + size
-            assert end <= len(kept) and r.u8() == 1
+            assert end <= len(kept) and r.u8() == 2 and r.take(2) == PLAYER_DATA_VERSION
             said = {}
             for kind, names in mc.STAT_TYPES:
                 which = 0
@@ -483,7 +483,7 @@ def stats_are_kept():
 
         # A file of version 17: it ends with the number.
         with open(path, "wb") as f:
-            f.write(b"\x11" + kept[1:at] + struct.pack(">i", 50000))
+            f.write(b"\x11" + kept[1:2] + kept[4:at] + struct.pack(">i", 50000))     # (nor did it say a data version)
         srv = Server(EXE, world=world)
         a, j = begins()
         old = _stats_asked(a)

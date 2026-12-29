@@ -229,6 +229,10 @@ inline constexpr u16 kSleeping = 16384;       // LivingEntity.SLEEPING_POS_ID is
 inline constexpr u16 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowered = 8, kIgnited = 16, kSwelling = 32,
                      kClimbing = 64, kConverting = 128, kSheared = 256, kCreepy = 512, kStaredAt = 1024, kCharged = 2048,
                      kStanding = 4096, kPlayerCreated = 8192, kImmuneToZombification = 16384, kFreezing = 32768;
+// (Each a bit of its own, and there is no other in a u16: the next of them wants a field that is wider.)
+static_assert(u32{kAggressive} + kBabyZombie + kBreaksDoors + kPowered + kIgnited + kSwelling + kClimbing + kConverting +
+                  kSheared + kCreepy + kStaredAt + kCharged + kStanding + kPlayerCreated + kImmuneToZombification + kFreezing ==
+              0xFFFF);
 }  // namespace cold
 // Cold::horse, as AbstractHorse.DATA_ID_FLAGS has it: tamed, bred by a player, grazing, on its hind legs, its mouth open.
 namespace horse {

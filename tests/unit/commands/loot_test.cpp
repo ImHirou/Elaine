@@ -357,7 +357,8 @@ TEST(LootWork, WhatATableAsksForItsTypeHasToGive) {
         packs::Library library;
         library.loot = all;
         std::vector<std::string> problems;
-        EXPECT_EQ(loot_problems(library, problems), problems.empty());
+        const bool taken = loot_problems(library, problems);
+        EXPECT_EQ(taken, problems.empty());
         return problems;
     };
     const auto says = [](const std::vector<std::string>& all, std::string_view who, std::string_view what) {

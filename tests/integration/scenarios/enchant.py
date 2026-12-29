@@ -779,3 +779,23 @@ def enchant_a_piece_that_keeps_where_it_is():
         lies = [_enchant_so(a, f'entity @e[type=item,nbt={{Item:{{id:"minecraft:{what}"}}}}]') for what in ("iron_boots", "iron_helmet")]
         assert lies == [True, False], lies
         w.stop()
+
+
+@test()
+def enchant_a_ball_that_nobody_threw_is_nobodys_weapon():
+    """ThrowableBallProjectile.onHitEntity: what is enchanted on a ball of ice is done to whom it hurts where somebody that lives has thrown it
+    (doPostAttackEffectsWithItemSource: "source.getEntity() instanceof LivingEntity") - and not of one that nobody did, which hurts as much."""
+    files = {"x/enchantment/burns.json": _enchant(_enchant_after({"type": "ignite", "duration": 9}))}
+    with _PacksWorld() as w:
+        a, _ = _enchant_world(w, files, gamemode="survival")
+        x, y, z = SPAWN
+        hers = ",Owner:[I;%d,%d,%d,%d],LeftOwner:1b" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+        _enchant_pig(a)
+        for whose, burns in (("", False), (hers, True)):
+            had = _enchant_health(a)
+            run_command(a, f'summon ice_ball {x + 3.5} {y + 0.5} {z} {{NoGravity:1b,Motion:[-1.5d,0d,0d]{whose},'
+                           'Item:{id:"minecraft:ice_ball",count:1,components:{"minecraft:enchantments":{"x:burns":1}}}}')
+            collect(a, 6)
+            assert had - _enchant_health(a) >= 2.0, (whose, had)
+            assert (int(_entity_tag(a, "@e[tag=it,limit=1]", "Fire").rstrip("s")) > 0) == burns, whose
+            collect(a, 20)

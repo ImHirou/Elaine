@@ -108,7 +108,7 @@ void Game::shear_snow_golem(u32 row, const ItemStack& tool, u32 source) {
     std::vector<ItemStack> drops = mob_loot(row, gen::loot::kShearSnowGolem, &tool);
     if ((row = ents_.by_slot(slot)) == kNone) return;
     const double x = ents_.x[row], y = ents_.y[row] + static_cast<double>(size_of(row).eyes), z = ents_.z[row];
-    for (ItemStack& stack : drops) spawn_item(std::move(stack), x, y, z, 10);
+    for (ItemStack& stack : drops) spawn_at_location(std::move(stack), x, y, z);
 }
 
 // SnowGolem.addAdditionalSaveData: "putBoolean("Pumpkin", hasPumpkin())" - in a chunk only when it has none (read
