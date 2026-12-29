@@ -21057,10 +21057,11 @@ def numbers_in_a_tag(srv: Server):
     def told(tag: str, *paths: str) -> list:
         return [_entity_tag(a, f"@e[tag={tag},limit=1]", path) for path in paths]
 
-    # ---- getBooleanOr: of -0.5 the byte is that of -1, of a half that of 0 - and that of 256 is 0 as well; that of the least int, too.
+    # ---- getBooleanOr: of -0.5 the byte is that of -1, of a half that of 0 - and that of 256 is 0 as well. A fraction is the nearest that
+    # a byte holds (DoubleTag.byteValue: "SignedBytes.saturatedCast((long) Math.floor(value))"): not nought, of the furthest.
     HORNS = ("HasLeftHorn", "HasRightHorn", "IsScreamingGoat")
     for tag, given, want in (("half", ("-0.5d", "0.5d", "256"), ["1b", "0b", "0b"]),
-                             ("far", ("-1e300d", "1e300d", "4294967297L"), ["0b", "1b", "1b"])):
+                             ("far", ("-1e300d", "1e300d", "4294967297L"), ["1b", "1b", "1b"])):
         run_command(a, "summon goat %r %r %r {NoAI:1b,Tags:[%s],%s}" % (
             x + 4, y, z, tag, ",".join(f"{key}:{value}" for key, value in zip(HORNS, given))))
         assert told(tag, *HORNS) == want, (tag, told(tag, *HORNS))
@@ -21212,8 +21213,7 @@ def an_items_shorts_are_kept():
 @test()
 def a_blocks_counters_are_any_int(srv: Server):
     """What counts in a block entity is an int, a tag may say any, and Java's go on from the other end where C++'s are undefined.
-    Java's cast of a fraction stops at an int's ends, and Mth.clamp - "Math.min(Math.max(value, min), max)" - gives the upper end
-    where that is the lesser. The numbers are the jar's ticks, worked out by hand."""
+    Java's cast of a fraction stops at an int's ends, and what cools has no end under nought (Math.max(0, total): 26.4). The numbers are the jar's ticks, worked out by hand."""
     a = wet_start(srv)
     y = -60
     lit = "lit_time_remaining:1000,lit_total_time:1000"
@@ -21236,17 +21236,17 @@ def a_blocks_counters_are_any_int(srv: Server):
         # ...done, and the next takes "(int) Math.ceil((float) 200 / speedMultiplier)";
         ((8, y, 12), "furnace{%s,speed_multiplier:1e-30f,cooking_time_spent:199,cooking_total_time:200,%s}" % (lit, stones),
          {"cooking_time_spent": "0", "cooking_total_time": "2147483647", "Items[{Slot:2b}].id": '"minecraft:stone"'}),
-        # ...and with nothing in it "Mth.clamp(cookingTimer - 2, 0, cookingTotalTime)".
-        ((10, y, 12), "furnace{cooking_time_spent:10,cooking_total_time:-5}", {"cooking_time_spent": "-5"}),
+        # ...and with nothing in it "Math.clamp(cookingTimer - 2, 0, Math.max(0, cookingTotalTime))".
+        ((10, y, 12), "furnace{cooking_time_spent:10,cooking_total_time:-5}", {"cooking_time_spent": "0"}),
         # BrewingStandBlockEntity.serverTick: "(int) Math.ceil(400.0f / speedMultiplier)"
         ((12, y, 12), 'brewing_stand{Fuel:1,speed_multiplier:1e-30f,Items:[%s,{Slot:3b,id:"minecraft:nether_wart",count:1}]}' % bottle,
          {"BrewTime": "2147483647", "total_brew_time": "2147483647", "Fuel": "0"}),
         # CampfireBlockEntity.cookTick: "cookingProgress[slot]++", of one that goes on and of one that is done at once;
         ((4, y, 15), "campfire{%s,CookingTimes:[I;2147483647,5,0,0],CookingTotalTimes:[I;600,-2147483648,0,0]}" % beef(0, 1),
          {"CookingTimes": "[I; -2147483648, 6, 0, 0]", "Items[0].Slot": "0b"}),
-        # ...cooldownTick, of one that is out: the furnace's clamp.
+        # ...cooldownTick, of one that is out: as the furnace's.
         ((6, y, 15), "campfire[lit=false]{%s,CookingTimes:[I;10,0,0,0],CookingTotalTimes:[I;-5,0,0,0]}" % beef(0),
-         {"CookingTimes": "[I; -5, 0, 0, 0]"}),
+         {"CookingTimes": "[I; 0, 0, 0, 0]"}),
         # CrafterBlockEntity.serverTick: "int craftingTicksRemaining = entity.craftingTicksRemaining - 1; if (craftingTicksRemaining < 0)
         # return" - of the least int, of one that is below nought and stays, of one that is more than a byte;
         ((16, y, 12), "crafter{crafting_ticks_remaining:-2147483648}", {"crafting_ticks_remaining": "2147483647"}),
