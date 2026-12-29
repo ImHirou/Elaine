@@ -598,6 +598,7 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
               docs/data-packs-design.md  why data packs are built as they are, and what was counted for it;
               docs/for-opus.md  for Claude Opus alone: where its work here broke (a review, 2026-12-19), what to check before a commit
 .claude/skills/  task playbooks (below)
+tools/release/  what is given to others (docs/versioning.md): build.sh, static_libs.sh (the libraries inside a Linux binary), notices.sh (their licences)
 install.sh    a fresh clone to a built server (install.ps1: the same on Windows);  tools/check.py  build + test, quietly;  tools/ci/checks.sh  what CI checks without building;  .github/  CI, templates
 cmake/who_includes.py  which files reach a header, for the precompiled ones (CMakeLists.txt, MC_PCH)
 cmake/unity_groups.py  which files of the game may be compiled as one (CMakeLists.txt, MC_UNITY)

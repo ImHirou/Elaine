@@ -20,3 +20,23 @@
 `x.y.z` is written in one place, `project(... VERSION x.y.z)` in `CMakeLists.txt`; Minecraft's comes from the generated tables
 (`proto::gen::kVersionName`). The server says both in the first line of its log and to `--version`. `/version` is vanilla's
 command and tells what vanilla's tells: Minecraft's version alone.
+
+## Making a release
+
+One release for each Minecraft version that is kept: `master` for the newest, the branch `mc/<version>` for an older one (`mc/26.3`,
+`mc/26.4`). Each has a tag of its own and two archives, `elaine-<x.y.z>-<Minecraft version>-{linux,windows}-x86_64`.
+
+```sh
+tools/release/build.sh                                     # this tree: build/binaries/<Minecraft version>/, build/release-files/
+tools/release/build.sh .claude/worktrees/release/26.3      # the same of a worktree of mc/26.3 (its generated tables made: mcgen.py generate)
+tools/release/build.sh <tree> linux                        # a part of it: linux, windows, pack
+```
+
+- **The Linux binary has its libraries inside** (`tools/release/static_libs.sh`: OpenSSL, curl, liburing, libdeflate, yyjson, from
+  their released sources, by sha256; libstdc++ too), and asks for glibc 2.38 and a kernel of 6.0. One that `cmake --preset release` links
+  starts on the distribution it was built on and on no other. `build.sh` stops where the binary needs anything else.
+- What is inside is ours to keep new: a security fix of OpenSSL or curl is a new line in `static_libs.sh` and a new `z`.
+- Certificates are the system's: `/etc/ssl`, or where `SSL_CERT_FILE` says.
+- **What is uploaded is what was tested**: the integration tests are run on `build/binaries/<version>/elaine` itself, from that version's tree.
+- An archive holds `LICENSE`, `PLUGIN-EXCEPTION` and the licences of what is inside (`tools/release/notices.sh`). The sources of a
+  release are its tag, so the tag is pushed before the archives are.
