@@ -19,6 +19,7 @@
 #include "golden_chunk.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/snbt.hpp"
+#include "terrain_steps.hpp"
 #include "world/block.hpp"
 #include "worldgen/beard.hpp"
 #include "worldgen/density.hpp"
@@ -527,10 +528,10 @@ TEST(Structure, TheGroundGivesWayAsVanillas) {
             beard.volume(out.data(), v);
             u64 hash = kFnv;
             i32 bent = 0;
-            for (const float f : out) {
-                hash = fnv(hash, std::bit_cast<u32>(f));
-                bent += f != 0.0f;
-            }
+            terrain_steps::in_vanillas_order(v, [&](u32 at) {
+                hash = fnv(hash, std::bit_cast<u32>(out[at]));
+                bent += out[at] != 0.0f;
+            });
             ASSERT_EQ(bent, want.bent) << "beard " << n << ", a volume of " << v.size_x << " x " << v.size_y << " x " << v.size_z;
             ASSERT_EQ(hash, want.hash) << "beard " << n << ", a volume of " << v.size_x << " x " << v.size_y << " x " << v.size_z;
         }
