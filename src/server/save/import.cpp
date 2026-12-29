@@ -480,12 +480,25 @@ static bool convert_marks(nbt::Tag list, const world::Layout& l, base::ByteBuf& 
 // Whether vanilla had finished it: "Status" of 26.3 is "status" since (MoveNoiseBiomesFix). One that had been finished and was
 // being upgraded when it was saved - its cells to be made blocks - says so in "retrogen": all it had is in it (RetroGen:
 // target_status), but where the world below nought was still to be made.
-static bool is_full(nbt::Tag terrain) {
+//
+// That one is of a world of 1.17 or before (ChunkHeightAndBiomeFix): "empty" by its status, whatever is built in it, and to
+// become what it was - "heightmaps" was the last before "full" then, and is "spawn" since (RemapChunkStatusFix). One that is to
+// become less was never finished, and nobody was ever in it.
+enum class Finished : u8 { kNot, kWhole, kFromNoughtUp };
+static Finished finished(nbt::Tag terrain) {
     constexpr std::string_view kFull = "minecraft:full";
-    const nbt::Tag now = terrain.get("status"), again = terrain.get("retrogen");
-    if (text(now ? now : terrain.get("Status")) == kFull) return true;
-    return again.type == nbt::kCompound && text(again.get("target_status")) == kFull &&
-           !bool_or(again, "has_below_zero_retrogen", false);
+    const nbt::Tag now = terrain.get("status");
+    if (text(now ? now : terrain.get("Status")) == kFull) return Finished::kWhole;
+    if (const nbt::Tag old = terrain.get("below_zero_retrogen"); old.type == nbt::kCompound) {
+        const std::string_view target = text(old.get("target_status"));
+        return target == kFull || target == "minecraft:spawn" ? Finished::kFromNoughtUp : Finished::kNot;
+    }
+    const nbt::Tag again = terrain.get("retrogen");
+    if (again.type != nbt::kCompound) return Finished::kNot;
+    const std::string_view target = text(again.get("target_status"));
+    if (bool_or(again, "has_below_zero_retrogen", false))
+        return target == kFull || target == "minecraft:spawn" ? Finished::kFromNoughtUp : Finished::kNot;
+    return target == kFull ? Finished::kWhole : Finished::kNot;
 }
 
 bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz, const world::Layout& l, base::ByteBuf& out,
@@ -497,10 +510,11 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
     if (!can_import(version, "it", err) || !can_import(entities_version, "it", err)) return false;
 
     // What is kept unread: the chunk's other entries, and its entities.
-    static constexpr std::string_view kRead[] = {"DataVersion", "Status",    "status",        "retrogen",
-                                                 "xPos",        "yPos",      "zPos",          "sections",
-                                                 "Heightmaps",  "isLightOn", "InhabitedTime", "block_entities"};
-    const bool full = terrain.type == nbt::kCompound && is_full(terrain);
+    static constexpr std::string_view kRead[] = {
+        "DataVersion", "Status",   "status",   "retrogen",   "below_zero_retrogen", "xPos",          "yPos",
+        "zPos",        "sections", "entities", "Heightmaps", "isLightOn",           "InhabitedTime", "block_entities"};
+    const Finished is = terrain.type == nbt::kCompound ? finished(terrain) : Finished::kNot;
+    const bool full = is != Finished::kNot;
     base::ByteBuf kept, other, tags, block_ticks, fluid_ticks, marks;
     u32 entities = 0;
     if (full) {
@@ -524,23 +538,37 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
         w.end_compound();
         if (n == 0) other.clear();
     }
-    if (const nbt::Tag list = entity_root.type == nbt::kCompound ? entity_root.get("Entities") : nbt::Tag{};
-        list.type == nbt::kList) {
+    const auto keep_entities = [&](nbt::Doc& doc, nbt::Tag list, i32 of) {
+        if (list.type != nbt::kList) return;
         base::ByteBuf one, held;
         nbt::Doc now;
         for (const nbt::Tag e : list.elements()) {
             if (e.type != nbt::kCompound) continue;
             one.clear();
-            const nbt::Tag it = brought_up(nbt::upgrade::What::kEntity, entities_doc, e, entities_version, now, held);
-            append_tag(it.type == nbt::kCompound && it.doc == &now ? now : entities_doc, it, one);
+            const nbt::Tag it = brought_up(nbt::upgrade::What::kEntity, doc, e, of, now, held);
+            append_tag(it.type == nbt::kCompound && it.doc == &now ? now : doc, it, one);
             put_u32(tags, one.len);
             tags.append(one.data, one.len);
             ++entities;
         }
+    };
+    if (entity_root.type == nbt::kCompound) keep_entities(entities_doc, entity_root.get("Entities"), entities_version);
+    // (Until 1.17 they were the chunk's own, and where nobody has been since they are: SerializableChunkData.postLoadChunk.)
+    if (full) keep_entities(terrain_doc, terrain.get("entities"), version);
+    // What is to be put beneath it has places in it where nothing is to be: `missing_bedrock`, a BitSet's words.
+    u8 beneath[1 + 32] = {is == Finished::kFromNoughtUp ? static_cast<u8>(world::kKeptAsImported | world::kNothingBeneath)
+                                                        : world::kKeptAsImported};
+    if (is == Finished::kFromNoughtUp) {
+        const nbt::Tag now = terrain.get("retrogen");
+        const nbt::Tag holes = (now ? now : terrain.get("below_zero_retrogen")).get("missing_bedrock");
+        u32 word = 0;
+        if (holes.type == nbt::kLongArray)
+            for (const nbt::Tag w : holes.elements())
+                if (word < 4) store_le<u64>(beneath + 1 + 8 * word++, static_cast<u64>(w.as_long()));
+        ++stats.of_1_17;
     }
-    if (other.len || entities) {
-        const u8 version = 1;
-        kept.append(&version, 1);
+    if (other.len || entities || is == Finished::kFromNoughtUp) {
+        kept.append(beneath, is == Finished::kFromNoughtUp ? sizeof beneath : 1);
         put_u32(kept, other.len);
         if (other.len) kept.append(other.data, other.len);
         put_u32(kept, entities);
@@ -595,8 +623,18 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
             }
         }
     }
+    // (One that vanilla was already putting something beneath has that, as far as it came, and is left with it.)
+    if (is == Finished::kFromNoughtUp) {
+        bool any = l.min_section >= 0;
+        for (i32 y = l.min_section; y < 0 && !any; ++y) {
+            const world::Section& s = c.sections[static_cast<u32>(y - l.min_section)];
+            any = !s.uniform() || s.get(0) != world::kAir;
+        }
+        if (any) kept.data[32] = world::kKeptAsImported, c.keep = {kept.len - 32, kept.data + 32};
+    }
     // ChunkStatusTasks.isLighted: a full chunk whose light is on is not lit again. ("getBooleanOr("isLightOn", false)")
-    c.status = bool_or(terrain, "isLightOn", false) ? world::ChunkStatus::Lit : world::ChunkStatus::LightReady;
+    c.status =
+        is == Finished::kWhole && bool_or(terrain, "isLightOn", false) ? world::ChunkStatus::Lit : world::ChunkStatus::LightReady;
     c.modified = true;  // not what any generator here would make
     c.post_process = {marks.len, marks.data};
     // "getLongOr("InhabitedTime", 0)"
@@ -610,10 +648,10 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
 
     Converted converted;
     if (const nbt::Tag list = terrain.get("block_entities"); list.type == nbt::kList) {
-        base::ByteBuf held;
+        base::ByteBuf bytes;
         nbt::Doc now;
         for (const nbt::Tag be : list.elements()) {
-            const nbt::Tag it = brought_up(nbt::upgrade::What::kBlockEntity, terrain_doc, be, version, now, held);
+            const nbt::Tag it = brought_up(nbt::upgrade::What::kBlockEntity, terrain_doc, be, version, now, bytes);
             convert_block_entity(it.doc == &now ? now : terrain_doc, it, c, l, converted, stats);
         }
     }
@@ -1197,6 +1235,12 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         static_cast<unsigned long long>(st.chunks), static_cast<double>(base::now_ns() - t0) / 1e9,
         static_cast<unsigned long long>(st.unfinished), static_cast<unsigned long long>(st.block_entities),
         static_cast<unsigned long long>(st.kept_block_entities), static_cast<unsigned long long>(st.entities));
+    if (st.of_1_17)
+        LOG_INFO(
+            "%llu of the chunks were finished before the world went below y 0, and nobody has been in them since: they are as "
+            "they "
+            "were left, and what lies beneath is made as each is first read",
+            static_cast<unsigned long long>(st.of_1_17));
     info.imported = true;
     return true;
 }
