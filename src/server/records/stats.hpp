@@ -77,12 +77,12 @@ class Stats {
 
     // ---- as the player's file keeps it (PlayerData::stats): bytes that begin with a version of their own; none: a new player's.
     //
-    //     u8      version (1)
+    //     u8      version (2), then a big-endian u16: the data version whose ids these are (1 said none: 26.3's)
     //     9 x     the statistics of a kind (gen::Type), in the order of the kinds' ids:
     //             VarInt n, then n x { VarInt how many values lie between the one before (at first: the first there is) and its
     //             own, VarInt its number }
     //
-    // so nearly every one is two bytes, or three. The values' ids are this data version's, as everywhere in that file.
+    // so nearly every one is two bytes, or three.
     void save(base::ByteBuf& out) const;
     // False, and nothing changed: another version, a value its kind has not, more or less than there is. All of what is read is
     // news to its client ("markAllDirty", PlayerList.placeNewPlayer).

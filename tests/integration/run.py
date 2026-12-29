@@ -1284,7 +1284,7 @@ def with_structure_boxes(*boxes: tuple):
                     for name, whole, (x0, y0, z0), (x1, y1, z1) in boxes)
 
     def change(raw: bytes) -> bytes:
-        assert raw[0] == 5 and not raw[1] & 16, (raw[0], raw[1])
+        assert raw[0] == CHUNK_VERSION and not raw[1] & 16, (raw[0], raw[1])
         return raw[:1] + bytes([raw[1] | 16]) + raw[2:] + struct.pack("<I", len(part)) + part
     return change
 
@@ -1295,7 +1295,7 @@ def with_made_entities(*tags: dict):
     records = b"".join(struct.pack("<I", len(tag)) + tag for tag in map(mc.nbt, tags))
 
     def change(raw: bytes) -> bytes:
-        assert raw[0] == 5 and raw[-4:] == bytes(4), (raw[0], raw[-4:])
+        assert raw[0] == CHUNK_VERSION and raw[-4:] == bytes(4), (raw[0], raw[-4:])
         return raw[:-4] + struct.pack("<I", len(records)) + records
     return change
 
@@ -13748,7 +13748,10 @@ def open_and_check_chest(c: Client, pos: tuple, seq: int) -> None:
     settle(c)
 
 
-PLAYER_VERSION = 22    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
+# What a player's file and a chunk's bytes begin with (server/save/player_data.hpp: kPlayerVersion; world/chunk_io.hpp): the version of the file, a byte - of a
+# player the dimension, of a chunk its flags -, and the data version of the numbers in it: of a player's most significant byte first, of a chunk's least.
+PLAYER_VERSION, CHUNK_VERSION = 23, 7
+PLAYER_DATA_VERSION, CHUNK_DATA_VERSION = (struct.pack(order + "H", mc.META["world_version"]) for order in "><")
 
 
 def player_file(name: str) -> str:
@@ -33538,7 +33541,7 @@ def with_kept_entities(*tags: dict):
 
     def change(raw: bytes) -> bytes:
         # (Behind the third: scheduled ticks, those of fluids, marks, who is to be made. Nothing of any, in a chunk nobody touched.)
-        assert raw[0] == 5 and raw[-28:] == bytes(28), (raw[0], raw[-28:])
+        assert raw[0] == CHUNK_VERSION and raw[-28:] == bytes(28), (raw[0], raw[-28:])
         return raw[:-20] + struct.pack("<I", len(kept)) + kept + bytes(16)
     return change
 
@@ -53236,10 +53239,10 @@ def a_creaking_and_its_heart_are_kept_across_a_restart():
             at = raw.index(head + bytes([6]))
             have = head + bytes([6]) + bytes(4) + bytes([2]) + mc.nbt({})
             assert raw[at:at + len(have)] == have, raw[at:at + 20]
-            size, = struct.unpack_from("<I", raw, at - 6)       # (the part: a version and a count of one before the record)
+            size, = struct.unpack_from("<I", raw, at - 8)       # (the part: a version, a data version and a count of one before the record)
             now = head + bytes([0, 0])
-            assert size == 2 + len(have) and raw[at - 1] == 1, (size, raw[at - 6:at])
-            return raw[:at - 6] + struct.pack("<I", 2 + len(now)) + raw[at - 2:at] + now + raw[at + len(have):]
+            assert size == 4 + len(have) and raw[at - 1] == 1, (size, raw[at - 8:at])
+            return raw[:at - 8] + struct.pack("<I", 4 + len(now)) + raw[at - 4:at] + now + raw[at + len(have):]
         rewrite_chunk(world, x >> 4, z >> 4, forgotten)
 
         srv = Server(EXE, world=world)
