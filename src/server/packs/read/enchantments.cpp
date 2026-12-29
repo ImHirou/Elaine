@@ -124,7 +124,9 @@ void read_enchantments(const Reading& r, Once& out) {
     for (u32 i = 0; i < std::size(proto::gen::recipe::jar::kEnchantmentMinCost); ++i)
         least[i] = std::to_array(proto::gen::recipe::jar::kEnchantmentMinCost[i]);
     std::vector<unsigned> does = r.rows<unsigned>(kFolder, combat::jar::kDoes);
-    auto effects = std::make_shared<EnchantmentEffects>();
+    // (What read_archetypes has read of the same kind is in it already.)
+    auto effects =
+        out.start.effects ? std::make_shared<EnchantmentEffects>(*out.start.effects) : std::make_shared<EnchantmentEffects>();
     if (!r.files.may().keep(rows.size() * (sizeof(void*) * 2 + sizeof(EnchantmentDoes)))) return;
     effects->all.resize(rows.size());
     std::vector<bool> as_in_the_jar(rows.size());

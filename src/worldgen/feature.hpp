@@ -52,9 +52,9 @@ struct FeatureWork {
 
     // A tree (tree.cpp). What it set, as TreeFeature.place keeps it - in sets with a Java HashSet's order...
     JavaHashSet roots, trunks, foliage, decorations;
-    JavaHashSet to_check[7];  // updateLeaves: the leaves still to be given their distance, a set a distance
-    JavaHashSet blacklist;    // AttachedToLeavesDecorator: where nothing more is hung
-    JavaHashSet fallen;       // FallenTreeFeature: the log that lies
+    std::vector<Pos> to_check, next_to_check;  // updateLeaves: what is to be looked around from, and what after that
+    JavaHashSet blacklist;                     // AttachedToLeavesDecorator: where nothing more is hung
+    JavaHashSet fallen;                        // FallenTreeFeature: the log that lies
     // ...and as its decorators are handed it (TreeDecorator.Context): lists by height.
     std::vector<Pos> logs, leaves, root_list;
     std::vector<Pos> list;  // whatever a placer or a decorator makes a list of
@@ -223,6 +223,7 @@ class Decorator {
     bool place_speleothem(const ft::Speleothem& speleothem, FeatureRandom& random, Pos origin);
     bool place_speleothem_cluster(const ft::SpeleothemCluster& cluster, FeatureRandom& random, Pos origin);
     bool place_large_speleothem(const ft::LargeSpeleothem& speleothem, FeatureRandom& random, Pos origin);
+    bool place_crevasse(const ft::Crevasse& crevasse, FeatureRandom& random, Pos origin);
     bool place_geode(const ft::Geode& geode, FeatureRandom& random, Pos origin);
     bool place_multiface_growth(const ft::Multiface& growth, FeatureRandom& random, Pos origin);
     bool place_sculk_patch(const ft::SculkPatch& patch, FeatureRandom& random, Pos origin);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// `/locate structure`, `/locate biome` and `/locate poi`: LocateCommand of the 26.3 jar, and what it asks -
+// `/locate structure`, `/locate biome` and `/locate poi`: LocateCommand of the 26.4 jar, and what it asks -
 // ChunkGenerator.findNearestMapStructure and BiomeSource.findClosestBiome3d, which are worldgen's (worldgen/locate.hpp), and the
 // points of interest (world/poi.hpp), which answer there and then.
 //

@@ -12,6 +12,7 @@
 #include "server/packs/read/sounds.hpp"
 #include "server/packs/record.hpp"
 
+#include PROTO_GEN_BLOCK_INFO_HPP
 #include PROTO_GEN_FOOD_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -47,7 +48,7 @@ void read_instruments(const Reading& r, Once& out) {
     WrittenSounds& sounds = sounds_of(out);
     // (One whose file is wrong is heard by nobody, and is not to be waited for.)
     std::vector<food::Instrument> rows = r.rows<food::Instrument>(
-        kFolder, food::jar::kInstruments, {static_cast<u16>(proto::gen::sound::kIntentionallyEmpty), 0, 0.0f, 0});
+        kFolder, food::jar::kInstruments, {proto::gen::kNoSound, 0, 0.0f, 0});
     r.each(kFolder, [&](const Element& e, std::string& why) {
         Record its(r, e, why);
         const u16 sound = sounds.of(its, "sound_event");

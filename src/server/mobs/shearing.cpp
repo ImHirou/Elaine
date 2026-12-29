@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What a dispenser's shears take off whoever stands before it. Ports of (26.3):
-//   ShearsDispenseItemBehavior.tryShearEntity   the first of those in the block that is `Shearable` and ready: a sheep, a
+// What a dispenser's shears take off whoever stands before it. Ports of (26.4):
+//   ShearDispenseBehavior.tryShearEntity        the first of those in the block that is `Shearable` and ready: a sheep, a
 //                                               mooshroom, a snow golem, a bogged, a sulfur cube - each shorn by its own
 //                                               function, in its class's file -, and a copper golem, which is here
 //   CopperGolem.shear, readyForShearing         the flower off its antenna - by a hand too (mob_copper_golem.cpp)
@@ -46,12 +46,12 @@ bool Game::shears_ready(u32 row) const {
             const ItemStack& flower = equipment(row, kAntenna);
             return !flower.empty() && base::among(gen::kShearableFromCopperGolem, flower.item());
         }
-        case entity_type::kSulfurCube: return SulfurCubeCode::has_block(*this, row);  // "hasBodyItem()"
+        case entity_type::kSulfurCube: return SulfurCubeCode::shears_ready(*this, row);
         default: return false;
     }
 }
 
-// ShearsDispenseItemBehavior.tryShearEntity: of those in the block the first that is on a lead, or holds one, is cut off
+// ShearDispenseBehavior.tryShearEntity: of those in the block the first that is on a lead, or holds one, is cut off
 // (shearOffAllLeashConnections(null): of whatever it is, whether it lives or not) - or, if that comes first, one that is alive
 // and ready is shorn, and it is told of where they stand. False: there is none.
 bool Game::shear_somebody(BlockPos at, const ItemStack& tool) {

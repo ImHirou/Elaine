@@ -35,6 +35,8 @@ void read_enchantments(const Reading& r, Once& out);    // enchantments.cpp: enc
 void read_trial_spawners(const Reading& r, Once& out);  // trial_spawners.cpp: trial_spawner/
 void read_enchantment_providers(const Reading& r, Once& out);  // enchantment_providers.cpp: enchantment_provider/
 void read_transformers(const Reading& r, Once& out);           // transformers.cpp: block_transformer/
+void read_block_sounds(const Reading& r, Once& out);           // block_sounds.cpp: block_sound_set/
+void read_dispense(const Reading& r, Once& out);               // dispense.cpp: dispense_behavior/
 void read_carvers(const Reading& r, Once& out);                // carvers.cpp: worldgen/carver/
 void read_generation(const Reading& r,
                      Once& out);  // generation.cpp: what worlds of noise are made by, worldgen/{noise_settings,noise,

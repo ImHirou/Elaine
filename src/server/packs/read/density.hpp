@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Density functions out of the files (net.minecraft.world.level.levelgen.densityfunction: DensityFunction.CODEC and the codec of
-// every type, 26.3) into worldgen::Functions, whose compiler makes the rows of the density program of them
+// every type, 26.4) into worldgen::Functions, whose compiler makes the rows of the density program of them
 // (worldgen/compile.hpp).
 #pragma once
 
@@ -33,6 +33,7 @@ class FunctionReader {
     u32 written_out(Record& its);
     u32 curve(Record& in, yyjson_val* its, float& constant);
     u32 noise(Record& its);
+    i32 end(Record& its, std::string_view key, u32& anchors);
 
     const Reading& r_;
     worldgen::Functions& to_;

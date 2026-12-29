@@ -18,6 +18,7 @@
 // All of it goes by the tags as the server starts with them (Reading::tags): what is generated is the seed's and the place's.
 #pragma once
 
+#include <array>
 #include <map>
 #include <memory>
 #include <span>
@@ -51,6 +52,9 @@ class FeatureRows {
     // ---- what a field names, as a row. (Where the record is wrong already, or comes to be, it is row 0.)
     // PlacedFeature.CODEC: a name, or one that is written out - a row of its own each time. Of ft::kPlaced.
     u16 placed(Record& in, std::string_view key);
+    // PlacementModifier.modifyXzDomain of all of a placed feature's, from {0, 0}: from how many blocks before the first of its
+    // chunk to how many behind it a place may be, along x or z.
+    std::array<i32, 2> domain(u32 placed) const;
     // ...and of a record that is the one written out (PlacedFeature.DIRECT_CODEC). kNone, and the record says what is wrong.
     u32 written_out(Record& its);
     // PlacedFeature.LIST_CODEC: a tag, a name, one that is written out, or a list of the last two. (`never_empty`:

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Material rules and conditions out of the files (net.minecraft.world.level.levelgen.material, 26.3), and the rows a world has of
+// Material rules and conditions out of the files (net.minecraft.world.level.levelgen.material, 26.4), and the rows a world has of
 // them (proto::gen::worldgen::kMaterialRules). A rule is read once and made into rows for each preset that goes by it: its
 // heights are counted from the bottom, the top and the sea of a world (VerticalAnchor), and its veins are functions of that
 // world's compiler.
@@ -23,7 +23,7 @@ struct Anchor {
     enum From : u8 { kAbsolute, kAboveBottom, kBelowTop, kSeaLevel } from = kAbsolute;
     i32 at = 0;
 };
-// WorldGenerationContext: what of a level its generator fills, and its sea.
+// VerticalAnchor.Context: what of a level its generator fills, and its sea.
 struct GeneratedHeights {
     i32 min_y, height, sea_level;
     i32 y(Anchor a) const;  // resolveY
@@ -44,6 +44,8 @@ struct MaterialRows {
     std::vector<std::string> name_text;
 
     static MaterialRows of_the_jar();
+    // Preset::default_block: what a rule gives whatever its conditions say - or air, of one that may give nothing.
+    u16 given_always(u32 rule) const;
 };
 
 class RuleReader {

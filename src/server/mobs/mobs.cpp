@@ -295,7 +295,7 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.movement_speed = ents_.attrs.value(slot, attr::kMovementSpeed);
     s.on_ground = mv.body.on_ground;
     s.in_water = mv.body.in_water, s.eyes_in_water = mv.body.eyes_in_water;
-    s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
+    s.in_lava = phys::is_in_lava(mv.body);
     s.malus = mobs::kMalus[mobs::kMalusRow[type]];
     if (UNLIKELY(mob.classes & mobs::kClassTamableAnimal)) s.malus = malus_of(row, mind_of(slot));
     if (UNLIKELY(heart_bound(row))) {  // Creaking.setTransient, and what its navigation's search asks (HomeNodeEvaluator)
@@ -401,6 +401,9 @@ void Game::store_self(u32 row, const ai::Self& self) {
 void Game::think(MobTick& t) {
     ai::Mind& m = t.mind;
     const ClassHooks& own_code = hooks_of(m.type);
+    // Mob.isLookControlActive: not in the tick behind a command that turned it (Mob.tick forgets it at its end - of one that dies
+    // or has no thought as well).
+    if (UNLIKELY(m.bits & ai::kLookHeld)) m.bits &= static_cast<u8>(~ai::kLookHeld), t.self.look_held = true;
     const bool creaking = UNLIKELY(t.type.classes & mobs::kClassCreaking);
     if (creaking) creaking_looks(t);             // (the head of Creaking.aiStep, which comes before Monster's: mob_creaking.cpp)
     m.steer.xxa *= 0.98f, m.steer.zza *= 0.98f;  // applyInput
@@ -481,8 +484,8 @@ void Game::think(MobTick& t) {
     } else if (LIKELY(!frozen)) {
         ai::move_control(m, t.self, world_);
     }
-    if (UNLIKELY(frozen || (m.bits & ai::kLookHeld)))  // Mob.isLookControlActive
-        m.bits &= static_cast<u8>(~ai::kLookHeld);
+    if (UNLIKELY(frozen || t.self.look_held))
+        ;
     else if (UNLIKELY(own_code.look_control != nullptr))
         own_code.look_control(t);
     else if (UNLIKELY(t.type.smooth_look != 0))

@@ -65,8 +65,7 @@ struct Idle {
     u32 called() const { return 1; }
     Types::Body function(u32, const Types::Source&, bool) {
         text::Text why;
-        std::string thrown;
-        return lines.function(callee, {}, why, thrown);
+        return lines.function(callee, {}, why);
     }
     Types::Source inner(Types::Source source) const { return source.silent = true, source; }
     bool hears(const Types::Source&) const { return false; }
@@ -107,12 +106,11 @@ void run_benchmarks() {
     KeptLines lines(r, packs);
     cmd::Error error;
     text::Text why;
-    std::string thrown;
 
     Idle idle(lines);
     cmd::Source source;
     source.level = cmd::kGamemasters;
-    const KeptLines::Body hundred = lines.function(0, {}, why, thrown);
+    const KeptLines::Body hundred = lines.function(0, {}, why);
     bench("run: a function of a hundred lines", 100, "M lines/s", [&] {
         idle.queue.begin(hundred, source);
         idle.queue.run(65536, 65536);
@@ -122,7 +120,7 @@ void run_benchmarks() {
         idle.queue.begin(call, source);
         idle.queue.run(65536, 65536);
     });
-    const KeptLines::Body calls = lines.function(2, {}, why, thrown);
+    const KeptLines::Body calls = lines.function(2, {}, why);
     bench("run: a call of a function of one line", 100, "M calls/s", [&] {
         idle.callee = 3;
         idle.queue.begin(calls, source);
@@ -150,10 +148,10 @@ void run_benchmarks() {
         given[i].parse(tags[i]);
     }
     bench("macro: a line filled in as before", 1, "M lines/s",
-          [&] { g_sink += lines.function(1, given[0].root(), why, thrown)->size(); });
+          [&] { g_sink += lines.function(1, given[0].root(), why)->size(); });
     u32 turn = 0;
     bench("macro: a line filled in anew, and read", 1000, "k lines/s",
-          [&] { g_sink += lines.function(1, given[++turn & 15].root(), why, thrown)->size(); });
+          [&] { g_sink += lines.function(1, given[++turn & 15].root(), why)->size(); });
 
     Scoreboard board;
     {

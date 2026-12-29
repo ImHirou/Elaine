@@ -5,7 +5,7 @@
 // (docs/conventions/mob-ai.md, "A class's hooks"), each function named for the method it follows:
 //   AbstractNautilus   mobInteract, tryToTame, usePlayerItem, doPlayerRide, checkRestriction, tickRidden, tick (applyEffects, its
 //                      dash), canJump, handleStartJump, setDashing, hurtServer, finalizeSpawn, canUseSlot,
-//                      canDispenserEquipIntoSlot, getEquipSound, openCustomInventoryScreen, requiresCustomPersistence,
+//                      canDispenserEquipIntoSlot, getSaddleEquipSound, openCustomInventoryScreen, requiresCustomPersistence,
 //                      isAggravated
 //   Nautilus, ZombieNautilus   what is heard of them, canBeLeashed, updateActivity; the variant of the second (finalizeSpawn)
 //   NautilusAi         initMemories, findNearestValidAttackTarget, setAngerTarget, ATTACK_TARGET_CONDITIONS
@@ -196,10 +196,8 @@ struct ClassCode<AbstractNautilus> {
     static Answer dispenser_slot(const Game&, u32, u32 slot) {
         return slot == eq::kBody || slot == eq::kSaddle ? Answer::kYes : Answer::kSuper;
     }
-    // getEquipSound, of a saddle; an armour's is what the stack says.
-    static item::Sound equip_sound(const Game& g, u32 row, u32 slot, const item::Sound& sound) {
-        if (slot != eq::kSaddle) return sound;
-        return item::Sound::of(heard(g, row, {snd::kItemNautilusSaddleUnderwaterEquip, snd::kItemNautilusSaddleEquip}));
+    static u32 saddle_sound(const Game& g, u32 row) {  // getSaddleEquipSound
+        return heard(g, row, {snd::kItemNautilusSaddleUnderwaterEquip, snd::kItemNautilusSaddleEquip});
     }
 
     // ---- somebody on it
@@ -555,7 +553,7 @@ constinit const ClassHooks kHooksAbstractNautilus = {.step = ClassCode<AbstractN
                                                      .use_item = ClassCode<AbstractNautilus>::use_item,
                                                      .dispenser_slot = ClassCode<AbstractNautilus>::dispenser_slot,
                                                      .can_use_slot = ClassCode<AbstractNautilus>::can_use_slot,
-                                                     .equip_sound = ClassCode<AbstractNautilus>::equip_sound,
+                                                     .saddle_sound = ClassCode<AbstractNautilus>::saddle_sound,
                                                      .ridden = ClassCode<AbstractNautilus>::ridden,
                                                      .can_jump = ClassCode<AbstractNautilus>::can_jump,
                                                      .jump = ClassCode<AbstractNautilus>::jump,

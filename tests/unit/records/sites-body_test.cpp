@@ -110,15 +110,15 @@ struct Falls {
         dim.ticking(0, 0);
         kind.player = kind.steps = true;
     }
-    // Its packet: so much up or down. What it says of a fall that is over, and that is taken.
-    u8 goes(double dy, bool on_ground = false) {
+    // Its packet: so much up or down. Whether it says that a fall is over, and that is taken.
+    bool goes(double dy, bool on_ground = false) {
         const double from[3] = {m.pos[0], m.pos[1], m.pos[2]};
         m.pos[1] += dy;
         phys::World world{dim, scratch};
         phys::Movement leg{};
         phys::Checked check;
         phys::player_moved(world, kind, m, b, own, from, on_ground, 0.0f, leg, check);
-        return std::exchange(b.fall_over, u8{0});
+        return std::exchange(b.fall_over, false);
     }
 };
 
@@ -126,30 +126,53 @@ struct Falls {
 
 TEST(Deeds, ThePhysicsSaysWhenAFallIsOver) {
     Falls p;
-    EXPECT_EQ(p.goes(-0.5), 0);
-    EXPECT_EQ(p.goes(-0.75), 0);
+    EXPECT_FALSE(p.goes(-0.5));
+    EXPECT_FALSE(p.goes(-0.75));
     EXPECT_EQ(p.b.fall_distance, 1.25);
-    // "if (movedUpwards) player.resetFallDistance()": where it is now.
-    EXPECT_EQ(p.goes(0.25), phys::kFallOver);
+    // "if (movedUpwards) player.resetFallDistance()"
+    EXPECT_TRUE(p.goes(0.25));
     EXPECT_EQ(p.b.fall_distance, 0.0);
-    // A cobweb under a fast fall breaks it before the way is gone, so from where that began - and it falls on from there.
-    EXPECT_EQ(p.goes(-1.0), 0);
+    // A cobweb that its way leads through (ServerPlayer.fallDamageResettingHack) ends what it fell before - and all of that way
+    // counts behind it.
+    EXPECT_FALSE(p.goes(-1.0));
     ASSERT_EQ(p.m.pos[1], -52.0);
     p.dim.set_block(0, -54, 0, state_of("minecraft:cobweb"));
-    EXPECT_EQ(p.goes(-3.0), phys::kFallOverAhead);
+    EXPECT_TRUE(p.goes(-3.0));
+    EXPECT_EQ(p.b.fall_distance, 3.0);
+    // ...and one that only its side brushes, its middle in the cell beside, does not.
+    p.m.pos[0] = 1.2, p.b.fall_distance = 0.0, p.m.pos[1] = -52.0;
+    EXPECT_FALSE(p.goes(-3.0));
     EXPECT_EQ(p.b.fall_distance, 3.0);
 }
 
 TEST(Deeds, ALandingIsOverBehindTheBlock) {
     Falls p;
     p.m.pos[1] = -58.0;
-    EXPECT_EQ(p.goes(-1.0), 0);
+    EXPECT_FALSE(p.goes(-1.0));
     // What the ground makes of the fall comes first (Block.fallOn), and whoever has died of it has no fall to tell of: the
     // physics leaves that to who asks the block.
-    EXPECT_EQ(p.goes(-1.0, true), 0);
+    EXPECT_FALSE(p.goes(-1.0, true));
     EXPECT_TRUE(p.b.landed);
     EXPECT_EQ(p.b.landed_distance, 2.0);
     p.b.landed = false;
     // Who stands has no fall that anything could end - which is said all the same: nobody asks who has not begun one.
-    EXPECT_EQ(p.goes(0.0, true), phys::kFallOver);
+    EXPECT_TRUE(p.goes(0.0, true));
+}
+
+TEST(Deeds, WaterTakesWhatWasFallenAndDoesNotEndTheFall) {
+    // EntityFluidInteraction.getFallDistanceMultiplier: nought, for as long as it is in water or came through some since its last
+    // look at the fluids - and resetFallDistance, which tells how deep the fall was, is not asked for by that.
+    Falls p;
+    p.dim.set_block(0, -54, 0, state_of("minecraft:water"));
+    EXPECT_FALSE(p.goes(-1.0));
+    EXPECT_EQ(p.b.fall_distance, 1.0);
+    EXPECT_FALSE(p.goes(-6.0));  // through it, and out below
+    EXPECT_TRUE(p.b.touched_water);
+    EXPECT_EQ(p.b.fall_distance, 0.0);
+    EXPECT_FALSE(p.goes(-1.0));  // (it has not looked again)
+    EXPECT_EQ(p.b.fall_distance, 0.0);
+    p.b.touched_water = false;  // (its tick)
+    EXPECT_FALSE(p.goes(-0.5));
+    EXPECT_EQ(p.b.fall_distance, 0.5);
+    EXPECT_TRUE(p.goes(0.5));  // it goes up: that ends the fall
 }

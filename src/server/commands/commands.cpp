@@ -2,7 +2,7 @@
 // Commands: who may run them, what running one means here, and the server's own - written
 // against the same registration a plugin will use (server/commands/command.hpp).
 //
-// The rules are vanilla's, read from the 26.3 jar; each function names what it follows:
+// The rules are vanilla's, read from the 26.4 jar; each function names what it follows:
 //   Commands (performCommand, finishParsing, sendCommands), CommandSourceStack (sendSuccess,
 //   sendFailure, broadcastToAdmins), ServerGamePacketListenerImpl (handleChatCommand,
 //   tryHandleChat, detectRateSpam), PlayerList (op, deop, sendPlayerPermissionLevel),
@@ -1249,9 +1249,10 @@ void Game::remove_entity(u32 slot, bool leaves, bool killed) {
     if (UNLIKELY(!raids_.empty())) raider_gone(ents_.by_slot(slot));  // (what its raid counts it as until it next looks)
     unride(ents_.by_slot(slot), leaves);                              // setRemoved: it gets off, and whoever sits on it does
     if (UNLIKELY(holds_.find(slot) != nullptr)) {
-        // AbstractChestBoat, AbstractMinecartContainer.remove: "if (reason.shouldDestroy()) Containers.dropContents(level(),
-        // this, this)", ahead of anything else of it. (What a horse carries falls when it dies.)
-        if (!leaves && entity::is_hull(ents_.type[ents_.by_slot(slot)])) drop_hold(slot);
+        // AbstractChestBoat, AbstractMinecartContainer.remove, chestVehicleRemoved: "if (reason.shouldDestroy() &&
+        // getGameRules().get(ENTITY_DROPS)) Containers.dropContents(serverLevel, entity, this)", ahead of anything else of it.
+        // (What a horse carries falls when it dies.)
+        if (!leaves && entity_drops_ && entity::is_hull(ents_.type[ents_.by_slot(slot)])) drop_hold(slot);
         hold_gone(slot);
     }
     // AbstractBoat.remove, behind that: "if (reason.shouldDestroy() && isLeashed()) dropLeash()". (A mob has no such thing: its
@@ -2763,7 +2764,7 @@ struct Game::Commands {
     // ---- /item (replace|fill|override) (entity <target>|block <target>) <slots> from (entity <source>|block <source>)
     //      <sourceSlots> [<modifier>], ... with <item> [<count>]; /item modify (entity <target>|block <target>) <slots>
     //      <modifier>
-    // ItemCommands, EntityItemAccessor and BlockItemAccessor (26.3): `replace` puts each stack in once, `fill` begins again when
+    // ItemCommands, EntityItemAccessor and BlockItemAccessor (26.4): `replace` puts each stack in once, `fill` begins again when
     // they are used up, `override` empties the slots there are no more stacks for. Whose slots, and what setting one does, is
     // Game::Slots; which slots an argument means is SlotCollection.
     //
@@ -3779,7 +3780,7 @@ void Game::fill_commands(cmd::Registry& r) {
     r.add("datapack @4create <id:string> <description:component>", cmd::kGamemasters, &Packs::create);
     r.add("debug start", cmd::kAdmins, &Profiling::debug_start);
     r.add("debug stop", cmd::kAdmins, &Profiling::debug_stop);
-    r.end("debug function <name:function>", cmd::kAdmins, cmd::Stage::kTrace);
+    r.end("debug @3function <name:function>", cmd::kAdmins, cmd::Stage::kTrace);  // (DebugCommand asks once more there)
     r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
     r.add("dialog show <targets:players> <dialog:dialog>", cmd::kGamemasters, &C::show);
     r.add("dialog clear <targets:players>", cmd::kGamemasters, &C::show);

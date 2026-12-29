@@ -22,7 +22,8 @@ def commands264_loot_is_held_against_its_context(srv: Server):
     a = _c264_op(srv)
     since = len(srv.read_log())
     assert said_one(a, "loot give @s loot minecraft:blocks/coal_ore") == NOT_VALID      # (how much coal asks for the tool's fortune)
-    srv.wait_log("minecraft:blocks/coal_ore: minecraft:apply_bonus asks for minecraft:tool", since=since)
+    srv.wait_log("{minecraft:blocks/coal_ore@minecraft:loot_table}.pools[0].entries[0].children[1].modifier.functions[0]: "
+                 "Parameters [<parameter minecraft:tool>] are not provided in this context", since=since)
     assert said_one(a, "loot give @s fish minecraft:blocks/coal_ore ~ ~ ~")["translate"] == "commands.drop.success.single"
     assert said_one(a, "loot give @s loot minecraft:blocks/stone")["translate"] == "commands.drop.success.single"
     takes = "{type:copy_name,source:attacker%s}"
@@ -56,18 +57,28 @@ def commands264_functions_are_held_to_what_there_is():
             "e/function/recipe.mcfunction": ["recipe give @s e:none"],
             "e/function/loot.mcfunction": ["say here", "loot give @s loot minecraft:blocks/coal_ore"],
             "e/function/fills.mcfunction": ["$loot give @s loot minecraft:blocks/$(what)"],
+            "e/function/long.mcfunction": ["$say " + "$(a)" * 70],
             "e/function/both.mcfunction": ["$loot give @s loot minecraft:blocks/$(what)", "$nonsense $(what)"]})
         srv = w.start()
         a = _packs_op(srv)
-        assert suggestions(a, "/function e:")[2] == ["e:both", "e:fills", "e:own"], suggestions(a, "/function e:")
+        assert suggestions(a, "/function e:")[2] == ["e:both", "e:fills", "e:long", "e:own"], suggestions(a, "/function e:")
         log = srv.read_log()
         assert "Failed to load function e:none" in log and "Failed to load function e:recipe" in log and "Failed to load function e:loot" in log, log
         assert "commands.advancement.grant.one.to.one.success" in str(run_command(a, "function e:own")["said"])
         assert "instantiationFailure" not in str(run_command(a, "function e:fills {what:'stone'}")["said"])
         wrong = str(run_command(a, "function e:fills {what:'coal_ore'}")["said"])
-        assert "commands.function.error.validation" in wrong and "Failed to validate function 'e:fills': " in wrong, wrong
+        lacks = " at {minecraft:blocks/coal_ore@minecraft:loot_table}.pools[0].entries[0].children[1].modifier.functions[0]: " \
+                "Parameters [<parameter minecraft:tool>] are not provided in this context"
+        assert "commands.function.error.validation" in wrong and "Failed to validate function 'e:fills': " + lacks in wrong, wrong
         wrong = str(run_command(a, "function e:both {what:'coal_ore'}")["said"])
         assert "commands.function.error.parse" in wrong and "commands.function.error.validation" not in wrong, wrong
+        # One that grows over two million letters is such an error as well, and no more the end of all that runs (26.3: "command.failed").
+        words = run_command(a, "function e:long {a:%s}" % ("x" * 30_000))["said"]
+        assert words[-1] == failure(tr("commands.function.instantiationFailure", "e:long", tr("commands.function.error.validation", "e:long",
+                                       "Command too long: 2010004 characters, contents: say " + "x" * 508 + "..."))), str(words)[:600]
+        # `debug function` asks for the level once more than `debug` does, and is told so: a client asks before it runs one by a click.
+        debug = a.commands["children"]["debug"]
+        assert debug["restricted"] and debug["children"]["function"]["restricted"] and not debug["children"]["start"]["restricted"], debug
 
 
 @test()
@@ -132,5 +143,13 @@ def commands264_a_turned_mob_stays_so_for_a_tick(srv: Server):
     assert bowed()
     step_game(a, 1)
     assert bowed()
+    step_game(a, 1)
+    assert not bowed()
+    # One that has no thought forgets it with that tick too (the end of Mob.tick): it is not kept for when it thinks again.
+    run_command(a, "data merge entity @e[type=pig,limit=1] {NoAI:1b}")
+    run_command(a, "rotate @e[type=pig,limit=1] 90 45")
+    step_game(a, 1)
+    assert bowed()
+    run_command(a, "data merge entity @e[type=pig,limit=1] {NoAI:0b}")
     step_game(a, 1)
     assert not bowed()

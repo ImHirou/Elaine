@@ -7,6 +7,7 @@
 #include <iterator>
 #include <utility>
 
+#include "server/packs/state_provider.hpp"
 #include "server/save/tag_values.hpp"
 #include "worldgen/random.hpp"
 
@@ -23,7 +24,6 @@ constexpr std::string_view kRules = "worldgen/material_rule", kConditions = "wor
 constexpr u32 kMostRows = 0xFFFF;  // (a row is a u16 wherever another names it)
 constexpr u32 kMostDeep = 1000;    // rules within rules, through whatever is named: one that names itself is beyond any number
 constexpr u64 kSteps = 200, kBytes = 400;
-constexpr i32 kLeastY = -2032, kMostY = 2031;  // DimensionType.MIN_Y, MAX_Y
 
 template <class T, u32 N>
 std::vector<T> own(const T (&rows)[N]) {
@@ -47,21 +47,12 @@ Anchor read_anchor(const Reading& r, Record& in, std::string_view key) {
     if (!in.good()) return out;
     yyjson_val* const json = in.look(key).json;
     if (!json) return in.no("No key " + std::string(key)), out;
-    // "Codec.xor(absolute, Codec.xor(above_bottom, Codec.xor(below_top, relative_to_sea_level)))": of two that both are read
-    // there is none, and of two of which one is no number of these there is the other.
-    static constexpr std::string_view kFrom[] = {"absolute", "above_bottom", "below_top", "relative_to_sea_level"};
-    i32 which = -1;
-    for (i32 i = static_cast<i32>(std::size(kFrom)) - 1; i >= 0; --i) {
-        std::string unsaid;
-        Record one(r, json, nbt::Tag{}, unsaid);
-        const i32 at = one.good() && one.has(kFrom[i]) ? one.whole(kFrom[i], kLeastY, kMostY) : 0;
-        if (!one.good() || !one.has(kFrom[i])) continue;
-        which = which < 0 ? i : -1;
-        if (which >= 0) out = {static_cast<Anchor::From>(i), at};
-    }
-    if (which < 0)
+    BlockPredicate::Anchor its;
+    if (!read_anchor(r, {json, nbt::Tag{}}, its))
         in.no("Not one of absolute, above_bottom, below_top, relative_to_sea_level, from -2032 to 2031 (" + std::string(key) +
               ")");
+    static_assert(static_cast<u32>(BlockPredicate::Anchor::kSeaLevel) == Anchor::kSeaLevel);
+    out = {static_cast<Anchor::From>(its.from), its.at};
     return out;
 }
 
@@ -91,6 +82,13 @@ MaterialRows MaterialRows::of_the_jar() {
                      {}};
     for (const std::string_view name : wg::jar::kRandomNameText) out.name_text.emplace_back(name);
     return out;
+}
+
+u16 MaterialRows::given_always(u32 rule) const {
+    // (A row stands behind those it is made of: this comes to an end.)
+    while (rules[rule].op == wg::RuleOp::kSequence && rules[rule].b != 0)
+        rule = children[static_cast<u32>(rules[rule].a) + rules[rule].b - 1];
+    return rules[rule].op == wg::RuleOp::kBlock ? rules[rule].a : u16{world::kAir};
 }
 
 // ---------------------------------------------------------------------------- read

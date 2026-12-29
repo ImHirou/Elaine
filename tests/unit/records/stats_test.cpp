@@ -16,8 +16,10 @@
 
 #include "proto/packets.hpp"
 #include "proto/wire.hpp"
+#include "world/block.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
+#include PROTO_GEN_ITEMS_HPP
 
 using server::Stats;
 namespace st = server::stat;  // (`stat` is a function of the system's)
@@ -198,12 +200,13 @@ TEST(Stats, AreKeptAsTheLayoutSays) {
     s.set(st::mined(1), 10);
     s.set(st::killed(160), kMost);
     s.set(st::killed_by(0), -1);
-    const Bytes expected = {1,                                            // the version
-                            2, 1,    10,   3,    0xAC, 0x02,              // mined: the second there is, the third behind that
-                            0, 0,    0,    0,    0,                       // crafted, used, broken, picked_up, dropped
-                            1, 0xA0, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x07,  // killed: the last there is
-                            1, 0,    0xFF, 0xFF, 0xFF, 0xFF, 0x0F,        // killed_by: the first
-                            2, 0,    2,    3,    0};                      // custom: leave_game, time_since_rest
+    constexpr u8 kHigh = proto::gen::kWorldVersion >> 8, kLow = proto::gen::kWorldVersion & 0xFF;
+    const Bytes expected = {2, kHigh, kLow,                                // the version, and whose numbers they are
+                            2, 1,     10,   3,    0xAC, 0x02,              // mined: the second there is, the third behind that
+                            0, 0,     0,    0,    0,                       // crafted, used, broken, picked_up, dropped
+                            1, 0xA0,  0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x07,  // killed: 160
+                            1, 0,     0xFF, 0xFF, 0xFF, 0xFF, 0x0F,        // killed_by: the first
+                            2, 0,     2,    3,    0};                      // custom: leave_game, time_since_rest
     EXPECT_EQ(kept(s), expected);
     Stats back;
     back.set(st::used(9), 9);  // (of what it had before nothing stays)
@@ -221,9 +224,34 @@ TEST(Stats, AreKeptAsTheLayoutSays) {
     EXPECT_EQ(kept(back), expected) << "and what a client has been told is not kept";
 
     // Nobody's: none of any kind.
-    EXPECT_EQ(kept(Stats{}), (Bytes{1, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+    EXPECT_EQ(kept(Stats{}), (Bytes{2, kHigh, kLow, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
     ASSERT_TRUE(back.load({}));
     EXPECT_EQ(back.size(), 0u);
+}
+
+// Version 1 did not say whose its numbers are, for they were 26.3's: what a player did with a thing is what it did with that
+// thing, wherever it stands now.
+TEST(Stats, ThoseOfTwentySixThreeAreOfTheSameThings) {
+    // mined: a jukebox (332). crafted: a chest (404). used, broken, picked_up: nothing. dropped: a diamond sword (1050). killed:
+    // a pig (101), a zombie (154). killed_by: a zombie. custom: leave_game (0), the last there is (77).
+    const Bytes then = {1, 1, 0xCC, 0x02, 7,  1,  0x94, 0x03, 8,    0,  0, 0, 1, 0x9A, 0x08,
+                        9, 2, 101,  10,   52, 11, 1,    0x9A, 0x01, 12, 2, 0, 1, 76,   2};
+    Stats s;
+    ASSERT_TRUE(s.load(then));
+    EXPECT_EQ(s.size(), 8u);
+    EXPECT_EQ(s.get(st::mined(world::block_of(proto::gen::block::kJukebox))), 7);
+    EXPECT_EQ(s.get(st::crafted(proto::gen::item::kChest)), 8);
+    EXPECT_EQ(s.get(st::dropped(proto::gen::item::kDiamondSword)), 9);
+    EXPECT_EQ(s.get(st::killed(proto::gen::entity_type::kPig)), 10);
+    EXPECT_EQ(s.get(st::killed(proto::gen::entity_type::kZombie)), 11);
+    EXPECT_EQ(s.get(st::killed_by(proto::gen::entity_type::kZombie)), 12);
+    EXPECT_EQ(s.get(gen::kLeaveGame), 1);
+    EXPECT_EQ(s.get(gen::kInteractWithSmithingTable), 2);
+    // ...and are written as this version has them.
+    Stats again;
+    ASSERT_TRUE(again.load(kept(s)));
+    EXPECT_EQ(kept(again), kept(s));
+    EXPECT_EQ(again.get(st::mined(world::block_of(proto::gen::block::kJukebox))), 7);
 }
 
 TEST(Stats, WhatIsNoFileOfTheirsIsRefusedAndChangesNothing) {
@@ -244,12 +272,14 @@ TEST(Stats, WhatIsNoFileOfTheirsIsRefusedAndChangesNothing) {
         return out;
     };
     EXPECT_TRUE(refused(with(0, {0}))) << "no version";
-    EXPECT_TRUE(refused(with(0, {2}))) << "a version that is to come";
+    EXPECT_TRUE(refused(with(0, {3}))) << "a version that is to come";
+    EXPECT_TRUE(refused(with(0, {2, 0x7F, 0xFF}))) << "...of the game";
+    EXPECT_TRUE(refused(with(0, {2, 0, 0}))) << "...and one there never was";
     EXPECT_TRUE(refused(with(13, {5, 0}))) << "something behind the last";
     EXPECT_TRUE(refused(with(12, {78}))) << "a custom statistic there is none of";
-    EXPECT_TRUE(refused(with(2, {0x86, 0x0A}))) << "a block there is none of: 1286";
+    EXPECT_TRUE(refused(with(2, {0x9F, 0x0A}))) << "a block there is none of: 1311";
     EXPECT_TRUE(refused(with(2, {0xFF, 0xFF, 0xFF, 0xFF, 0x0F}))) << "...nor of this one";
-    EXPECT_TRUE(refused(with(1, {0x87, 0x0A}))) << "more blocks than there are: 1287";
+    EXPECT_TRUE(refused(with(1, {0xA0, 0x0A}))) << "more blocks than there are: 1312";
     EXPECT_TRUE(refused(with(1, {0xFF, 0xFF, 0xFF, 0xFF, 0x0F})));
     EXPECT_TRUE(refused(with(3, {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F}))) << "a number of six bytes";
     // Two of a kind, the second past the last.

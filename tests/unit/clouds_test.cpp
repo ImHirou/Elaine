@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a cloud, a potion that is thrown and a dispenser go by: a particle as a tag and as a packet has it (ParticleTypes.CODEC,
 // ParticleTypes.STREAM_CODEC), what of a stack's PotionContents a splash asks, and how a dispenser shoots a bottle - each by the
-// bytes and the numbers the 26.3 jar has, written out by hand.
+// bytes and the numbers the 26.4 jar has, written out by hand.
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <iterator>
 
 #include "item/codec.hpp"
+#include "item/dispense_behavior.hpp"
 #include "item/food.hpp"
 #include "nbt_bytes.hpp"
 #include "proto/gen/current.hpp"
+#include "server/redstone/dispense.hpp"
 #include "server/save/particle_tags.hpp"
 
 #include PROTO_GEN_BLOCK_INFO_HPP
@@ -20,7 +22,7 @@
 namespace {
 
 namespace fx = proto::gen::effect;
-namespace gd = proto::gen::dispenser;
+namespace gd = proto::gen::dispense;
 namespace it = proto::gen::item;
 namespace nb = nbt_bytes;
 using nb::Bytes;
@@ -180,42 +182,38 @@ TEST(PotionFacts, NothingIsEmpty) {
 
 // ---------------------------------------------------------------------------- the dispenser's
 
+// What a dispenser does with one: the first of the behaviours its item names (`dispense_behavior`).
+const gd::Behavior& dispensed(u32 item) {
+    const item::DispensedBy by = item::dispense_behavior_of(item::ItemStack(item, 1));
+    EXPECT_EQ(by.state, item::DispensedBy::kEntry) << item;
+    return gd::kBehaviors[gd::kLists[by.entry].first];
+}
+
 TEST(DispenserShots, BottlesFlyFasterAndStraighter) {
-    // ProjectileItem.DispenseConfig: "uncertainty(6.0F).power(1.1F)" - of SplashPotionItem, LingeringPotionItem and
-    // ExperienceBottleItem "uncertainty(DEFAULT.uncertainty() * 0.5F).power(DEFAULT.power() * 1.25F)".
-    const auto shot = [](u32 item) {
-        return std::find_if(std::begin(gd::kShots), std::end(gd::kShots), [&](const gd::Shot& s) { return s.item == item; });
-    };
+    // minecraft:thrown_potion, which the items of SplashPotionItem, LingeringPotionItem and ExperienceBottleItem name: half as
+    // wide as minecraft:default_projectile and a quarter harder.
     for (const auto& [item, what] :
-         {std::pair{it::kSplashPotion, gd::kShootSplashPotion}, std::pair{it::kLingeringPotion, gd::kShootLingeringPotion},
-          std::pair{it::kExperienceBottle, gd::kShootExperienceBottle}}) {
-        const gd::Shot* const s = shot(item);
-        ASSERT_NE(s, std::end(gd::kShots)) << item;
+         {std::pair{it::kSplashPotion, gd::Shot::kSplashPotion}, std::pair{it::kLingeringPotion, gd::Shot::kLingeringPotion},
+          std::pair{it::kExperienceBottle, gd::Shot::kExperienceBottle}}) {
+        const gd::ShotAs* const s = server::shot_as(item);
+        ASSERT_NE(s, nullptr) << item;
         EXPECT_EQ(s->what, what);
-        EXPECT_EQ(s->power, 1.1f * 1.25f);
-        EXPECT_EQ(s->uncertainty, 6.0f * 0.5f);
+        EXPECT_EQ(dispensed(item).power, 1.1f * 1.25f);
+        EXPECT_EQ(dispensed(item).uncertainty, 6.0f * 0.5f);
     }
-    EXPECT_EQ(shot(it::kPotion), std::end(gd::kShots));  // (a bottle that is drunk is no ProjectileItem)
+    EXPECT_EQ(server::shot_as(it::kPotion), nullptr);  // (a bottle that is drunk is no ProjectileItem)
 }
 
-TEST(DispenserShots, AWindChargeIsItsOwn) {
-    // WindChargeItem.createDispenseConfig: "uncertainty(6.6666665f).power(1.0f).overrideDispenseEvent(1051)".
-    const auto* const s = std::find_if(std::begin(gd::kShots), std::end(gd::kShots),
-                                       [](const gd::Shot& shot) { return shot.item == it::kWindCharge; });
-    ASSERT_NE(s, std::end(gd::kShots));
-    EXPECT_EQ(s->what, gd::kShootWindCharge);
-    EXPECT_EQ(s->power, 1.0f);
-    EXPECT_EQ(s->uncertainty, 6.6666665f);
-}
-
-TEST(DispenserShots, AFireChargeIsASmallFireball) {
-    // FireChargeItem.createDispenseConfig: "uncertainty(6.6666665f).power(1.0f).overrideDispenseEvent(1018)".
-    const auto* const s = std::find_if(std::begin(gd::kShots), std::end(gd::kShots),
-                                       [](const gd::Shot& shot) { return shot.item == it::kFireCharge; });
-    ASSERT_NE(s, std::end(gd::kShots));
-    EXPECT_EQ(s->what, gd::kShootFireCharge);
-    EXPECT_EQ(s->power, 1.0f);
-    EXPECT_EQ(s->uncertainty, 6.6666665f);
+TEST(DispenserShots, AWindChargeAndAFireChargeAreTheirOwn) {
+    for (const auto& [item, what] :
+         {std::pair{it::kWindCharge, gd::Shot::kWindCharge}, std::pair{it::kFireCharge, gd::Shot::kFireCharge}}) {
+        const gd::ShotAs* const s = server::shot_as(item);
+        ASSERT_NE(s, nullptr) << item;
+        EXPECT_EQ(s->what, what);
+        EXPECT_EQ(dispensed(item).power, 1.0f);
+        EXPECT_EQ(dispensed(item).uncertainty, 6.6666665f);
+        EXPECT_NE(dispensed(item).sound, gd::kNoSound);
+    }
 }
 
 }  // namespace

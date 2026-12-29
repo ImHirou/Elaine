@@ -7,7 +7,7 @@
 //   LookAtTradingPlayerGoal     ...and looks at whom it trades with
 //   InteractGoal                a LookAtPlayerGoal that stands still for it
 //   WanderToPositionGoal        it goes where whoever brought it said
-//   mobInteract, updateTrades, rewardTradeXp, getAmbientSound, getConsumeSound, maybeDespawn, its tag
+//   mobInteract, updateTrades, rewardTradeXp, getAmbientSound, getConsumeSoundOverride, maybeDespawn, its tag
 #include <algorithm>
 #include <cmath>
 
@@ -130,12 +130,9 @@ struct ClassCode<WanderingTrader> {
 
     // ---- what else its class says
 
-    // mobInteract: the egg of a villager is AgeableMob's to answer, and so is one that is dead, trades already or is young. With
-    // nothing to sell the click is taken all the same.
+    // mobInteract: one that is dead, trades already or is young is AgeableMob's to answer for. With nothing to sell the click is
+    // taken all the same.
     static bool interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used) {
-        const auto& p = g.players_[pi];
-        const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
-        if (!held.empty() && held.item() == it::kVillagerSpawnEgg) return false;
         const entity::Cold* const c = g.ents_.cold(row);
         if (!g.alive(row) || g.is_trading(row) || (c && g.is_small(row, *c))) return false;
         used = Game::Used::kSuccessServer;

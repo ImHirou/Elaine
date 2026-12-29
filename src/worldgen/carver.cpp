@@ -464,22 +464,15 @@ void CarverArea::mark(i32 chunk_x, i32 chunk_z, CarvingMask& mask) const {
     }
 }
 
-namespace {
-
-// The first bit at or after `from` that is set (or clear); `bits` when there is none.
-i32 next_bit(const CarvingMask& m, i32 from, bool set) {
-    while (from < m.bits) {
-        const u32 word = static_cast<u32>(from) >> 6, bit = static_cast<u32>(from) & 63;
-        const u64 rest = (set ? m.words[word] : ~m.words[word]) >> bit;
-        if (rest) return std::min(from + std::countr_zero(rest), m.bits);
-        from = static_cast<i32>((word + 1) << 6);
+i32 CarvingMask::last(i32 from, i32 end, bool set) const {
+    for (i32 at = end - 1; at >= from;) {
+        const u32 word = static_cast<u32>(at) >> 6, bit = static_cast<u32>(at) & 63;
+        const u64 rest = (set ? words[word] : ~words[word]) << (63 - bit);
+        if (rest) return std::max(at - std::countl_zero(rest), from - 1);
+        at = static_cast<i32>(word << 6) - 1;
     }
-    return m.bits;
+    return from - 1;
 }
-
-bool has_fluid(u16 state) { return world::flags_of(state) & world::state::kHasFluid; }
-
-}  // namespace
 
 void CarvingMask::begin(const NoiseWorld& world) {
     min_y = world.min_y() + 1;
@@ -592,57 +585,6 @@ void mark_carved(const NoiseWorld& world, Sampler& uncached, i32 chunk_x, i32 ch
     area.begin(world, uncached, chunk_x, chunk_z, 1);
     mask.begin(world);
     area.mark(chunk_x, chunk_z, mask);
-}
-
-void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const CarvingMask& mask,
-                        Terrain& terrain) {
-    Aquifer& aquifer = chunk.aquifer();
-    const i32 min_x = terrain.chunk_x * 16, min_z = terrain.chunk_z * 16;
-    // Over the noise there is air, where a pack's settings begin under their dimension and are dug as high as they are long.
-    // Vanilla's aquifer has no cells there: up to where it is asked for none it ends in an ArrayIndexOutOfBoundsException, and
-    // the server with it. Here such a block stays what it is.
-    const i32 noise_top = world.min_y() + world.height() - 1;
-    // CarvingMask.visit: every run of marked blocks, a column's part of it at a time, each from its
-    // top down.
-    for (i32 start = next_bit(mask, 0, true); start < mask.bits;) {
-        const i32 end = next_bit(mask, start, false) - 1;
-        for (i32 column = start / mask.column; column <= end / mask.column; ++column) {
-            const i32 x = column >> 4 & 15, z = column & 15, base = column * mask.column;
-            const i32 bottom = std::max(start - base, 0) + mask.min_y;
-            const i32 top = std::min(end - base, mask.column - 1) + mask.min_y;
-            bool has_grass = false;
-            i32 air_from = 0, cell_floor = INT32_MAX;
-            for (i32 y = std::min(top, terrain.max_y()); y >= bottom; --y) {
-                if (UNLIKELY(y > noise_top) && y <= aquifer.vanilla_skips_above()) continue;
-                if (y < cell_floor) {
-                    air_from = aquifer.air_from(min_x + x, y, min_z + z);
-                    cell_floor = Aquifer::cell_floor(y);
-                }
-                const u16 old = terrain.block(x, y, z);
-                if (wg::kHeightmaps[old] & wg::kUncarvable) continue;
-                const u32 block = world::block_of(old);
-                if (block == world::block_of(sf::kGrassBlock) || block == world::block_of(sf::kMycelium)) has_grass = true;
-                u16 state = world::kAir;
-                if (y < air_from) {
-                    const u32 substance = aquifer.compute_substance(min_x + x, y, min_z + z, 0.0);
-                    if (substance == Aquifer::kSolid) continue;
-                    state = static_cast<u16>(substance);
-                }
-                terrain.set_block(x, y, z, state);
-                if (state != world::kAir && aquifer.should_schedule_fluid_update() && has_fluid(state))
-                    terrain.mark_post_process(x, y, z);
-                if (!has_grass) continue;
-                // The dirt that was under the grass is the top of its column now.
-                if (world::block_of(terrain.block_or_air(x, y - 1, z)) != world::block_of(sf::kDirt)) continue;
-                u16 top_state;
-                if (!top_material(world, chunk, biomes, terrain, min_x + x, y - 1, min_z + z, has_fluid(state), top_state))
-                    continue;
-                terrain.set_block(x, y - 1, z, top_state);
-                if (has_fluid(top_state)) terrain.mark_post_process(x, y - 1, z);
-            }
-        }
-        start = next_bit(mask, end + 1, true);
-    }
 }
 
 }  // namespace worldgen

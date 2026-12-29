@@ -152,7 +152,8 @@ def login264_who_may_not_come_in_is_told_enciphered():
     """Who may come in is asked when both sides encipher, and the answer is enciphered and not deflated; what Mojang says of somebody comes
     before that, in the clear."""
     with _login264_online(max_players=1) as (srv, _):
-        join(srv.client(), "First", online=True)
+        first = srv.client()        # (one that nobody holds has hung up)
+        join(first, "First", online=True)
         for name, told, enciphered in (("Second", "server_full", True), ("Denied", "unverified_username", False)):
             c = srv.client()
             try:
@@ -162,6 +163,102 @@ def login264_who_may_not_come_in_is_told_enciphered():
                 assert json.loads(str(e)) == tr("multiplayer.disconnect." + told), e
             assert (c.enc is not None, c.threshold, c.stored) == (enciphered, -1, 0), name
             c.expect_closed()
+
+
+@test()
+def login264_a_player_keeps_the_name_it_said():
+    """The session server says whose profile it is by a UUID; what name it calls them by, if any, is nothing to go by: the player has the
+    one it logged in with, for itself and for everybody else (authlib: "new GameProfile(response.id(), profileName, ...)")."""
+    with _login264_online() as (srv, mock):
+        mock.called = {"Notch": "nOTCH", "Alice": None}
+        kept = []
+        for name in ("Notch", "Alice"):
+            c = srv.client()
+            kept.append(c)
+            j = join(c, name, online=True)
+            assert j["profile"]["name"] == name and j["profile"]["props"] == [("textures", "dGV4", "c2ln")], j["profile"]
+            check_join(j, name, online=True)
+        assert {t["name"] for t in j["tab"]} == {"Notch", "Alice"}, j["tab"]
+        assert kept[0]
+
+
+@test()
+def login264_what_comes_in_one_piece_is_read_as_it_was_written():
+    """A client writes the answer that switches something on and what follows it - which is in the new form - into one piece: behind
+    `login_acknowledged` its brand, its mods and its options, deflated (handleLoginFinished), and here behind `options_applied` what is
+    enciphered already. Whatever is behind the packet that switches is read in the new form, and nothing before it."""
+    options = mc.mc_str("en_us") + struct.pack(">b", 5) + varint(0) + b"\x01\x7f" + varint(1) + b"\x00\x01" + varint(0)
+    brand = mc.mc_str("minecraft:brand") + mc.mc_str("vanilla" * 60)
+
+    def switched(c: Client, threshold: int) -> bytes:
+        """`login_acknowledged` and what a client writes behind it, as one piece."""
+        piece = c.frame("login_acknowledged")
+        c.threshold, c.state = threshold, "configuration"
+        return piece + c.frame("custom_payload", brand) + c.frame("client_information", options)
+
+    def comes_in(c: Client) -> None:
+        c.configure(view_distance=5)
+        assert c.stored > 0 and c.deflated > 0
+        c.expect("login")
+    with _login264_online() as (srv, _):
+        for early in (False, True):
+            c, r = _login264_shown(srv, "Early" if early else "Notch")
+            c.answer_key("Early" if early else "Notch", r)
+            assert c.expect("apply_options").u8() == mc.ENCRYPTION
+            if early:       # (vanilla's server looks at the door a tick later, and would refuse the second: no client does this)
+                keys = c.keys
+                piece = c.frame("options_applied")
+                c.dec, enc = mc.Cfb8(keys.to_client, keys.client_iv, False), mc.Cfb8(keys.to_server, keys.server_iv, True)
+                c.sock.sendall(piece + enc.update(switched(c, 256)))
+                c.enc, c.threshold, c.state = enc, -1, "login"
+            else:
+                c.apply_options(mc.ENCRYPTION, "options_applied")
+            assert c.expect("setup_compression").varint() == 256
+            c.expect("login_finished")
+            if early:
+                c.threshold, c.state = 256, "configuration"
+            else:
+                c.send_raw(switched(c, 256))
+            comes_in(c)
+    srv = Server(EXE)
+    try:
+        c = srv.client()
+        c.handshake(2)
+        c.send("hello", mc.mc_str("Alice") + bytes(16))
+        assert c.expect("setup_compression").varint() == 256
+        c.expect("login_finished")
+        c.send_raw(switched(c, 256))
+        comes_in(c)
+    finally:
+        code = srv.stop()
+        assert code == 0, f"server exit code {code}\n{srv.read_log()[-3000:]}"
+
+
+@test()
+def login264_an_answer_that_comes_too_late_is_nobodys():
+    """Who is refused while Mojang is asked about them is told why once, and that is the end of it: what Mojang says of them then is told to
+    nobody, and is not in the log. (Whether it has come by the time that others are through with their login is likely, not certain: this
+    may pass over a server that gets it wrong, and never fails over one that does not.)"""
+    with _login264_online(net_threads=1) as (srv, mock):
+        mock.gate.clear()
+        kept = []       # (one that is let go of hangs up, and nothing is told to it whatever comes)
+        for name in ("Denied", "Broken"):
+            c, r = _login264_shown(srv, name)
+            c.answer_key(name, r)
+            c.send("options_applied")
+            assert json.loads(c.expect("login_disconnect").str()) == _login264_threw("Unexpected acknowledgement packet")
+            deadline = time.time() + 20
+            while len(mock.requests) <= len(kept):
+                assert time.time() < deadline, "the session server was not asked"
+                time.sleep(0.01)
+            c.expect_closed()
+            assert not c.buf, c.buf
+            kept.append(c)
+        mock.gate.set()
+        for name in ("Ann", "Ben", "Cid"):
+            check_join(join(srv.client(), name, online=True), name, online=True)
+        log = srv.read_log()
+        assert "login of 'Denied' refused" not in log and "login of 'Broken' refused" not in log, log[-3000:]
 
 
 @test()

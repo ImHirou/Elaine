@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// /place: PlaceCommand (26.3) - a feature, a jigsaw, a structure, a template, where somebody wants it.
+// /place: PlaceCommand (26.4) - a feature, a jigsaw, a structure, a template, where somebody wants it.
 //
 // The first three are world generation's, and it is what places them: in a copy of the nine chunks about a chunk, out of which
 // every block it set is set in the world (Game::live_run_whole, server/blocks/trees.cpp) - with what follows from a block that is

@@ -527,14 +527,18 @@ def test_copper_golem_in_a_hand(srv: Server):
 
 @test()
 def test_copper_golem_struck_by_lightning(srv: Server):
-    """A bolt takes a stage of the green off, one a bolt however often it hits, and off the last there is none to take."""
+    """A bolt takes a stage of the green off, one a bolt however often it hits, and off the last there is none to take. To one that is
+    waxed it does nothing (CopperGolem.thunderHit: "&& !isWaxed()")."""
     a, bolt = lightning_start(srv)
     x, y, z = SPAWN[0] + 4, SPAWN[1], SPAWN[2]
     golem = _mob(a, "kCopperGolem", f'summon copper_golem {x} {y} {z} {{NoAI:1b,Invulnerable:1b,weather_state:"weathered",next_weather_age:-2L,Tags:["g"]}}')
+    bolt_ends(a, bolt(x, y, z))
+    assert _green(golem) == 2 and _entity_tag(a, "@e[tag=g,limit=1]", "next_weather_age") == "-2L", golem.data
+    run_command(a, "data merge entity @e[tag=g,limit=1] {next_weather_age:-1L}")
     for left in (1, 0, 0):
         bolt_ends(a, bolt(x, y, z))
         assert _green(golem) == left, golem.data
-        assert int(_entity_tag(a, "@e[tag=g,limit=1]", "next_weather_age").rstrip("L")) > 504000, "(the bolt takes the wax off, too)"
+        assert int(_entity_tag(a, "@e[tag=g,limit=1]", "next_weather_age").rstrip("L")) > 504000, "(its time is drawn anew)"
 
 
 @test(heavy=True)

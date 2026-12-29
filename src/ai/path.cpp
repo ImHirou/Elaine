@@ -364,11 +364,11 @@ Path* find_path(const world::Dimension& blocks, const Walker& who, std::span<con
         std::vector<Target*> reached;
         for (Target* t : targets)
             if (t->reached) reached.push_back(t);
-        // Sets.newHashSetWithExpectedSize(targets.size()): room for so many without growing.
-        const usize expected = targets.size();
-        const usize room = expected < 3 ? expected + 1 : static_cast<usize>(std::ceil(static_cast<double>(expected) / 0.75));
+        // "new HashSet(targets.size())": a table of so many, or the next power of two (HashMap.tableSizeFor), that doubles once
+        // more than three quarters of it are taken.
         u32 capacity = 1;
-        while (capacity < room) capacity *= 2;
+        while (capacity < targets.size()) capacity *= 2;
+        while (reached.size() > capacity * 3 / 4) capacity *= 2;
         map_order(reached, capacity);
         for (const Target* t : reached) {
             const u32 nodes = chain_length(s.nodes, t->best);
