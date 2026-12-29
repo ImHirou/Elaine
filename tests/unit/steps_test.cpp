@@ -145,25 +145,32 @@ TEST(Steps, TheBlockThatIsToldOfIsTheOneUnderTheFeet) {
 }
 
 // Entity.checkFallDamage: "if (onGround) { if (fallDistance > 0.0) { ...; gameEvent(HIT_GROUND, position, Context.of(this,
-// mainSupportingBlockPos.map(getBlockState).orElse(onState))) }" - of an item too, and of no ghast, whose own is empty. One that
-// stands falls a hair each tick, and is stopped at once: no fall is counted, and nobody is told.
+// mainSupportingBlockPos.map(getBlockState).orElse(onState))) }" - of an item too, and of no ghast, whose own is empty; and
+// behind what the blocks did (applyEffectsFromBlocks), not as it moves. One that stands falls a hair each tick, and is stopped at
+// once: no fall is counted, and nobody is told.
 TEST(Steps, WhoComesDownIsToldOf) {
     Walk w;
     phys::World world{w.dim, w.scratch};
+    const auto falls = [&](const phys::Kind& kind, double by) {
+        const double from[3] = {w.m.pos[0], w.m.pos[1], w.m.pos[2]};
+        phys::move(world, kind, w.m, w.b, 0, by, 0);
+        EXPECT_EQ(w.b.happened, 0) << "not as it moves";
+        phys::apply_effects_from_blocks(world, kind, w.m, w.b, from);
+    };
     for (const phys::Kind* kind : {&phys::living_kind(entity_type::kPig), &phys::kItem}) {
         w.at(2.5, -59.5, 5.5);
-        phys::move(world, *kind, w.m, w.b, 0, -0.2, 0);
+        falls(*kind, -0.2);
         EXPECT_EQ(w.b.happened, 0);
-        phys::move(world, *kind, w.m, w.b, 0, -0.4, 0);
+        falls(*kind, -0.4);
         ASSERT_TRUE(w.b.on_ground);
         EXPECT_EQ(w.b.happened, phys::kHitGround);
         EXPECT_EQ(w.b.fell_on, state_of("minecraft:grass_block"));
         w.b.happened = 0;
-        phys::move(world, *kind, w.m, w.b, 0, kFalls, 0);
+        falls(*kind, kFalls);
         EXPECT_EQ(w.b.happened, 0);
     }
     w.at(8.5, -59.5, 8.5);
-    phys::move(world, phys::living_kind(entity_type::kGhast), w.m, w.b, 0, -0.6, 0);
+    falls(phys::living_kind(entity_type::kGhast), -0.6);
     EXPECT_TRUE(w.b.on_ground);
     EXPECT_EQ(w.b.happened, 0);
 }
@@ -688,11 +695,10 @@ TEST(PlayerTravel, WaterThatFlowsCarriesIt) {
     EXPECT_EQ(w.heard[0].what, phys::kHeardWade);
     EXPECT_NEAR(w.heard[0].x, 4.5 + 0.0698646, 1e-6);
     EXPECT_NEAR(w.b.swim_volume, 0.0698646 * std::sqrt(0.2) * 0.35, 1e-7);
-    // The packet that takes it in is a push by itself: who is not in water yet looks at it once more
-    // (LivingEntity.checkFallDamage).
+    // The packet that takes it in is no push by itself: its tick alone looks at what it is in (Entity.updateFluidInteraction).
     w.put(4.5, -60.0, 5.5);
     w.go(0, 0, 0);
-    EXPECT_NEAR(w.m.vel[0], 2 * 0.014 * 0.8, 1e-7);
+    EXPECT_NEAR(w.m.vel[0], 0.014 * 0.8, 1e-7);
 }
 
 // Entity.restituteMovementAfterCollisions, on slime (getBounceRestitution 1): by 0.5 down on to it from 0.3 over it, six tenths
