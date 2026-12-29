@@ -124,6 +124,7 @@ struct PortalShape;  // (world/portal_shape.hpp)
 namespace server {
 namespace record {
 struct Of;  // server/save/persist.hpp
+struct Unread;
 }
 struct LootWork;                                          // server/items/loot_context.hpp
 namespace of_place = proto::gen::environment::attribute;  // Game::says
@@ -1109,6 +1110,7 @@ class Game {
     // One of them alone: these two are write_group's and read_group's.
     void write_entity(u32 slot, base::ByteBuf& out);
     bool read_entity(proto::Reader& r, const record::Of& of, const Placed* at, u32& slot, i64 ahead = 0);
+    record::Unread* unread_ = nullptr;  // where read_entity says what it could not read, of a chunk's
     bool twin_read_ = false;  // ...the last that was read is in this world already: passed over
     void read_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_made_block_entities(world::Chunk& c, std::span<const u8> bytes);

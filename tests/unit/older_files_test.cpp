@@ -269,21 +269,47 @@ std::string named(world::BlockState s) {
     return std::string(world::block_name(world::block_of(s))) + "+" + std::to_string(s - world::block_info_of(s).first_state);
 }
 
+// One that is none is lost alone: what stands behind it in the file is what it was.
+TEST(OlderFiles, AStackThatIsNoneIsPassedBy) {
+    const Bytes next = vi(5) + vi(it::kStone) + Bytes{0, 0};
+    for (const Bytes& none : {
+             vi(3) + vi(16000) + Bytes{0, 0},                                                  // no item
+             vi(3) + vi(it::kApple) + Bytes{1, 0} + vi(comp::kDamage) + Bytes{2, 0xff, 0xff},  // a number that has no end
+             vi(3) + vi(it::kApple) + Bytes{1, 1} + vi(comp::kCount + 5) + Bytes{1, 7} + vi(comp::kDamage),  // no component
+             vi(120) + vi(it::kApple) + Bytes{0, 0},  // more than there can be
+         }) {
+        const Bytes both = none + next;
+        proto::Reader r(both.data(), both.size());
+        ItemStack stack;
+        EXPECT_NE(item::read_kept(r, stack, nullptr), Verdict::kOk);
+        ASSERT_EQ(item::read_kept(r, stack, nullptr), Verdict::kOk);
+        EXPECT_TRUE(r.done());
+        EXPECT_TRUE(stack.item() == it::kStone && stack.count() == 5);
+    }
+    // ...and one that ends too early leaves nothing.
+    const Bytes cut = vi(3) + vi(it::kApple) + Bytes{1, 0} + vi(comp::kDamage) + Bytes{9, 0};
+    proto::Reader r(cut.data(), cut.size());
+    ItemStack stack;
+    EXPECT_NE(item::read_kept(r, stack, nullptr), Verdict::kOk);
+    EXPECT_FALSE(r.ok);
+}
+
 TEST(OlderFiles, AChunkHasTheBlocksItHad) {
     for (const Bytes& head : {kFive, kSix}) {
         const Read r(ChunkThen{}.bytes(head));
         ASSERT_TRUE(r.ok) << r.err;
         const world::Chunk& c = r.made.chunk;
-        EXPECT_TRUE(c.dirty) << "a chunk whose cells were made blocks is to be written";
+        EXPECT_FALSE(c.dirty) << "whether it is written is the store's to say";
         EXPECT_EQ(named(c.sections[0].get(77)), "minecraft:stone+0");
         // has_record=true, false; playlist_mode was not there, and is false: +1, +3
         EXPECT_EQ(named(c.sections[1].get(0)), "minecraft:jukebox+1");
         EXPECT_EQ(named(c.sections[1].get(1)), "minecraft:jukebox+3");
         EXPECT_EQ(named(c.sections[2].get(4094)), "minecraft:jukebox+1");
         EXPECT_EQ(named(c.sections[2].get(4095)), "minecraft:snow_block+0");
-        EXPECT_EQ(world::biome_name(c.biome[0]), "minecraft:badlands");
-        EXPECT_EQ(world::biome_name(c.biome[2]), "minecraft:jungle");
-        EXPECT_EQ(world::biome_name(c.biome[20]), "minecraft:plains");
+        // (In the middle of each: about its edges a block has the biome of the cell beside it.)
+        EXPECT_EQ(world::biome_name(c.biome_at(0, 0x888)), "minecraft:badlands");
+        EXPECT_EQ(world::biome_name(c.biome_at(2, 0x888)), "minecraft:jungle");
+        EXPECT_EQ(world::biome_name(c.biome_at(20, 0x888)), "minecraft:plains");
     }
 }
 

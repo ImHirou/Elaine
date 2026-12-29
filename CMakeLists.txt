@@ -747,6 +747,7 @@ if(MC_TESTS)
       tests/unit/older_test.cpp
       tests/unit/older_cells_test.cpp
       tests/unit/older_files_test.cpp
+      tests/unit/unread_test.cpp
       tests/unit/store_test.cpp
       tests/unit/poi_test.cpp
       tests/unit/player_data_test.cpp

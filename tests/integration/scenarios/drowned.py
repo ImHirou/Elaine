@@ -290,7 +290,7 @@ def _in_biome(name: str):
     biome = mc.load_registry("worldgen_biome").index(f"minecraft:{name}")
 
     def change(raw: bytes) -> bytes:
-        assert raw[0] == 7, raw[0]
+        assert raw[0] == CHUNK_VERSION, raw[0]
         out, at = bytearray(raw[:14]), 14       # (version, flags, u16 data version, i32 x and z, how many sections, and of light)
         for _ in range(raw[12]):
             bits = raw[at]

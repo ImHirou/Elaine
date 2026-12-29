@@ -175,7 +175,7 @@ TEST(Stats, ThePacketIsAMapOfThem) {
     EXPECT_EQ(r.varint(), 23u);
     EXPECT_EQ(r.varint(), 3u);
     EXPECT_EQ(r.varint(), 0u);  // minecraft:mined
-    EXPECT_EQ(r.varint(), 1285u);
+    EXPECT_EQ(r.varint(), 1310u);
     EXPECT_EQ(r.varint(), 300u);
     EXPECT_EQ(r.varint(), 7u);  // minecraft:killed_by
     EXPECT_EQ(r.varint(), 0u);

@@ -10,11 +10,11 @@ OLDER = os.path.join(os.path.dirname(os.path.abspath(kept_world.__file__)), "dat
 OLDER_ARGS = dict(generate_nether_and_end="false", view_distance=2, simulation_distance=2)
 
 
-def _older_world(path: str) -> list:
-    """The world of 26.3, laid out there; what 26.3 answered of it."""
-    with zipfile.ZipFile(OLDER + ".zip") as z:
-        z.extractall(path)
-    with open(OLDER + ".json", encoding="utf-8") as f:
+def _older_world(path: str, which: str = "", only=None) -> list:
+    """The world of 26.3, laid out there - or `only` those of its files, as if of a copy of before; what 26.3 answered of it."""
+    with zipfile.ZipFile(OLDER + which + ".zip") as z:
+        z.extractall(path, only and [n for n in z.namelist() if only(n)])
+    with open(OLDER + which + ".json", encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -88,11 +88,11 @@ def _older_differs(srv, asked: list) -> list:
     return out
 
 
-def _older_join(srv) -> Client:
+def _older_join(srv, name: str = "Bob") -> Client:
     b = srv.client()
-    join(b, "Bob", view=2)
+    join(b, name, view=2)
     b.send("player_loaded")
-    _worlds_waits(b, lambda: b.chunk_center is not None and set(mc.view_chunks(*b.chunk_center, 2)) <= set(b.chunks), "Bob's chunks are here")
+    _worlds_waits(b, lambda: b.chunk_center is not None and set(mc.view_chunks(*b.chunk_center, 2)) <= set(b.chunks), f"{name}'s chunks are here")
     return b
 
 
@@ -173,3 +173,193 @@ def older_a_world_of_no_version_that_is_known_is_refused():
         refused(mc.META["world_version"] + 1, "reads no newer one")
         refused(5100, "does not know that one")
         refused(5023, "saved by an older version of the game, and it is only read", options={"saving.world": "false"})
+
+
+def _older_asks(path: str, asked: list, name: str = "Bob") -> str:
+    """A server opens the world, `name` is there, and what is asked is as it was; the log."""
+    srv = Server(EXE, world=path, **OLDER_ARGS)
+    try:
+        srv.console("tick freeze")
+        srv.typed()
+        c = _older_join(srv, name)
+        other = _older_differs(srv, asked)
+        assert not other and c, "\n".join(map(str, other))
+    finally:
+        code = srv.stop()
+    assert code == 0, srv.log_text[-2000:]
+    return srv.log_text
+
+
+@test()
+def older_what_packs_brought_is_what_it_was():
+    """A world of 26.3 with a pack that adds to registries of which 26.4 has more of its own: what stands in a file behind the jar's entries is
+    found behind as many as there were then. Songs, enchantments, a painting and a stack in a bundle, in a barrel and with Alice; the biomes
+    about the place where four chunks meet. And so after a restart, and with the files of 26.3 put back one after the other."""
+    with tempfile.TemporaryDirectory() as path:
+        asked = _older_world(path, "_packs")
+        _older_asks(path, asked, "Alice")
+        _older_asks(path, asked, "Alice")
+        for which in (lambda n: n.endswith("r.0.0.rgn"), lambda n: n.startswith("playerstate/"), lambda n: n == "world.json"):
+            _older_world(path, "_packs", which)
+            _older_asks(path, asked, "Alice")
+
+
+@test()
+def older_a_file_that_is_put_back_is_what_it_was():
+    """Of a world that 26.3 made and 26.4 has written: a region, a player, the points of interest and world.json, each as a copy of before has it,
+    beside the others as they are now. Each says whose it is."""
+    with tempfile.TemporaryDirectory() as path:
+        asked = _older_world(path)
+        _older_asks(path, asked)
+        for which in (lambda n: n.endswith("r.0.0.rgn"), lambda n: n.startswith("playerstate/"), lambda n: n.endswith("poi.bin"), lambda n: n == "world.json"):
+            _older_world(path, "", which)
+            _older_asks(path, asked)
+
+
+@test()
+def older_a_server_that_is_killed_leaves_files_of_both():
+    """Killed as it writes a world of 26.3 for the first time - at once, and after a while -: each file is 26.3's or 26.4's, whole."""
+    with tempfile.TemporaryDirectory() as path:
+        asked = _older_world(path)
+        for ticks in (0, 1, 5):
+            srv = Server(EXE, world=path, **OLDER_ARGS)
+            try:
+                srv.console("tick freeze")
+                srv.typed()
+                b = _older_join(srv)
+                srv.console("save-all")
+                _older_ticks(b, ticks)
+            finally:
+                srv.proc.kill()
+                srv.proc.wait()
+        log = _older_asks(path, asked)
+        assert "cannot be read" not in log and "unreadable" not in log, log
+
+
+def _older_chunk(path: str, cx: int, cz: int) -> bytes:
+    """What the region has of a chunk."""
+    held = []
+    rewrite_chunk(path, cx, cz, lambda raw: held.append(raw) or raw, whole=True)
+    return held[0]
+
+
+@test()
+def older_what_a_newer_server_wrote_is_not_written_over():
+    """world.json is of this version - put back from a copy of before, it may be -, and a chunk and a player are of one that is to come. Bob is not let
+    in, and told why; who comes instead finds the ground in the chunk's place, and nothing they do there is kept; and after all of it both files are what
+    they were, byte for byte. With their own version again Bob and the gold are there."""
+    gold, B = mc.BLOCK["kGoldBlock"], mc.BLOCK
+    later = mc.META["world_version"] + 7
+    with tempfile.TemporaryDirectory() as path:
+        def starts():
+            srv = Server(EXE, world=path, **OLDER_ARGS)
+            a = srv.client()
+            join(a, "Alice", view=2)
+            a.send("player_loaded")
+            make_op(srv, a, "Alice")
+            return srv, a
+
+        srv, a = starts()
+        b = _older_join(srv)
+        run_command(a, "setblock 4 -60 4 gold_block")
+        run_command(a, "setblock 20 -60 4 gold_block")
+        run_command(a, "item replace entity Bob container.3 with diamond 5")
+        assert srv.stop() == 0 and b, srv.log_text[-2000:]
+        mine = os.path.join(path, "playerstate", player_file("Bob"))
+        with open(mine, "rb") as f:
+            of_now = f.read()
+        whole = _older_chunk(path, 0, 0)
+
+        def is_of(chunk: bytes, player: bytes) -> None:
+            rewrite_chunk(path, 0, 0, lambda raw: chunk, whole=True)
+            with open(mine, "wb") as f:
+                f.write(player)
+        newer = (whole[:2] + struct.pack("<H", later) + whole[4:], of_now[:2] + struct.pack(">H", later) + of_now[4:])
+        is_of(*newer)
+        for again in range(2):
+            srv, a = starts()
+            assert a.block_at((4, -60, 4)) == 0 and a.block_at((20, -60, 4)) == gold, (a.block_at((4, -60, 4)), a.block_at((20, -60, 4)))
+            run_command(a, "setblock 5 -60 5 diamond_block")
+            run_command(a, f"setblock 21 -60 {5 + again} diamond_block")
+            b = srv.client()
+            why = _older_turned_away(b, "Bob")
+            assert "newer version" in why and "Nothing was changed" in why, why
+            assert srv.stop() == 0, srv.log_text[-2000:]
+            log = srv.log_text
+            assert log.count("is of a version of the game that this server does not know") == 1 and "Bob is turned away" in log, log[-3000:]
+            with open(mine, "rb") as f:
+                assert (_older_chunk(path, 0, 0), f.read()) == newer
+        is_of(whole, of_now)
+        srv, a = starts()
+        b = _older_join(srv)
+        assert a.block_at((4, -60, 4)) == gold and a.block_at((5, -60, 5)) == 0 and a.block_at((21, -60, 6)) == B["kDiamondBlock"]
+        assert kept_world.ask(srv, ["execute if items entity Bob container.3 diamond"]) == ["Test passed. Count: 5"] and b
+        assert srv.stop() == 0, srv.log_text[-2000:]
+
+
+def _older_turned_away(c: Client, name: str) -> str:
+    """Somebody comes and is not let in; the words they are told."""
+    try:
+        join(c, name, view=2)
+    except AssertionError as e:
+        return str(e)
+    raise AssertionError(f"{name} was let in")
+
+
+@test()
+def older_what_is_broken_is_set_aside():
+    """A player's file that ends too early, one whose statistics are none, a chunk that is none, and one that says a stack of an item there is not: whose
+    it was is new, or without that; the ground is there anew, or the barrel without the stack; and what there was lies beside it, byte for byte, in a file that
+    the log names."""
+    with tempfile.TemporaryDirectory() as path:
+        srv = Server(EXE, world=path, **OLDER_ARGS)
+        a, b = srv.client(), srv.client()
+        for c, name in ((a, "Alice"), (b, "Bob")):
+            join(c, name, view=2)
+            c.send("player_loaded")
+        make_op(srv, a, "Alice")
+        run_command(a, "setblock 4 -60 4 gold_block")
+        run_command(a, "setblock 20 -60 4 barrel{Items:[{Slot:0b,id:apple,count:3},{Slot:1b,id:stick,count:2}]}")
+        for name in ("Alice", "Bob"):
+            run_command(a, f"item replace entity {name} container.3 with diamond 5")
+        assert srv.stop() == 0, srv.log_text[-2000:]
+        files = {name: os.path.join(path, "playerstate", player_file(name)) for name in ("Alice", "Bob")}
+        kept, _, version, _ = _stats_kept(files["Alice"])
+        broken = {"Alice": kept[:version] + b"\x63" + kept[version + 1:]}
+        with open(files["Bob"], "rb") as f:
+            broken["Bob"] = f.read()[:-40]
+        for name, data in broken.items():
+            with open(files[name], "wb") as f:
+                f.write(data)
+        first = _older_chunk(path, 0, 0)[:-9]
+        rewrite_chunk(path, 0, 0, lambda raw: first, whole=True)
+        # (A stack of apples: how many, which item, no components more or less.)
+        apples = mc.varint(3) + mc.varint(mc.ITEM["kApple"]) + b"\x00\x00"
+        nothing = mc.varint(3) + mc.varint((1 << 7 * (len(mc.varint(mc.ITEM["kApple"]))) - 1) | 1) + b"\x00\x00"
+        assert len(nothing) == len(apples), (nothing, apples)
+        second = _older_chunk(path, 1, 0)
+        assert second.count(apples) == 1, second.count(apples)
+        second = second.replace(apples, nothing)
+        rewrite_chunk(path, 1, 0, lambda raw: second, whole=True)
+
+        srv = Server(EXE, world=path, **OLDER_ARGS)
+        a, b = srv.client(), srv.client()
+        for c, name in ((a, "Alice"), (b, "Bob")):
+            join(c, name, view=2)
+            c.send("player_loaded")
+        assert a.block_at((4, -60, 4)) == 0
+        assert kept_world.ask(srv, [f"execute if items entity {name} container.3 diamond" for name in ("Alice", "Bob")]) == ["Test passed. Count: 5", "Test failed"]
+        assert kept_world.ask(srv, ["execute if items block 20 -60 4 container.0 *", "execute if items block 20 -60 4 container.1 stick"]) == ["Test failed", "Test passed. Count: 2"]
+        assert srv.stop() == 0, srv.log_text[-2000:]
+        log = srv.log_text
+        for name, data in broken.items():
+            with open(files[name] + ".unreadable", "rb") as f:
+                assert f.read() == data, name
+            assert files[name] + ".unreadable" in log, log[-3000:]
+        folder = os.path.join(path, "chunks", "minecraft", "overworld", "unreadable")
+        lies = {n.split(".")[0]: n for n in os.listdir(folder)}
+        assert sorted(lies) == ["block-entities", "chunk"] and all(n in log for n in lies.values()), (lies, log[-3000:])
+        with open(os.path.join(folder, lies["chunk"]), "rb") as f:
+            assert f.read() == first
+        with open(os.path.join(folder, lies["block-entities"]), "rb") as f:
+            assert (part := f.read()) in second and nothing in part

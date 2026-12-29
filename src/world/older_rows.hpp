@@ -105,4 +105,11 @@ inline constexpr Step kSteps[] = {
 };
 inline constexpr i32 kNewest = 5141;  // 26.4.1
 
+// The recipes of 26.3 among those of now: a player's file of its first days had a bit for each. All their keys in one number.
+inline constexpr Run kRecipes26_3[] = {{0, 140},  {141, 10},  {152, 38},  {191, 16},   {208, 11},  {221, 13},
+                                       {235, 65}, {301, 19},  {321, 11},  {334, 13},   {348, 65},  {414, 47},
+                                       {469, 35}, {507, 866}, {1384, 84}, {1494, 259}, {1757, 350}};  // 2042 of 2107
+inline constexpr u32 kRecipeCount26_3 = 2042;
+inline constexpr u64 kRecipeKeys26_3 = 0x2ce5e1a7e62332aa;
+
 }  // namespace world::older::rows
