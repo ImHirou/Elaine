@@ -1705,7 +1705,22 @@ ItemStack Game::found_map(const ItemStack& stack, u32 row, const i32 at[3], std:
 }
 ItemStack Game::found_map(const ItemStack& stack, u32 decoration, i32 zoom, const i32 at[3], std::span<const u8> watery) {
     const u32 id = new_map(at[0], at[2], zoom);
-    if (watery.size() == MapData::kSide * MapData::kSide) map_preview(watery.data(), *maps_[id]);
+    if (watery.size() == MapData::kSide * MapData::kSide) {
+        // "level.getBiome(pos)", of every point of the map: a chunk that is here says it itself, and that need not be what the
+        // generator said - /fillbiome, a world of another version, a pack that is new.
+        constexpr i32 kSide = MapData::kSide;
+        std::vector<u8> seen(watery.begin(), watery.end());
+        const i32 scale = 1 << zoom, first_x = maps_[id]->center_x / scale - kSide / 2,
+                  first_z = maps_[id]->center_z / scale - kSide / 2;
+        for (i32 row = 0; row < kSide; ++row)
+            for (i32 column = 0; column < kSide; ++column) {
+                const i32 x = (first_x + column) * scale, z = (first_z + row) * scale;
+                if (world_.find(x >> 4, z >> 4))
+                    seen[static_cast<usize>(row * kSide + column)] =
+                        gen::tag::has(gen::tag::biome::kWaterOnMapOutlines, biome_at(x, sea_level_, z));
+            }
+        map_preview(seen.data(), *maps_[id]);
+    }
     return map_of(stack, id, decoration, at);
 }
 ItemStack Game::map_of(const ItemStack& stack, u32 id, u32 decoration, const i32 at[3]) {

@@ -286,19 +286,19 @@ def test_drowned_comes_by_itself_in_a_river():
 
 def _in_biome(name: str):
     """What `rewrite_chunk` makes of a chunk: the same, all of it of this biome (world/chunk_io.hpp: behind the blocks of each section a
-    u16, and the bits of an entry where there are more, which then are a palette and 4096 places in it, or all of their own)."""
+    u16 and the bits of a block's place in a palette: none, where all of it has the one)."""
     biome = mc.load_registry("worldgen_biome").index(f"minecraft:{name}")
 
     def change(raw: bytes) -> bytes:
         assert raw[0] == CHUNK_VERSION, raw[0]
-        out, at = bytearray(raw[:14]), 14
+        out, at = bytearray(raw[:14]), 14       # (version, flags, u16 data version, i32 x and z, how many sections, and of light)
         for _ in range(raw[12]):
             bits = raw[at]
             blocks = 3 if bits == 0 else 1 + 8192 if bits == 16 else 3 + 2 * struct.unpack_from("<H", raw, at + 1)[0] + 512 * bits
-            more = raw[at + blocks + 2]
-            more = 0 if more == 0 else 2 + 8192 if more == 16 else 2 + 2 * struct.unpack_from("<H", raw, at + blocks + 3)[0] + 512 * more
             out += raw[at:at + blocks] + struct.pack("<HB", biome, 0)
-            at += blocks + 3 + more
+            at += blocks
+            bits = raw[at + 2]
+            at += 3 if bits == 0 else 5 + 8192 if bits == 16 else 5 + 2 * struct.unpack_from("<H", raw, at + 3)[0] + 512 * bits
         return bytes(out) + raw[at:]
     return change
 

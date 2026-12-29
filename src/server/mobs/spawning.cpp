@@ -538,8 +538,8 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
                 const BlockPos pos = top_spawn_pos(type, c, x, z);
                 if (known && spawn_position_ok(type, pos)) {
                     const double width = static_cast<double>(t.width);
-                    // Mth.clamp, "value < min ? min : Math.min(value, max)": of whoever is wider than half a chunk the ends are
-                    // the other way round.
+                    // "Math.clamp(x, xo + width, xo + 16.0 - width)": of whoever is wider than half a chunk - a pack's biome may
+                    // name one - the ends are the other way round. Vanilla's server dies of that; here it goes to one of them.
                     const auto within = [&](i32 at, i32 from) {
                         const double v = static_cast<double>(at), least = static_cast<double>(from) + width;
                         return v < least ? least : std::min(v, static_cast<double>(from) + 16.0 - width);

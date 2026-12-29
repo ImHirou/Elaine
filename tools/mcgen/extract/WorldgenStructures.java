@@ -1106,18 +1106,27 @@ final class WorldgenStructures {
             for (String spec : System.getenv().getOrDefault("WORLDGEN_SITES_AT", "").split(","))
                 if (!spec.isEmpty() && Long.parseLong(spec.split(":")[0]) == seed)
                     found.add(new Object[] {seed, spec.split(":")[1], Integer.parseInt(spec.split(":")[2]), Integer.parseInt(spec.split(":")[3])});
-            for (int ring = 0; per > 0 && ring <= radius && have.values().stream().filter(n -> n >= per).count() < wanted.size(); ++ring)
+            for (int ring = 0; per > 0 && ring <= radius && have.values().stream().filter(n -> n >= per).count() < wanted.size(); ++ring) {
+                if (ring % 50 == 0 && ring > 0) System.err.println("worldgen: golden structures: " + ring + " chunks out in the world " + seed + ": " + wanted.stream().filter(n -> have.getOrDefault(n, 0) < per).toList() + " are wanting");
+                stand.started.clear();  // (what started in the rings before is no use to the next, and a rare one lies behind many)
                 for (int x = -ring; x <= ring; ++x)
                     for (int z = -ring; z <= ring; ++z) {
                         if (Math.max(Math.abs(x), Math.abs(z)) != ring) continue;
                         boolean any = false;
-                        for (Holder<StructureSet> set : stand.state.possibleStructureSets()) any |= set.value().placement().isStructureChunk(stand.state, x, z);
+                        // (A set of which enough was found of everything adds nothing: most of what may start does so in these.)
+                        for (Holder<StructureSet> set : stand.state.possibleStructureSets())
+                            any |= set.value().structures().stream().anyMatch(e -> {
+                                String name = strip(e.structure().getRegisteredName());
+                                return wanted.contains(name) && have.getOrDefault(name, 0) < per;
+                            }) && set.value().placement().isStructureChunk(stand.state, x, z);
                         if (!any) continue;
                         for (var e : stand.starts(x, z).getAllStarts().entrySet()) {
                             String name = strip(registry.getKey(e.getKey()).toString());
                             if (have.merge(name, 1, Integer::sum) <= per) found.add(new Object[] {seed, name, x, z});
                         }
                     }
+            }
+            System.err.println("worldgen: golden structures: " + wanted.size() + " structures were looked for in the world " + seed + " (" + preset + "): " + have);
             for (String name : wanted)
                 if (per > 0 && have.getOrDefault(name, 0) < per)
                     WorldgenRef.problem("within " + radius + " chunks of the origin of the world " + seed + " there are " + have.getOrDefault(name, 0) + " starts of " + name);

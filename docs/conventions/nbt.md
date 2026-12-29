@@ -42,7 +42,7 @@ as its codec complains of anything, so that a vault's `rewarded_players` are non
 nothing: a world's spawn of four ints is none (`save/import.cpp`).
 
 A number that was read is any of its type, and what a tick then does with it is Java's arithmetic: `java_add`, `java_sub`,
-`java_mul` (`base/types.hpp`), `proto::java_int` and `floor_int` for its casts, and `Mth.clamp` as "the smaller of the upper end and
+`java_mul` (`base/types.hpp`), `proto::java_int` and `floor_int` for its casts, and `Math.clamp` as "the smaller of the upper end and
 what is not below the lower" where the ends come from a tag as well - `std::clamp` wants them in order
-(`docs/for-opus.md`, section 2). The scenarios `a_blocks_counters_are_any_int` and `an_entitys_counters_are_any_int` give each
+(`docs/for-opus.md`, section 2) -, of floats `base::java_clamp`, which makes 0.0 of a -0.0 where nought is the least. The scenarios `a_blocks_counters_are_any_int` and `an_entitys_counters_are_any_int` give each
 its extremes: a new counter gets its line there.

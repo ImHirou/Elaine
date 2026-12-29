@@ -207,11 +207,11 @@ def fire_that_is_punched_out_is_a_block_that_breaks(srv: Server):
     settle(b)
     put((8, -61, 11), "netherrack")
     fire = put((8, -60, 11), "fire").get((8, -60, 11))
-    settle(b)
+    collect(b)
     marks = len(a.level_events), len(b.level_events)
     dig(a, (8, -60, 11), 70)
     assert collect(a).get((8, -60, 11)) == AIR
-    settle(b)
+    collect(b)
     assert [e[:3] for e in b.level_events[marks[1]:]] == [(DESTROY_BLOCK, (8, -60, 11), fire)], b.level_events[marks[1]:]
     assert not a.level_events[marks[0]:], a.level_events[marks[0]:]
 

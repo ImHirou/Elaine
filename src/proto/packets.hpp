@@ -3238,8 +3238,8 @@ struct SetStructureBlock {
         p.rotation = r.varint() & 3;  // (ByIdMap.continuous ... WRAP over four: Math.floorMod)
         p.data = r.utf(128);
         const float integrity = r.f32();
-        // Mth.clamp: "value >= min" or it is the least, then Math.min(value, max) - a NaN is nought.
-        p.integrity = !(integrity >= 0.0f) ? 0.0f : std::min(integrity, 1.0f);
+        // Math.clamp(integrity, 0, 1), which leaves a NaN what it is: here it is nought.
+        p.integrity = !(integrity > 0.0f) ? 0.0f : std::min(integrity, 1.0f);
         u64 seed = 0;
         for (u32 shift = 0;; shift += 7) {  // readVarLong
             if (shift >= 70) {
