@@ -1,7 +1,7 @@
 # Points of interest, and what a village is
 
 `src/world/poi.*` (the index: `world::poi::Index`, `Game::poi_`), `tools/mcgen/gen_poi.py` (its tables: `poi.hpp`, `state_poi.bin`),
-`src/server/mobs/villages.cpp` (its file), and who lives by it ("Who asks", below). A port of `PoiManager`, `PoiSection`, `PoiRecord`, `PoiTypes` and `SectionStorage` (26.3).
+`src/server/mobs/villages.cpp` (its file), and who lives by it ("Who asks", below). A port of `PoiManager`, `PoiSection`, `PoiRecord`, `PoiTypes` and `SectionStorage` (26.x).
 
 A **point of interest** is a block somebody looks for: a bed's head, a workplace, a bell, a hive, a nether portal, a lodestone, a
 lightning rod (`PoiTypes`: 21 types, by block state). One has as many **tickets** as may hold it (a bed and a workplace 1, a bell 32, the

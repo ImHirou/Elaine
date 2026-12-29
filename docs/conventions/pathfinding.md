@@ -1,7 +1,7 @@
 # Pathfinding
 
 **Built (2026-12-13): the search, and following a path on the ground.** `net.minecraft.world.level.pathfinder` of
-26.3 is ported - the search, the type of a cell, the walking evaluator - and of
+26.x is ported - the search, the type of a cell, the walking evaluator - and of
 `net.minecraft.world.entity.ai.navigation` `PathNavigation`, `GroundPathNavigation` and a spider's
 `WallClimberNavigation`; each is held to a vanilla server by recordings (the paths it found, the walks its cows
 took) and by the probe's `fight` part. What walks and swims (2026-12-22: `AmphibiousNodeEvaluator`,

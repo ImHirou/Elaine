@@ -11,7 +11,7 @@
 
 > NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
 
-Not a fork, not a wrapper. An unmodified **26.3** client cannot tell it from vanilla: every system
+Not a fork, not a wrapper. An unmodified **26.4** client cannot tell it from vanilla: every system
 is compared with a real vanilla server before it is called done.
 
 ## Roadmap
@@ -20,7 +20,7 @@ is compared with a real vanilla server before it is called done.
 
 ### In progress
 
-- Data packs (26/28, 2 in part)
+- Data packs (28/30, 2 in part)
 
 ### Plans
 
@@ -47,7 +47,7 @@ Linux 6.0+, GCC 15+ or a recent Clang.
 git clone https://github.com/ImHirou/elaine
 cd elaine
 ./install.sh                                # packages, Mojang's jar, generated tables, build
-build/release/elaine --online-mode=false    # join localhost with a 26.3 client
+build/release/elaine --online-mode=false    # join localhost with a 26.4 client
 ```
 
 ### Windows
