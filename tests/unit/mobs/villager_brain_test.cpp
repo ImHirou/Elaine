@@ -168,10 +168,10 @@ TEST(VillagerBrain, WhatItDoesWhen) {
 
 // VillagerHostilesSensor.ACCEPTABLE_DISTANCE_FROM_HOSTILES.
 TEST(VillagerBrain, WhomItIsAfraidOf) {
-    const std::map<u32, u32> far{{entity_type::kDrowned, 8},     {entity_type::kEvoker, 12},       {entity_type::kHusk, 8},
-                                 {entity_type::kIllusioner, 12}, {entity_type::kPillager, 15},     {entity_type::kRavager, 12},
-                                 {entity_type::kVex, 8},         {entity_type::kVindicator, 10},   {entity_type::kZoglin, 10},
-                                 {entity_type::kZombie, 8},      {entity_type::kZombieVillager, 8}};
+    const std::map<u32, u32> far{{entity_type::kDrowned, 8},  {entity_type::kEvoker, 12},     {entity_type::kFrostbite, 8},
+                                 {entity_type::kHusk, 8},     {entity_type::kIllusioner, 12}, {entity_type::kPillager, 15},
+                                 {entity_type::kRavager, 12}, {entity_type::kVex, 8},         {entity_type::kVindicator, 10},
+                                 {entity_type::kZoglin, 10},  {entity_type::kZombie, 8},      {entity_type::kZombieVillager, 8}};
     for (u32 type = 0; type < entity_type::kCount; ++type) {
         const auto it = far.find(type);
         EXPECT_EQ(mobs::villager_brain::kFears[type], it == far.end() ? 0u : it->second) << entity_type::kNames[type];

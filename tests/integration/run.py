@@ -27884,12 +27884,12 @@ def four_crystals_call_the_dragon_back():
         let(a, lambda: not podium_is(a, foot, lit=False), ticks=20)
         blasts = len(a.explosions)
         let(a, lambda: of_type(a, "kEnderDragon"), ticks=3000)
-        # It is turned anywhere, but for its head: that looks where whatever is made and lives does, to the south and a little west
-        # (LivingEntity's constructor, which snapTo does not mend), or as near to it as its body lets it (75 degrees).
+        # It is turned anywhere, and so is its head by itself (LivingEntity's constructor: "random.nextFloat() * 360.0f", which snapTo
+        # does not mend) - as far as its body lets it (75 degrees).
         ((_, dragon),) = of_type(a, "kEnderDragon").items()
         head = dragon.head * 360 / 256
         behind = abs((head - dragon.yaw + 180) % 360 - 180)
-        assert -2 <= head <= 8 or 71 <= behind <= 79, (head, dragon.yaw)
+        assert behind <= 79, (head, dragon.yaw)
         let(a, lambda: a.bars, ticks=40)
         settle(a)
         ends = [e for e in a.explosions[blasts:] if e["radius"] == 6.0]
