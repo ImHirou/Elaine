@@ -700,7 +700,6 @@ void Game::tick_players() {
     for (u32 pi = 0; pi < n; ++pi) {
         // Player.aiStep ends with handleShoulderEntities.
         if (UNLIKELY(players_[pi].shouldered) && !(ents_.flags[pi] & entity::flag::kGone)) tick_shoulders(pi);
-        if (UNLIKELY(players_[pi].camera != Player::kNoCamera)) tick_camera(pi);
         update_swimming(pi);
         const u8 pose_before = ents_.pose[pi];
         update_pose(pi);

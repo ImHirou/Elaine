@@ -629,6 +629,7 @@ void Game::run() {
         over(Phase::kTracker);
         // LevelDebugSynchronizers.tick: behind the level's entities, in a game that stands too.
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
+        if (UNLIKELY(!put_out_.empty())) let_go();                 // the connections' tick: who is told to go is gone
         if (UNLIKELY(portal_players_ != 0)) handle_portals(true);  // (a player's own tick, in a game that stands too)
         tick_players();
         if (owes_rewards()) give_owed_rewards();       // (LOCATION, ENTER_BLOCK...)
@@ -668,6 +669,7 @@ void Game::run() {
         tell_scoreboard();  // what this loop counted, and what the other dimensions wrote of it since the last
         Locator::tick(*this);
         over(Phase::kHouse);
+        if (UNLIKELY(!put_out_.empty())) let_go();  // (...and whoever a line of the console, or its own tick, has put out)
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
         if (owes_rewards()) give_owed_rewards();  // (what somebody's menu gave back as it was marked: run_notes)
@@ -740,7 +742,11 @@ void Game::run() {
         }
     }
     stop_with_the_hub();
-    while (!players_.empty()) kick(static_cast<u32>(players_.size()) - 1, kServerStops);
+    while (!players_.empty()) {  // (disconnectForShutdown: "this.connection.handleDisconnectionOnShutdown()", on the spot)
+        const u32 last = static_cast<u32>(players_.size()) - 1;
+        if (LIKELY(!players_[last].put_out)) tell_to_go(last, Text::translatable(kServerStops));
+        remove_player(last);
+    }
     for (auto& r : reactors_) r->wake();
     world_.store().stop_generation();  // what is not made yet is not waited for
     // (Both are told before either is waited for: a wait is for whatever is out, and what comes back must send nothing more.)
@@ -2015,7 +2021,7 @@ void Game::kick(u32 pi, std::string_view key) { kick(pi, Text::translatable(key)
 void Game::remove_player(u32 pi) {
     Player& p = players_[pi];
     const Uuid uuid = p.uuid;
-    slot_to_player_[p.reactor][p.slot] = kNone;
+    if (LIKELY(!p.put_out)) slot_to_player_[p.reactor][p.slot] = kNone;  // (else it is nobody's already: kick)
     remember(pi);  // (`/kick @s` names who it was behind that)
     // removePlayerFromWorld: "Steve left the game" first.
     if (LIKELY(s_.options.players.join_messages))
@@ -2096,7 +2102,7 @@ void Game::drop_player_row(u32 pi) {
         chat_visibility_[pi] = chat_visibility_[last];
         dirty_[pi] = dirty_[last];
         out_[pi] = out_[last];
-        slot_to_player_[players_[pi].reactor][players_[pi].slot] = pi;
+        if (LIKELY(!players_[pi].put_out)) slot_to_player_[players_[pi].reactor][players_[pi].slot] = pi;
     }
     forget_near();  // (players_near's lists are of rows)
     ++people_changes_;
