@@ -28,7 +28,6 @@ def a_silent_young_one_is_locked_unheard(srv: Server):
     """AgeableMob.setAgeLocked's sound is not heard of a mob that is silent (26.3: of any)."""
     a = wet_start(srv)
     x, y, z = SPAWN
-    change_mode(a, "gamemode creative")
     for silent in (False, True):
         calf = _mob(a, "kCow", f"summon cow {x + 2} {y} {z} {{NoAI:1b,Age:-24000,Tags:[c]{',Silent:1b' if silent else ''}}}")
         mark = len(a.sounds) + len(a.entity_sounds)
