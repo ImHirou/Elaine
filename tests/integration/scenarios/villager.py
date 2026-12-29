@@ -795,7 +795,7 @@ def test_villager_is_left_under_the_ceiling_it_stands_in(srv: Server):
 @test()
 def test_villager_turns_into_another_as_one_is_made(srv: Server):
     """Mob.convertTo, of a villager and into one: the new one stands and looks where the old one did (Entity.copyPosition: its yaw and its pitch),
-    but its head is where its constructor turned it, in the first six degrees, for nobody says otherwise; and which hand it uses is drawn
+    but its head is where its constructor turned it, anywhere at all, for nobody says otherwise; and which hand it uses is drawn
     anew (Mob.finalizeSpawn: "setLeftHanded(random.nextFloat() < 0.05f)") - of six that were left-handed not all are, but once in sixty-four
     million times. By one bolt six witches, by a zombie's blows six zombie villagers, by their cure six villagers."""
     a = wet_start(srv)
@@ -812,7 +812,9 @@ def test_villager_turns_into_another_as_one_is_made(srv: Server):
         how()
         made = list(of_type(a, becomes).values())
         assert len(made) == 6 and not of_type(a, kind), (becomes, len(made))
-        assert all(e.faced[:2] == (64, packed_degrees(20.0)) and 0 <= e.faced[2] <= 4 for e in made), [e.faced for e in made]
+        assert all(e.faced[:2] == (64, packed_degrees(20.0)) for e in made), [e.faced for e in made]
+        # ("this.setYRot(this.random.nextFloat() * 360.0f); this.yHeadRot = this.getYRot()": up to 26.3 it was 6.28 for 360, a step of 0 to 4.)
+        assert len({e.faced[2] for e in made}) > 1 and not all(0 <= e.faced[2] <= 4 for e in made), [e.faced for e in made]
         assert not all(LEFT(e) for e in made), "each of them is left-handed as who it was"
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)

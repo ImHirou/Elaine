@@ -221,7 +221,7 @@ def an_ice_ball_is_thrown_by_a_hand(srv: Server):
     run_command(a, "give @s ice_ball 3")
     hold(a, 0)
     look(a, 0.0, 0.0)
-    a.send("use_item", varint(0) + varint(1) + struct.pack(">ff", 0.0, 0.0))
-    settle(a)
+    use(a, 1, 0.0, 0.0)
+    collect(a, 2)
     assert len(of_type(a, "kIceBall")) == 1 and a.slots[36] == plain("kIceBall", 2), a.slots[36]
     assert any(s[0] == mc.SOUND["kEntityIceBallThrow"] for s in a.sounds)

@@ -190,7 +190,7 @@ def test_drowned_swims_up_by_night(srv: Server):
 def test_drowned_is_what_a_zombie_becomes_under_water(srv: Server):
     """Zombie.drowningTracker: six hundred ticks with its eyes in water, three hundred of shaking (shown), and it is a drowned
     where it stood, heard (level event 1040): with what it held, its name, the doors it breaks, what it takes up, young if it was. A zombie
-    villager and a drowned never count (convertsInWater), nor does one that does not think."""
+    villager and a drowned never count (convertsInWater) and have no such count in their tags, nor does one that does not think."""
     a = monster_start(srv)
     x, z = math.floor(SPAWN[0]) + 3, math.floor(SPAWN[2]) - 3
     run_command(a, f"fill {x} -63 {z} {x + 8} -61 {z + 6} water")       # (three deep, on the bedrock)
@@ -222,7 +222,9 @@ def test_drowned_is_what_a_zombie_becomes_under_water(srv: Server):
     # (It has the goal for doors that it had: BreakDoorGoal, behind the others.)
     step_game(a, 3)
     assert _goals_told(a, was)[-1] == (1, "BreakDoorGoal") and _goals_told(a, small)[-1][1] != "BreakDoorGoal", _goals_told(a, was)
-    assert _entity_tag(a, "@e[tag=v,limit=1]", "InWaterTime") == "599" and not shaking(villager)[0]
+    # (Zombie.addAdditionalSaveData: "if (this.convertsInWater()) this.drowningTracker.addAdditionalSaveData(output)".)
+    assert run_command(a, "data get entity @e[tag=v,limit=1] InWaterTime")["said"] == [failure(tr("arguments.nbtpath.nothing_found", "InWaterTime"))]
+    assert not shaking(villager)[0]
 
 
 @test()
