@@ -483,18 +483,11 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
         award_stat(pi, which, distance);
         if (costs != 0.0f) cause_exhaustion(pi, costs * static_cast<float>(distance) * 0.01f);
     };
-    bool in_water = body.in_water, eyes_in_water = body.eyes_in_water;
-    if (UNLIKELY(p.spectator()) && !in_water) {  // (whose moves look at nothing here: phys::player_moved)
-        const PoseSize size = pose_size(ents_.pose[pi]);
-        const world::InWater now =
-            world::water_around(world_, box_of(pi), ents_.x[pi], ents_.y[pi] + static_cast<double>(size.eyes), ents_.z[pi]);
-        in_water = now.in, eyes_in_water = now.eyes;
-    }
     if (((flags >> shared_flag::kSwimming) & 1) && !p.flying && !p.spectator()) {  // Player.isSwimming
         went(stat::gen::kSwimOneCm, whole(), food::kExhaustionSwim);
-    } else if (eyes_in_water) {
+    } else if (body.eyes_in_water) {
         went(stat::gen::kWalkUnderWaterOneCm, whole(), food::kExhaustionSwim);
-    } else if (in_water) {
+    } else if (body.in_water) {
         went(stat::gen::kWalkOnWaterOneCm, across(), food::kExhaustionSwim);
     } else if (UNLIKELY(!has_.statistics)) {  // (of all that is left only a sprint costs anything)
         if (on_ground && sprinting && !on_climbable(pi)) went(stat::gen::kSprintOneCm, across(), food::kExhaustionSprint);
