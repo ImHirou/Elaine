@@ -77,7 +77,8 @@ with the first such name. Nothing is an error: what is not understood is placed 
 - What an entity wore lies in vanilla beside `equipment` once more under its old name (`HandItems`, `body_armor_item`...), because `DataFixerUpper` writes back
   what it read and the new schema knows no such field; so do `shards` beside `sherds`, `Potion` beside `Item`, `Trident` beside `item`, `Particle` beside
   `custom_particle`. Nothing reads it, and `/data get` shows it only where an entity is kept as a tag: in a spawner, in a stack's `entity_data`. Here
-  it is gone. It is all that `upgrade_files` tells apart (three of 221 cases).
+  it is gone. It is all that `upgrade_files` tells apart (three of 231 cases; two or so more by the order of two components, which are laid into
+  a map in another order than vanilla's fixes do and may share a place in it).
 - Vanilla reads anew behind a fix that writes (a stack at 3818.5, a horse at 3808), and may then know an id that the file's version did not. Here
   the file's version decides to the end. It takes a file with something newer in it than it says it is.
 - A file that costs more than `kMostWork` is read as it is. Vanilla has no bound.

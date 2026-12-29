@@ -160,6 +160,11 @@ come to lie in this one. One of the eight that is of this version already has it
 as often a neighbour's: `ChunkStatusTasks.makeNoiseBiomeResolver`. There a border may move a little by which of two chunks was read first; here every block has what it was told to have.) An import writes such a chunk as 26.3 did
 (`encode_chunk`, `cells`), and it goes the same way.
 
+**A chunk of vanilla's from before the world went below y 0** (1.17 and older), upgraded by a newer version and not visited since, says `empty` and what it is to become (`retrogen`, `below_zero_retrogen` until 26.3; `finished` in
+`import.cpp`): everything that was built in it is there, and nothing beneath. An import takes it as it lies and marks what it keeps of it (`kNothingBeneath`, first byte of `Chunk::keep`); as it is first read the generator makes the chunk, and
+of that what lies below y 0 is put beneath (`put_beneath`): blocks, biomes, block entities, who is to be made, what is to flow. The old bottom's bedrock becomes deepslate, and a column that had none stays empty all the way down, as vanilla has it. (Vanilla goes through its
+statuses again with a chunk as high as that; here it is what the seed has there, and so goes on in the chunks around.) In a world without terrain it stays as it is, bedrock and all. The log says how many there were.
+
 **What goes wrong, and what then**:
 
 - *The server ends in the middle.* Every file is one version's or the other's, and says which. `world.json` is this version's and on the disk before anything else is written (`open_it`).

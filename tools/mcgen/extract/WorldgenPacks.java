@@ -243,6 +243,11 @@ public final class WorldgenPacks {
         }
     }
 
+    /** As a level makes it (ChunkMap): a height is counted within what the generator and the level both have. */
+    static RandomState state(RegistryAccess registries, Generator g) {
+        return RandomState.createForGenerator(registries.lookupOrThrow(Registries.NOISE), SEED, g.generator(), g.level());
+    }
+
     static void functions(WorldgenGolden.Out o, RegistryAccess registries, List<Generator> worlds, long deadline) throws Exception {
         var registry = registries.lookupOrThrow(Registries.DENSITY_FUNCTION);
         List<Holder.Reference<DensityFunction>> own = registry.listElements().filter(h -> !h.key().identifier().getNamespace().equals("minecraft"))
@@ -253,8 +258,12 @@ public final class WorldgenPacks {
             worlds.stream().filter(w -> w.generator().generatorSettings().value().useLegacyRandomSource() == legacy).reduce((a, b) -> b).ifPresent(by::add);
         o.i32(own.isEmpty() ? 0 : by.size());
         for (Generator w : own.isEmpty() ? List.<Generator>of() : by) {
-            RandomState state = RandomState.createForTesting(registries.lookupOrThrow(Registries.NOISE), SEED, w.generator().generatorSettings().value());
+            RandomState state = state(registries, w);
             o.u8(w.generator().generatorSettings().value().useLegacyRandomSource() ? 1 : 0);
+            // (What a height in a function is counted from is the world's.)
+            o.i32(state.verticalAnchors().minY());
+            o.i32(state.verticalAnchors().height());
+            o.i32(state.verticalAnchors().seaLevel());
             o.i32(own.size());
             for (Holder.Reference<DensityFunction> f : own) {
                 String name = f.key().identifier().toString();
@@ -388,7 +397,7 @@ public final class WorldgenPacks {
 
     static void world(WorldgenGolden.Out o, RegistryAccess registries, Generator g, long deadline) throws Throwable {
         NoiseGeneratorSettings settings = g.generator().generatorSettings().value();
-        RandomState state = RandomState.createForTesting(registries.lookupOrThrow(Registries.NOISE), SEED, settings);
+        RandomState state = state(registries, g);
         Random script = new Random(g.name().hashCode() + SEED);
         ChunkPos origin = g.generator().getOrigin(state);
         o.i32(origin.x());
@@ -444,7 +453,7 @@ public final class WorldgenPacks {
 
     static void pack(PrintStream stdout, Path out, String name, Set<String> parts, Path pack) throws Exception {
         WorldgenGolden.Out o = new WorldgenGolden.Out();
-        o.magic("WGPACK02");
+        o.magic("WGPACK03");
         o.str(name);
         Path packs = Files.createTempDirectory("worldgen-pack");
         try {
