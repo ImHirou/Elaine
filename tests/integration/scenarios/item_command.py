@@ -399,7 +399,7 @@ def item_modifies_what_lies_there(srv: Server):
     assert a.slots[36][:2] == (I["kSmoothStone"], 7) and mc.nbt(a.slots[36][2]["kCustomName"]) == mc.nbt("Smooth"), a.slots[36]
     assert _item(a, "modify entity @s hotbar.0 {type:discard}") == f"{ok} 1 Alice" and a.slots[36] is None
     assert _item(a, "modify entity @s hotbar.0 {type:discard}") == f"{ok} 1 Alice" and a.slots[36] is None      # (nothing lies there)
-    assert _item(a, "modify entity @s horse.0 {type:discard}") == "! target.no_such_slot horse.0"               # (she has none of that)
+    assert _item(a, "modify entity @s horse.7 {type:discard}") == "! target.no_such_slot horse.7"       # (horse.0 is her crafting grid's)
     # What does not go back into its slot: a helmet that is a stone may stay on, a chestplate may not.
     run_command(a, "item replace entity @s armor.chest with iron_chestplate")
     assert _item(a, "modify entity @s armor.chest {type:set_item,item:stone}") == "! target.failed"

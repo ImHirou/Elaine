@@ -125,7 +125,8 @@ def worlds_a_packs_dimensions_are_there():
 
         told = _worlds_goes(a, "x:every", 4.5, 72.0, 4.5)
         assert (told["dimension"], told["sea_level"]) == ("x:every", 63), told
-        assert [a.block_at((x, 70, z)) for x, z in ((1, 1), (1, 3), (3, 1), (2, 3), (-1, 3))] == [AIR, B["kStone"], 190, AIR, AIR]
+        # (Of 37840 states: the next row begins with the 195th - "ceil(sqrt(ALL_BLOCKS.size()))".)
+        assert [a.block_at((x, 70, z)) for x, z in ((1, 1), (1, 3), (3, 1), (2, 3), (-1, 3))] == [AIR, B["kStone"], 195, AIR, AIR]
         assert a.block_at((-20, 60, 7)) == B["kBarrier"] and a.block_at((-20, 61, 7)) == AIR
         _worlds_goes(a, "x:nothing", 0.5, 71.0, 0.5)
         assert a.block_at((0, 70, 0)) == B["kStone"] and {a.block_at((9, y, 9)) for y in range(-64, 320)} == {AIR}

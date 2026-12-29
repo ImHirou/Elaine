@@ -79,7 +79,7 @@ def more_dimensions(world: str) -> None:
         return
     os.makedirs(os.path.join(root, "data", "more", "dimension"))
     with open(os.path.join(root, "pack.mcmeta"), "w") as f:
-        json.dump({"pack": {"description": "more", "min_format": 121, "max_format": 121}}, f)
+        json.dump({"pack": {"description": "more", "min_format": 129, "max_format": 129}}, f)
     for name in MORE_DIMENSIONS:
         with open(os.path.join(root, "data", "more", "dimension", name.removeprefix("more:") + ".json"), "w") as f:
             json.dump({"type": "minecraft:overworld", "generator": {"type": "minecraft:flat", "settings": {
