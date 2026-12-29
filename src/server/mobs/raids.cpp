@@ -14,7 +14,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <iterator>
 #include <limits>
 
@@ -265,7 +264,7 @@ bool Game::raider_takes_banner(u32 slot, u32 item_slot) {
         const entity::Cold* c = ents_.cold(row);
         const double chance = static_cast<double>(c ? c->drop_chance[equip::kHead] : entity::kDefaultDropChance);
         if (static_cast<double>(std::max(random_float() - 0.1f, 0.0f)) < chance)
-            spawn_item(worn, ents_.x[row], ents_.y[row], ents_.z[row], 10);  // spawnAtLocation
+            spawn_at_location(worn, ents_.x[row], ents_.y[row], ents_.z[row]);  // spawnAtLocation
         if ((row = ents_.by_slot(slot)) == kNone) return true;
     }
     lies = ents_.by_slot(item_slot);
@@ -692,8 +691,8 @@ void Game::blow_raid_horn(const Raid& r, BlockPos at) {
 // - as in vanilla the wave goes on to its next type then.
 u32 Game::make_raider(u32 type, double x, double y, double z) {
     if (!can_spawn(type) || ents_.full()) return kNone;
-    // (LivingEntity's constructor: "setYRot(random.nextFloat() * 6.2831855f)" - degrees, and so hardly a turn.)
-    return summon(type, x, y, z, random_float() * 6.2831855f);
+    // (LivingEntity's constructor: "setYRot(random.nextFloat() * 360.0f)".)
+    return summon(type, x, y, z, random_float() * 360.0f);
 }
 
 // joinRaid(.., exists = false): it is of the raid before it is finished, for its class asks (a vindicator has no axe of its own).
@@ -835,18 +834,13 @@ bool read_raids(std::span<const u8> bytes, i32 min_y, i32 max_y, KeptRaids& k) {
 void Game::load_raids() {
     const std::string dir = info_.chunk_dir(dimension_);
     if (dir.empty()) return;
-    std::FILE* file = std::fopen((dir + "/raids.bin").c_str(), "rb");
-    if (!file) return;
+    const std::string path = dir + "/raids.bin";
     std::vector<u8> bytes;
-    u8 part[4096];
-    for (usize n; (n = std::fread(part, 1, sizeof part, file)) > 0 && bytes.size() < Files::kMaxSize;)
-        bytes.insert(bytes.end(), part, part + n);
-    std::fclose(file);
+    if (!file_there(path, bytes, Files::kMaxSize)) return;
     KeptRaids kept;
     // (Where any world can lie, for this one may have been another height when the raid began: DimensionType.MIN_Y, MAX_Y.)
     if (!read_raids(bytes, -2032, 2031, kept)) {
-        LOG_ERROR("%s/raids.bin is not a file this server reads: the raids that went on are forgotten", dir.c_str());
-        return;
+        return set_aside(path, "the raids that went on are forgotten", info_.writes);
     }
     next_raid_id_ = kept.next_id, raids_tick_ = kept.tick;
     for (const KeptRaid& r : kept.raids) add_raid(r);

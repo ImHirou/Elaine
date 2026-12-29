@@ -68,7 +68,7 @@ the jar, not memory, the source of every byte.
 
 7. **Report honestly**: say which class(es) you read the layout from, and that it has not been checked against a
    real client unless the user did so. If the packet is clientbound and new to the join sequence, ask the user to
-   connect once with a real 26.3 client.
+   connect once with a real 26.4 client.
 
 ## Things that have bitten already
 
@@ -93,6 +93,9 @@ the jar, not memory, the source of every byte.
 - Vanilla's packet decoder throws on bytes left over behind a packet, and here they close the connection too: a reader
   that is stricter than the codec, or stops short of its end, throws honest players out.
 - `entity_event` carries its entity id as a plain int, every other entity packet as a VarInt.
+- Where vanilla's handler *throws* at a packet that decoded well, its sender is put out with "disconnect.packetError" since 26.4
+  (`ServerCommonPacketListenerImpl.onPacketError`; it was a line in the log): `Game::kick_failed`, before play `failed()` in
+  `Prelogin::config`. Passing it over is no port of it.
 - A handler that kicks must return at once: `kick()` swaps the last player into the freed index, so `p` and `pi`
   now name somebody else.
 - Container packets name their menu: id 0 is the player's own, whatever else is open (the creative

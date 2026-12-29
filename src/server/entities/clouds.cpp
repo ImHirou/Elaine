@@ -41,7 +41,7 @@ constexpr i32 kBetweenApplications = 5;                     // TIME_BETWEEN_APPL
 constexpr u32 kEventFireballSplash = 2006;                  // LevelEvent.PARTICLES_DRAGON_FIREBALL_SPLASH
 constexpr double kFireballRange = 4.0;                      // DragonFireball.SPLASH_RANGE
 
-// setRadius: "Mth.clamp(radius, 0.0f, 32.0f)" - of what is no number: nought.
+// setRadius: "Math.clamp(radius, 0.0f, 32.0f)" - of what is no number: nought.
 float held_radius(float radius) { return radius > 0.0f ? std::min(radius, kMaxRadius) : 0.0f; }
 
 }  // namespace
@@ -152,6 +152,7 @@ void Game::tick_cloud(u32 slot, u32 row) {
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
     if (UNLIKELY(phys::still_tick(w, kind, m, body) == phys::Fate::kGone)) return remove_cloud(slot);  // under the world
     ents_.vx[row] = m.vel[0], ents_.vy[row] = m.vel[1], ents_.vz[row] = m.vel[2];
+    body.splashed = 0;  // AreaEffectCloud.doWaterSplashEffect: nothing
     took_fire(row, body, began, false);
 
     const Cloud& now = clouds_[cloud_of_slot_[slot]];
@@ -317,15 +318,9 @@ u32 Game::shoot_dragon_fireball(u32 dragon, const double from[3], const double d
     return row;
 }
 
-// DragonFireball.onHit, behind Projectile's (which tells the block): through whoever shot it, and on - or a cloud of breath,
-// about the first within four blocks of it (else where it is), that grows from three blocks to seven in half a minute. `victim`:
-// whom it hit, 0 for a block.
-void Game::dragon_fireball_hit(u32 slot, entity::Handle victim) {
-    const Shot& s = shots_[slot];
-    // ownedBy: "owner.matches(entity)", by its UUID - which a part of the dragon is not known by (EnderDragonPart has its own).
-    if (const u32 hit = ents_.resolve(victim);
-        hit != kNone && s.met_part == kNone && s.has_owner && ents_.uuid[hit] == s.owner_uuid)
-        return;
+// DragonFireball.onHit, behind Projectile's (which tells the block): a cloud of breath, whatever it hit,
+// about the first within four blocks of it (else where it is), that grows from three blocks to seven in half a minute.
+void Game::dragon_fireball_hit(u32 slot) {
     const u32 row = ents_.by_slot(slot);
     CloudSpec cloud;
     cloud.x = ents_.x[row], cloud.y = ents_.y[row], cloud.z = ents_.z[row];

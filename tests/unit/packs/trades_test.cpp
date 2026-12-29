@@ -379,8 +379,8 @@ TEST_F(PackTrade, AnEnchantmentHasItsPrice) {
     }
 }
 
-// What is none, and why: each is left out, and what is beside it is there. (A vanilla server that was given these files -
-// 2026-12-27, 26.3 - does not start, and names these and no others.)
+// What is none, and why: each is left out, and what is beside it is there. (A vanilla server of 26.3 that was given these files
+// - 2026-12-27 - did not start, and named these. What 26.4 only warns of is in WhatIsOnlyWarnedOf: read from the jar.)
 TEST_F(PackTrade, WhatIsNoTrade) {
     const std::string apple = "\"apple\"";
     const auto with = [&](const std::string& more) { return trade(kOneEmerald, apple, "," + more); };
@@ -398,7 +398,6 @@ TEST_F(PackTrade, WhatIsNoTrade) {
         {trade("{\"id\":\"emerald\",\"components\":{\"!repair_cost\":{}}}", apple), "repair_cost"},
         {with("\"additional_wants\":{}"), "id"},
         {with("\"max_uses\":\"many\""), "Registry does not exist: minecraft:context_int_provider"},
-        {with("\"reputation_discount\":{\"type\":\"length\",\"inputs\":[]}"), "Must have at least 1 element"},
         {with("\"reputation_discount\":{\"type\":\"nothing\"}"), "nothing"},
         {with("\"reputation_discount\":\"x:some\""), "Registry does not exist: minecraft:context_float_provider"},
         {with("\"double_trade_price_enchantments\":\"#x:none\""), "x:none"},
@@ -406,23 +405,22 @@ TEST_F(PackTrade, WhatIsNoTrade) {
         {if_it("{\"type\":\"inverted\",\"term\":\"x:some\"}"), "Registry does not exist: minecraft:predicate"},
         {if_it("{\"type\":\"random_chance\",\"chance\":\"x:some\"}"),
          "Registry does not exist: minecraft:context_float_provider"},
-        {if_it("{\"type\":\"killed_by_player\"}"), "minecraft:last_damage_player"},
-        {if_it("{\"type\":\"match_tool\"}"), "minecraft:tool"},
-        {if_it("{\"type\":\"entity_properties\",\"entity\":\"attacker\"}"), "minecraft:attacking_entity"},
+        {if_it(
+             "{\"type\":\"int_value_check\",\"value\":{\"type\":\"score\",\"target\":\"attacker\",\"score\":\"a\"},\"test\":1}"),
+         "minecraft:attacking_entity"},
+        // (Nobody asks the second where the first is never so - but it is read, and there is no such registry yet.)
+        {with("\"merchant_predicate\":{\"type\":\"match_tool\"},\"given_item_modifier\":\"x:some\""),
+         "Registry does not exist: minecraft:item_modifier"},
         {doing("\"x:some\""), "Registry does not exist: minecraft:item_modifier"},
         {doing("[\"x:some\"]"), "Registry does not exist: minecraft:item_modifier"},
         {doing("{\"type\":\"set_name\",\"name\":\"a\",\"entity\":\"attacker\"}"), "minecraft:attacking_entity"},
         {doing("{\"type\":\"copy_name\",\"source\":\"block_entity\"}"), "minecraft:block_entity"},
         {doing("{\"type\":\"apply_bonus\",\"enchantment\":\"fortune\",\"formula\":\"ore_drops\"}"), "minecraft:tool"},
-        {doing("{\"type\":\"set_count\",\"count\":{\"type\":\"max\",\"inputs\":[]}}"), ""},
         {doing("{\"type\":\"set_contents\",\"component\":\"container\",\"entries\":[{\"type\":\"loot_table\",\"value\":\"blocks/"
                "dirt\"}]}"),
          "Registry does not exist: minecraft:loot_table"},
-        {doing("{\"type\":\"set_contents\",\"component\":\"container\",\"entries\":[{\"type\":\"group\",\"children\":[]}]}"),
-         "Empty children list"},
-        {doing("{\"type\":\"set_contents\",\"component\":\"container\",\"entries\":[{\"type\":\"alternatives\",\"children\":["
-               "{\"type\":\"item\",\"name\":\"dirt\"},{\"type\":\"item\",\"name\":\"sand\"}]}]}"),
-         "Unreachable entry!"},
+        {doing("{\"type\":\"set_random_dyes\",\"number_of_dyes\":{\"type\":\"score\",\"target\":\"attacker\",\"score\":\"a\"}}"),
+         "minecraft:attacking_entity"},
     };
     Strings files{"x/villager_trade/good.json=" + trade(kOneEmerald, apple),
                   "x/trade_set/good.json={\"trades\":\"x:good\",\"amount\":1}"};
@@ -462,7 +460,49 @@ TEST_F(PackTrade, WhatIsNoTrade) {
     EXPECT_NE(stock->set(set("x:good")), nullptr);
 }
 
-// What a chance is, and how many dyes, vanilla's `validate` does not come to: what the context has not is nothing there.
+// What 26.4 warns of, and takes: a condition whose parameters no trade has, which is so never and nobody's offer; what is done
+// only where that holds, which nobody looks at (Validatable.validateIfConditionCanPass, LootItemConditionalFunction.validate); a
+// number of no terms, a group of none, an entry that is never come to.
+TEST_F(PackTrade, WhatIsOnlyWarnedOf) {
+    const auto with = [&](const std::string& more) { return trade(kOneEmerald, "\"apple\"", "," + more); };
+    const std::string never = "{\"type\":\"match_tool\"}", asks = "{\"type\":\"set_name\",\"name\":\"a\",\"entity\":\"attacker\"";
+    const Strings files = {
+        with("\"reputation_discount\":{\"type\":\"length\",\"inputs\":[]}"),
+        with("\"merchant_predicate\":" + never),
+        with("\"merchant_predicate\":{\"type\":\"killed_by_player\"}"),
+        with("\"merchant_predicate\":{\"type\":\"entity_properties\",\"entity\":\"attacker\"}"),
+        with("\"merchant_predicate\":" + never + ",\"given_item_modifier\":" + asks + "}"),
+        with("\"merchant_predicate\":{\"type\":\"all_of\",\"terms\":[{\"type\":\"weather_check\"}," + never +
+             "]},\"given_item_modifier\":" + asks + "}"),
+        with("\"given_item_modifier\":" + asks + ",\"condition\":" + never + "}"),
+        with("\"given_item_modifier\":{\"type\":\"set_count\",\"count\":{\"type\":\"max\",\"inputs\":[]}}"),
+        with("\"given_item_modifier\":{\"type\":\"set_contents\",\"component\":\"container\",\"entries\":[{\"type\":\"group\","
+             "\"children\":[]}]}"),
+        with("\"given_item_modifier\":{\"type\":\"set_contents\",\"component\":\"container\",\"entries\":[{\"type\":"
+             "\"alternatives\",\"children\":[{\"type\":\"item\",\"name\":\"dirt\"},{\"type\":\"item\",\"name\":\"sand\"}]}]}"),
+    };
+    Strings all;
+    for (usize i = 0; i < files.size(); ++i) all.push_back("x/villager_trade/t" + std::to_string(i) + ".json=" + files[i]);
+    // (The same where it may be so: then it is looked at.)
+    all.push_back("x/villager_trade/w.json=" +
+                  with("\"merchant_predicate\":{\"type\":\"any_of\",\"terms\":[{\"type\":\"weather_check\"}," + never +
+                       "]},\"given_item_modifier\":" + asks + "}"));
+    all.push_back("x/trade_set/t.json={\"trades\":[\"x:t1\",\"x:t4\"],\"amount\":2}");
+    put("a", all);
+    const Stock stock = read({"a"});
+    ASSERT_NE(stock, nullptr);
+    for (usize i = 0; i < files.size(); ++i) {
+        EXPECT_EQ(why("x:t" + std::to_string(i)), "") << files[i];
+        EXPECT_NE(stock->trades[number("x:t" + std::to_string(i))], nullptr) << files[i];
+    }
+    EXPECT_NE(why("x:w").find("minecraft:attacking_entity"), std::string::npos) << why("x:w");
+    Market market;
+    Random random(3, 4);
+    EXPECT_TRUE(sold(*stock, set("x:t"), market, random).empty());
+}
+
+// What a chance is vanilla's `validate` does not come to: what the context has not is nothing there. (Of how many dyes it was so
+// until 26.4.)
 TEST_F(PackTrade, WhatIsNotAsked) {
     const std::string level = "{\"type\":\"enchantment_level\",\"amount\":1}";
     Strings files{
@@ -476,7 +516,7 @@ TEST_F(PackTrade, WhatIsNotAsked) {
     put("a", files);
     ASSERT_NE(read({"a"}), nullptr);
     EXPECT_EQ(why("x:a"), "");
-    EXPECT_EQ(why("x:c"), "");
+    EXPECT_NE(why("x:c").find("minecraft:attacking_entity"), std::string::npos) << why("x:c");
     EXPECT_NE(why("x:b").find("minecraft:enchantment_level"), std::string::npos) << why("x:b");
 }
 

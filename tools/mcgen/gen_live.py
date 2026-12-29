@@ -26,6 +26,8 @@ import re
 # wolf::kVariantOf: the tags that they are made of name no biome of a pack's but in a pack, and then VariantChoice says it) and what a
 # villager is (mobs::kVillagerOf: VillagerType.BY_BIOME is a list in the code): who asks them of a biome beyond their end says the default.
 BASES: dict[str, tuple[str, int, int]] = {
+    "block_sound::kSets": ("block_sound_set", 1, 0),
+    "dispense::kLists": ("dispense_behavior", 1, 0),
     "chat_type::kChat": ("chat_type", 1, 0),
     "combat::kDoes": ("enchantment", 1, 0),
     "combat::kSlots": ("enchantment", 1, 0),
@@ -68,20 +70,21 @@ BASES: dict[str, tuple[str, int, int]] = {
 # those that only the code names - the templates of a mansion, what a stone brick becomes with age, the growers of saplings.
 WORLDGEN = {
     "worldgen": """kNoiseLayers kBlendedLayers kNodes kSelect kSelectThresholds kSplineCoordinates kSplines kSplinePoints kMaterialRules kRuleChildren
-        kMaterialConditions kConditionBiomes kOreVeins kRandomNames kRandomNameText kBiomeCarverRows kPresetBiomes kSpawnPoints kSpawnParameters kPresets kBiomeSquares kClimate""",
+        kMaterialConditions kConditionBiomes kOreVeins kRandomNames kRandomNameText kBiomeCarverRows kPresetBiomes kSpawnPoints kSpawnParameters kPresets kBiomeSquares kClimate
+        kCornerNodes""",
     "worldgen::feature": """kInts kIntEntries kHeights kHeightEntries kPredicates kPredicateLists kPredicateBiomes kSpikes kTemplateRotations kDoubles kFixedPositions kModifiers kFeatures kChances
         kPlacedLists kWeighted kRules kRuleLists kOreTargets kOres kProviders kProviderEntries kProviderStates kRotations kIntStates kProviderLayers
         kNoiseProviders kSurvive kSurvivePairs kColumnLayers kColumns kBamboos kMushrooms kFungi kSimpleBlocks kProviderRules kDisks kMagmas kSprings
         kLakes kDeltas kNeighborSpreads kPillars kPatchySquares kColumnClusters kTrunks kFoliages kTreeSizes kRoots kTreeDecorators kTrees kFallenTrees
-        kFloats kPatches kRootSystems kSpeleothems kSpeleothemClusters kLargeDripstones kGeodes kMultifaces kSculkPatches kProcessors kPositionTests
+        kFloats kPatches kRootSystems kSpeleothems kSpeleothemClusters kLargeSpeleothems kCrevasses kGeodes kMultifaces kSculkPatches kProcessors kPositionTests
         kProcessorRules kLootTables kTemplateEntries kTemplateFeatures kFossilTemplates kFossils kPlaced kMealFeatures kPlacedMeal kPlacedSame kPlacedNames kNamedFeatures
         kStepLists kStepRows""",
-    "worldgen::jigsaw": "kElements kChildren kPools kPoolElements kPoolOfName kStructures kAliases kAliasGroups kAliasEntries kTagBytes",
+    "worldgen::jigsaw": "kElements kChildren kCornerChecks kPools kPoolElements kPoolOfName kStructures kAliases kAliasGroups kAliasEntries kTagBytes",
     "worldgen::structure": """kStepFirst kStepStructures kSetOrder kEntries kTags kTagStructures kOceanRuins kFossilHeights kPortalSetups kPortals
         kSetIce kSetFeaturesCannotReplace kMineshaftBlocking kMoreFrequentDrowned kCoralNautilus kMonumentSurrounding""",
     "worldgen::tpl": "kTemplates kPalettes kTags kJigsaws kEntities kNames kBlockBytes kBytes",
 }
-LONGER = {"timeline::kMarkers", "loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
+LONGER = {"dispense::kBehaviors", "timeline::kMarkers", "loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kPlaces", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
           "spawning::kCosts", "spawning::kEntries", "spawning::kOverrides"}
 LONGER |= {f"{space}::{name}" for space, names in WORLDGEN.items() for name in names.split()}
 

@@ -438,7 +438,7 @@ TEST(ChunkWire, SectionOfEveryWidthDecodesToTheSameBlocks) {
         }
         ASSERT_EQ(c.values.size(), 4096u);
         for (u32 i = 0; i < 4096; ++i) ASSERT_EQ(c.values[i], ref[i]) << palette << " states, index " << i;
-        const Container biomes = read_container(r, 64, 4);
+        const Container biomes = read_container(r, 4096, 9);
         EXPECT_EQ(biomes.bits, 0u);
         EXPECT_EQ(biomes.palette[0], 39u);
         EXPECT_TRUE(r.done());
@@ -468,7 +468,7 @@ TEST(ChunkWire, SectionWrittenThroughSetIsTheSameOnTheWire) {
         r.be16();
         const Container c = read_container(r, 4096, 9);
         for (u32 i = 0; i < 4096; ++i) ASSERT_EQ(c.values[i], ref[i]);
-        read_container(r, 64, 4);
+        read_container(r, 4096, 9);
         EXPECT_TRUE(r.done());
         s.release(a);
     }
@@ -1378,6 +1378,9 @@ TEST(Blocks, WhatAStateIsToWhatReachesForIt) {
     EXPECT_EQ(st::kWallAbove[blk::kOakFence], st::kCoversPost);       // a fence post is wider than the test's column
     EXPECT_EQ(st::kWallAbove[blk::kLantern], st::kCoversPost);
     EXPECT_EQ(st::kWallAbove[blk::kWater], 0);
+    // Honey is a pixel short of the block's side and no floor to a wall's column by the shape one walks into:
+    // #wall_side_shape_override has it, whose outline counts.
+    EXPECT_EQ(st::kWallAbove[blk::kHoneyBlock], all);
     // A wall with a post (the default state) covers the post under it and says it has one; a pane
     // that runs north-south covers those two arms.
     EXPECT_EQ(st::kWallAbove[blk::kCobblestoneWall], st::kCoversPost | st::kWallPost);

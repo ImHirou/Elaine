@@ -94,10 +94,10 @@ u32 natural_categories(const world::Chunk& c) {
     const u16* const biomes = c.biome_row();
     for (u32 s = 0; s < c.sections_count; ++s) {
         const world::BiomeSection* many = c.biomes ? &c.biomes[s] : nullptr;
-        if (LIKELY(!many || many->count == 0))
+        if (LIKELY(!many || many->bits == 0))
             add(biomes[s]);
         else
-            for (u32 i = 0; i < many->count; ++i) add(many->palette[i]);
+            many->each(add);
     }
     for (const world::StructureBox& b : world::boxes_of(c))
         if (const u16 row = sp::kOverrideOf[b.structure()]; row != sp::kNoOverride)
@@ -514,8 +514,7 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
     const u32 rows = UNLIKELY(places_ != nullptr) ? places_->spawn_rows_as_made() : 0;
     const sp::List* list = spawns_of(rows + biome, sp::kCreature);
     if (!list || !list->total) return;
-    const u32 chance_biome = rows + noise_biome_at(xo, world_.max_y(), zo);
-    const float chance = chance_biome < std::size(sp::kCreatureChance) ? sp::kCreatureChance[chance_biome] : 0.1f;
+    const float chance = rows + biome < std::size(sp::kCreatureChance) ? sp::kCreatureChance[rows + biome] : 0.1f;
     worldgen::WorldgenRandom<worldgen::LegacyRandom> random{worldgen::LegacyRandom(0)};
     random.set_decoration_seed(info_.seed, xo, zo);
     using Random = decltype(random);
@@ -539,8 +538,8 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
                 const BlockPos pos = top_spawn_pos(type, c, x, z);
                 if (known && spawn_position_ok(type, pos)) {
                     const double width = static_cast<double>(t.width);
-                    // Mth.clamp, "value < min ? min : Math.min(value, max)": of whoever is wider than half a chunk the ends are
-                    // the other way round.
+                    // "Math.clamp(x, xo + width, xo + 16.0 - width)": of whoever is wider than half a chunk - a pack's biome may
+                    // name one - the ends are the other way round. Vanilla's server dies of that; here it goes to one of them.
                     const auto within = [&](i32 at, i32 from) {
                         const double v = static_cast<double>(at), least = static_cast<double>(from) + width;
                         return v < least ? least : std::min(v, static_cast<double>(from) + 16.0 - width);

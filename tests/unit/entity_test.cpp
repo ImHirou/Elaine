@@ -89,6 +89,7 @@ struct Seen {  // one entity as a client holds it
     bool bundled = false;
     std::map<u32, double> data;      // accessor -> value (all the values in use fit a double)
     std::vector<u32> steps;          // tick counts of the path steps, in arrival order
+    bool at_once = false;            // ...and whether the last of them was to be begun at once (startImmediately)
     std::map<u32, Stack> equipment;  // EquipmentSlot -> what it holds, for the slots that hold something
     Stack item;                      // the ITEM_STACK value among its data, if it has one
 };
@@ -275,7 +276,10 @@ struct Client {
                 if (id == cbid::kMoveEntityPos || id == cbid::kMoveEntityPosRot) {
                     const u32 props = r.varint();
                     ASSERT_LE(props >> 1, 1u);
-                    if (props >> 1) e.steps.push_back(r.varint());
+                    if (props >> 1) {
+                        e.at_once = r.boolean();
+                        e.steps.push_back(r.varint());
+                    }
                     delta(e, r);
                     if (id == cbid::kMoveEntityPosRot) {
                         e.yaw = unpack_degrees(r.u8v());
@@ -295,9 +299,13 @@ struct Client {
                         ASSERT_EQ(r.varint(), 1u);
                     }
                     for (double& b : e.base) b = r.f64();
-                    if (kind) e.steps.push_back(r.varint());
+                    if (kind) {
+                        e.steps.push_back(r.varint());
+                        e.at_once = r.boolean();
+                    }
                     e.yaw = r.f32();
                     e.pitch = r.f32();
+                    e.head = static_cast<i8>(pack_degrees(r.f32()));
                     e.on_ground = r.boolean();
                     log.push_back("sync " + std::to_string(eid));
                 } else if (id == cbid::kRotateHead) {
@@ -903,6 +911,24 @@ TEST(Tracker, MovementIsDeltasOfOneStepEveryOtherTick) {
     EXPECT_NEAR(sb.base[1], w.store.y[b], 1.0 / 8192 + 1e-12);
     EXPECT_NEAR(sb.base[2], w.store.z[b], 1.0 / 8192 + 1e-12);
     EXPECT_EQ(sb.base[0], std::floor(px * 4096.0 + 0.5) / 4096.0);
+
+    // Something threw it (Entity.needsSync): told in that very tick, and as a way to begin at once - and the next as ever.
+    EXPECT_FALSE(sb.at_once);
+    take(w.client(a).log);
+    w.store.flags[b] |= flag::kNeedsSync;
+    w.move(b, w.store.x[b] + 0.25, 64, 0.5);
+    w.tick();
+    EXPECT_EQ(take(w.client(a).log), (Log{"pos 2"}));
+    EXPECT_TRUE(sb.at_once);
+    w.move(b, w.store.x[b] + 0.25, 64, 0.5);
+    w.ticks(2);
+    EXPECT_EQ(take(w.client(a).log), (Log{"pos 2"}));
+    EXPECT_FALSE(sb.at_once);
+    w.store.flags[b] = static_cast<u16>((w.store.flags[b] | flag::kNeedsSync) ^ flag::kOnGround);  // ...an absolute position
+    w.move(b, w.store.x[b] + 0.25, 64, 0.5);
+    w.tick();
+    EXPECT_EQ(take(w.client(a).log), (Log{"sync 2"}));
+    EXPECT_TRUE(sb.at_once);
 }
 
 TEST(Tracker, AbsolutePositionEvery400Updates) {
@@ -960,6 +986,16 @@ TEST(Tracker, RotationAndTheHeadOneTickBehind) {
     w.ticks(2);
     EXPECT_EQ(take(w.client(a).log), (Log{"head 2"}));
     EXPECT_EQ(sb.head, 0x40);
+
+    // An absolute position says how the head is turned as well, and nothing says it again behind it.
+    w.store.yaw[b] = 45.0f;
+    w.ticks(2);
+    EXPECT_EQ(take(w.client(a).log), (Log{"rot 2"}));
+    EXPECT_EQ(sb.head, 0x40);
+    w.store.flags[b] ^= flag::kOnGround;
+    w.ticks(4);
+    EXPECT_EQ(take(w.client(a).log), (Log{"sync 2"}));
+    EXPECT_EQ(sb.head, 0x20);
 }
 
 TEST(Tracker, DataGoesToViewersAndToThePlayerItself) {
@@ -1126,6 +1162,71 @@ TEST(Tracker, WhoComesIntoALevelIsShownThereAndThen) {
     w.tick();
     EXPECT_TRUE(sees(cow_id));
     w.tracker.set_pending_chunks(nullptr);
+}
+
+// The two halves of a tick (ChunkMap.tick; and ChunkMap.sendEntityChanges, behind the entities' own ticks): who sees whom is
+// looked at ahead of what the entities do, and what they did is told behind it, in the same tick - with who was made by it shown
+// first.
+TEST(Tracker, WhatIsDoneBetweenTheLookAndTheTellingIsToldInThatTick) {
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    const u32 pig = w.add(et::kPig, 4.5, 64, 0.5);
+    w.ticks(4);
+    take(w.client(a).log);
+    u32 told = 0;
+    const auto hear = [&] {
+        w.client(a).feed(*w.bufs[a]);
+        w.client(a).tick();
+    };
+    for (int i = 0; i < 12; ++i) {
+        w.tracker.look(w.outs.data());
+        w.move(pig, w.store.x[pig] + 0.25, 64, 0.5);
+        w.tracker.show_new(w.outs.data());
+        w.tracker.tell(w.outs.data());
+        hear();
+        for (const std::string& what : take(w.client(a).log)) {
+            EXPECT_EQ(what, "pos " + std::to_string(w.store.net_id(pig)));
+            EXPECT_EQ(w.view(a, pig).base[0], w.store.x[pig]) << "where it was a tick ago";
+            ++told;
+        }
+    }
+    EXPECT_EQ(told, 4u);  // (every third tick)
+
+    // Made behind the look, and moved before it is told of: it is added first, and once; what it says of itself comes behind
+    // that.
+    w.tracker.look(w.outs.data());
+    hear();
+    EXPECT_EQ(take(w.client(a).log), Log{});
+    const u32 cow = w.add(et::kCow, 6.5, 64, 0.5);
+    w.move(cow, 6.75, 64, 0.5);
+    EXPECT_FALSE(w.tracker.sees(a, cow));
+    w.tracker.show_new(w.outs.data());
+    EXPECT_TRUE(w.tracker.sees(a, cow));
+    hear();
+    const std::string id = std::to_string(w.store.net_id(cow));
+    Log shown = take(w.client(a).log);
+    ASSERT_GE(shown.size(), 3u);
+    EXPECT_EQ(shown[0], "bundle");
+    EXPECT_EQ(shown[1], "add " + id);
+    EXPECT_EQ(shown.back(), "bundle");
+    w.tracker.tell(w.outs.data());
+    hear();
+    EXPECT_EQ(w.view(a, cow).base[0], 6.75);
+    take(w.client(a).log);
+    // Nobody is shown it a second time: not by the next look, nor by who is made next.
+    for (int i = 0; i < 4; ++i) {
+        w.tracker.look(w.outs.data());
+        w.tracker.show_new(w.outs.data());
+        w.tracker.tell(w.outs.data());
+        hear();
+        for (const std::string& what : take(w.client(a).log)) EXPECT_NE(what, "add " + id);
+    }
+    // And one that is made and gone before anybody was told is nobody's: whoever took its row is not taken for it.
+    const u32 gone = w.add(et::kPig, 8.5, 64, 0.5);
+    w.remove(gone);
+    w.tracker.show_new(w.outs.data());
+    hear();
+    EXPECT_EQ(take(w.client(a).log), Log{});
 }
 
 TEST(Tracker, OnlyWhatMovedIsLookedAtAgain) {

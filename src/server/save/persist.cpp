@@ -5,9 +5,9 @@
 //
 // Written with the wire's own primitives (big-endian, VarInts) and read with proto::Reader:
 //
-//   block entities   u8 version (8; 7 has a crafter's ticks in a u8; 6 has no kind 10; 5 none past 8; each older one is the
-//   same without its last kind),
-//   VarInt count, then per block entity
+//   block entities   u8 version (9; 8 is without what follows; 7 has a crafter's ticks in a u8; 6 has no kind 10;
+//                      5 none past 8; each older one is the same without its last kind), be16 the data version
+//                      whose numbers these are (record::Of), VarInt count, then per block entity
 //                      u8 xz (x << 4 | z in the chunk), i16 y, VarInt block_entity_type, u8 kind
 //                      kind 0 kept:    VarInt n + n bytes - the tag it came with (an import, a feature
 //                                      that filled it in), as nbt::Doc::write left it; n = 0 for one
@@ -33,16 +33,17 @@
 //                      kind 9 catalyst: a kept tag, then u8 n and the n charges that spread from a sculk catalyst
 //                                      (SculkSpreader.ChargeCursor): i32 x, y, z, u16 charge, u8 decay delay,
 //                                      i32 update delay, u8 the faces it came by (a bit a Direction; 0xFF: none yet)
-//   entities         u8 version (8; 7 has nobody's riders, 6 an item's health in an i8, 5 no kind 6, 4 no kind 5, 3 no
-//                      attributes, 2 no tag behind a record either, 1 no kind 4), then until the end a record - of what rides
-//                      nothing - and behind it VarInt n and n times VarInt whom it sits on (0: that one, i: the i-th of
-//                      these, who came before it) and the record of who does: everybody on it and on those, but players.
+//   entities         u8 version (9; 8 is without what follows; 7 has nobody's riders, 6 an item's health in an i8,
+//                      5 no kind 6, 4 no kind 5, 3 no attributes, 2 no tag behind a record either, 1 no kind 4),
+//                      be16 the data version, then until the end a record - of what rides nothing - and behind it
+//                      VarInt n and n times VarInt whom it sits on (0: that one, i: the i-th of these, who came
+//                      before it) and the record of who does: everybody on it and on those, but players.
 //                      A record:
 //                      u8 kind, VarInt entity type, uuid, 3 doubles position, 3 doubles velocity,
 //                      float yaw, pitch, head yaw (passed over: vanilla keeps none), u8 flags (1 on the ground,
 //                      2 no gravity), double fall distance
-//                      kind 1 item:    a stack, i16 age (-32768: it has none), i16 pickup delay (32767: never), i16 health
-//                                      (ItemEntity.addAdditionalSaveData)
+//                      kind 1 item:    a stack, i16 age (-32768: it has none), i16 pickup delay (32767: never),
+//                                      i16 health (ItemEntity.addAdditionalSaveData)
 //                      kind 2 tnt:     i16 fuse
 //                      kind 3 other:   nothing more
 //                      kind 4 falling: VarInt block state, i32 time, u8 flags (1 DropItem, 2 CancelDrop)
@@ -62,12 +63,14 @@
 // has fallen, whether it stands; an item's age, pickup delay and health; a fuse; the block that
 // is falling, for how long, and whether it drops (not where it began: vanilla does not either). What a tick works out again is
 // not: the block it stands on, what it ran into, its place in the round of an item at rest. An entity comes back as vanilla's
-// does - a new entity with its old state, ticked in full until it rests. Ids of items, types and components are this version's
-// (see chunk_io.hpp).
+// does - a new entity with its old state, ticked in full until it rests. Ids of items, types and components are those of the
+// version that wrote them, and whoever reads one here asks what it is now (world/older.hpp: record::Of::old); so with every tag,
+// which goes through nbt/upgrade (now_of).
 #include <algorithm>
 #include <cmath>
 
 #include "base/log.hpp"
+#include "nbt/upgrade/upgrade.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/save/persist.hpp"
@@ -85,6 +88,17 @@ namespace gp = proto::gen::physics;
 namespace {
 
 using namespace record;
+namespace older = world::older;
+using older::Kind;
+
+// A tag that records of an older version have, as this version writes it: of a mob, of a block entity. `id`: what it is of, for
+// the record says that beside it. `held` has it where it is another than it was.
+std::span<const u8> now_of(const Of& of, nbt::upgrade::What what, std::string_view id, std::span<const u8> tag,
+                           base::ByteBuf& held) {
+    if (LIKELY(!of.old)) return tag;
+    held.clear();
+    return nbt::upgrade::in_bytes(what, id, tag, of.old->version(), held) ? std::span<const u8>{held.data, held.len} : tag;
+}
 
 u64 chunk_key(i32 cx, i32 cz) { return (static_cast<u64>(static_cast<u32>(cx)) << 32) | static_cast<u32>(cz); }
 // "!EntityType.canSerialize()", of the four types whose builder says noSave(): no chunk keeps one.
@@ -124,6 +138,7 @@ u32 Game::new_chest(BlockPos pos) {
     // A chiseled bookshelf's: no slot was touched yet (DEFAULT_LAST_INTERACTED_SLOT). A jukebox's, a campfire's: it ticks.
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     if (kind == block_kind::kChiseledBookshelf) chests_[data].num[Chest::kLastSlot] = -1;
+    if (kind == block_kind::kJukebox) chests_[data].num[Chest::kPlaylist] = -1;  // (JukeboxBlockEntity.NO_PLAYLIST_POS)
     if (kind == block_kind::kJukebox || kind == block_kind::kCampfire || kind == block_kind::kBrewingStand) {
         chests_[data].ticker = kind == block_kind::kJukebox    ? Chest::kJukeboxTicker
                                : kind == block_kind::kCampfire ? Chest::kCampfireTicker
@@ -402,25 +417,34 @@ void Game::read_made_block_entities(world::Chunk& c, std::span<const u8> bytes) 
 void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
     if (bytes.empty()) return;
     Reader r(bytes.data(), bytes.size());
-    const u8 version = r.u8v();
+    Of of;
+    const bool known = read_of(r, kVersion, of);
     const u32 count = r.varint();
-    if (!r.ok || version < 1 || version > kVersion) {
+    if (!r.ok || !known) {
         LOG_ERROR("chunk %d, %d: its block entities are of a version this server does not read", c.x, c.z);
+        world_.store().put_aside(c.x, c.z, "block-entities", bytes);
         return;
     }
+    Unread unread;
     const auto keep = [&](std::span<const u8> tag) { return keep_tag(tag); };
     const auto stacks = [&](ItemStack* to, u32 n) {
         for (u32 i = 0; i < n; ++i) {
             // A stack this server would not take from a client it does not take from a file: the slot is empty.
-            if (item::read_kept(r, to[i]) != item::Verdict::kOk) to[i] = {};
+            unread.stack(r, to[i], of.old, "a block entity");
         }
     };
+    base::ByteBuf held;  // (the tag of the one that is read)
     for (u32 i = 0; i < count && r.ok; ++i) {
         const u8 xz = r.u8v();
         const i32 y = static_cast<i16>(r.be16());
-        const u32 type = r.varint();
+        const u32 type = older::now(of.old, Kind::kBlockEntityType, r.varint());
         const u8 record = r.u8v();
         if (!r.ok) break;
+        const auto its_tag = [&] {
+            const std::span<const u8> tag = r.bytes(r.varint());
+            if (LIKELY(!of.old) || !r.ok || type >= gen::block_entity_type::kCount) return tag;
+            return now_of(of, nbt::upgrade::What::kBlockEntity, gen::block_entity_type::kNames[type], tag, held);
+        };
         const BlockPos pos{c.x * 16 + (xz >> 4), y, c.z * 16 + (xz & 15)};
         const world::BlockState state = world_.block(pos.x, pos.y, pos.z);
         const u32 kind = world::block_info_of(state).kind;
@@ -434,7 +458,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             if (fits) take_block_entity_away(pos);
         }
         if (record == kKept) {
-            const std::span<const u8> tag = r.bytes(r.varint());
+            const std::span<const u8> tag = its_tag();
             // One that was kept with no tag at all, of a block that is the game's now - a creaking heart a tree was grown with
             // while nobody here knew what that was: it is made as a new one is (read_made_block_entities).
             if (r.ok && fits && tag.empty() && gadget_kind(kind)) {
@@ -457,12 +481,12 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             if (record == kMachine) {
                 chest.timer = static_cast<i32>(r.be32());
                 chest.disabled = r.be16();
-                chest.crafting = version >= 8 ? static_cast<i32>(r.be32()) : r.u8v();
+                chest.crafting = of.version >= 8 ? static_cast<i32>(r.be32()) : r.u8v();
                 chest.triggered = r.u8v() != 0;
             }
             if (record == kNumbered)
                 for (i32& v : chest.num) v = static_cast<i32>(r.be32());
-            const std::span<const u8> tag = r.bytes(r.varint());
+            const std::span<const u8> tag = its_tag();
             if (!r.ok || !fits || !chest_kind(kind)) continue;
             const u32 data = new_chest(pos);
             for (u32 s = 0; s < Chest::kSlots; ++s) chests_[data].items[s] = std::move(chest.items[s]);
@@ -474,11 +498,18 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             }
             if (record == kNumbered && numbered(kind)) {
                 for (u32 n = 0; n < Chest::kNumbers; ++n) chests_[data].num[n] = chest.num[n];
+                // (What a brewing stand brews is the one of its numbers that is an item's; -1: nothing it could be, and it
+                // stops.)
+                if (kind == block_kind::kBrewingStand)
+                    chests_[data].num[Chest::kBrewReagent] =
+                        static_cast<i32>(older::now(of.old, Kind::kItem, static_cast<u32>(chest.num[Chest::kBrewReagent])));
                 // What no game leaves there is not taken: a song no disc of it has, a time that is negative. (The slot of a
                 // bookshelf that was touched last is any int: a tag may have said it.)
                 if (kind == block_kind::kJukebox) {
                     chests_[data].num[Chest::kSong] = chests_[data].num[Chest::kSongTicks] = 0;
                     if (chest.num[Chest::kSong] != 0) jukebox_resume(data, std::max(chest.num[Chest::kSongTicks], 0));
+                    // (The slot it came to last is any int a tag gave it.)
+                    if (!chests_[data].num[Chest::kHasPlaylist]) chests_[data].num[Chest::kPlaylist] = -1;
                 }
                 // (A lectern's book says how many pages it has; the page is one of them.)
                 if (kind == block_kind::kLectern) lectern_set_book(data, chests_[data].items[0].take(), chest.num[Chest::kPage]);
@@ -496,7 +527,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             f.cook = static_cast<i32>(r.be32());
             f.cook_total = static_cast<i32>(r.be32());
             if (record == kFurnace) f.speed = r.f32();
-            const std::span<const u8> tag = r.bytes(r.varint());
+            const std::span<const u8> tag = its_tag();
             if (!r.ok || !fits || kind != block_kind::kFurnace) continue;
             const u32 data = new_furnace(pos, cooker_of(world::block_info_of(state).block_entity));
             Furnace& to = furnaces_[data];
@@ -508,15 +539,15 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
         } else if (record == kSign) {
             const u8 flags = r.u8v();
             const std::span<const u8> front = r.bytes(r.varint()), back = r.bytes(r.varint());
-            const std::span<const u8> tag = r.bytes(r.varint());
+            const std::span<const u8> tag = its_tag();
             if (!r.ok || !fits || !sign_kind(kind)) continue;
             // A text is read by the reader a client's is read by, or the side is empty.
             base::ByteBuf checked[2];
             const std::span<const u8> sides[2] = {front, back};
             const u32 data = new_sign(pos);
             for (u32 side = 0; side < 2; ++side) {
-                if (sides[side].empty() ||
-                    item::check_value(item::component::kSignTextFront, sides[side], checked[side]) != item::Verdict::kOk)
+                if (sides[side].empty() || item::check_value(item::component::kSignTextFront, sides[side], checked[side],
+                                                             item::Known::kNothing, of.old) != item::Verdict::kOk)
                     continue;
                 signs_[data].text[side].assign(checked[side].data, checked[side].data + checked[side].len);
             }
@@ -528,7 +559,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
         } else if (record == kConduit) {
             const bool hunting = r.u8v() != 0;
             const Uuid target = hunting ? r.uuid() : Uuid{};
-            const std::span<const u8> tag = r.bytes(r.varint());
+            const std::span<const u8> tag = its_tag();
             if (!r.ok || !fits || kind != block_kind::kConduit) continue;
             const u32 data = new_conduit(pos);
             conduits_[data].hunting = hunting, conduits_[data].target = target;
@@ -536,7 +567,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
             if (hunting) show_conduit(data);  // whom it hunts, for the chunk's packet
         } else if (record == kMoving) {
-            const u32 moved = r.varint();
+            const u32 moved = older::state(of.old, r.varint());
             const u8 direction = r.u8v(), flags = r.u8v();
             const float progress = r.f32();
             if (!r.ok || !fits || kind != block_kind::kMovingPiston || moved >= gen::block::kStateCount || direction > 5)
@@ -548,7 +579,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             show_moving_piston(data);
         } else if (record == kGadget) {
             const i32 value = static_cast<i32>(r.be32());
-            const std::span<const u8> tag = r.bytes(r.varint());
+            const std::span<const u8> tag = its_tag();
             if (!r.ok || !fits || !gadget_kind(kind)) continue;
             const u32 data = new_gadget(pos);
             if (kind == block_kind::kBeehive || kind == block_kind::kCommandBlock || kind == block_kind::kSpawner ||
@@ -592,7 +623,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
             if (shown_gadget(kind)) show_decor(pos);  // what a client is shown of it, for the chunk's packet
         } else if (record == kCatalyst) {
-            const std::span<const u8> tag = r.bytes(r.varint());
+            const std::span<const u8> tag = its_tag();
             const u32 cursors = r.u8v();
             const bool adopt = r.ok && fits && kind == block_kind::kSculkCatalyst && cursors <= SculkSpread::kMaxCursors;
             u32 data = kNone;
@@ -620,7 +651,11 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             r.ok = false;
         }
     }
-    if (!r.ok) LOG_ERROR("chunk %d, %d: its block entities end too early; the rest is lost", c.x, c.z);
+    if (UNLIKELY(!r.ok)) unread.add("they end too early");
+    if (UNLIKELY(unread.count)) {
+        LOG_ERROR("chunk %d, %d: not all of its block entities can be read (%u: %s)", c.x, c.z, unread.count, unread.first.c_str());
+        world_.store().put_aside(c.x, c.z, "block-entities", bytes);
+    }
 }
 
 // One goes without a word: nothing of it is spilled, and whoever has it open has it no more.
@@ -658,7 +693,7 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
     const auto first = std::lower_bound(entities_at_.begin(), entities_at_.end(), chunk,
                                         [](const EntityAt& e, u64 key) { return e.chunk < key; });
     if (first == entities_at_.end() || first->chunk != chunk) return;
-    out.commit(put_u8(out.reserve(1), kEntitiesVersion));
+    out.commit(put_of(out.reserve(kOfBytes), kEntitiesVersion));
     for (auto it = first; it != entities_at_.end() && it->chunk == chunk; ++it)
         if (LIKELY(!never_saved(ents_.type[ents_.by_slot(it->slot)]))) write_group(it->slot, out);
 }
@@ -730,10 +765,10 @@ Seat seat_from(const Head& vehicle, const Head& who) {
 // ...made again (EntityType.loadEntityRecursive): the vehicle, then who sits on it, each as it is read ("passenger.startRiding(
 // entity, true, false)"). What cannot be made in this world - a monster, in peace - is not, and nor is who sat on it. Of one that
 // is here already whoever sat on it and is not stands by itself: nobody is lost for it.
-bool Game::read_group(Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead) {
+bool Game::read_group(Reader& r, const Of& of, const Placed* at, u32& slot, i64 ahead) {
     const Head first = at ? head_of(r) : Head{};
-    if (!read_entity(r, version, at, slot, ahead)) return false;
-    if (version < 8) return true;
+    if (!read_entity(r, of, at, slot, ahead)) return false;
+    if (of.version < 8) return true;
     const u32 riders = r.varint();
     if (LIKELY(riders == 0)) return r.ok;
     struct There {
@@ -754,7 +789,7 @@ bool Game::read_group(Reader& r, u8 version, const Placed* at, u32& slot, i64 ah
         Placed place;
         if (at) place = behind(seat_from(first, head_of(r)), *at);
         u32 who;
-        if (!read_entity(r, version, at ? &place : nullptr, who, ahead)) return false;
+        if (!read_entity(r, of, at ? &place : nullptr, who, ahead)) return false;
         const There vehicle = there[on];
         if (who != kNone && !vehicle.made && !vehicle.twin) {
             remove_entity(who, true);
@@ -906,15 +941,23 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
     c.saved_entities = !bytes.empty();
     if (bytes.empty()) return;
     Reader r(bytes.data(), bytes.size());
-    const u8 version = r.u8v();
-    if (version < 1 || version > kEntitiesVersion) {
+    Of of;
+    if (!read_of(r, kEntitiesVersion, of)) {
         LOG_ERROR("chunk %d, %d: its entities are of a version this server does not read", c.x, c.z);
+        world_.store().put_aside(c.x, c.z, "entities", bytes);
         return;
     }
+    Unread unread;
+    unread_ = &unread;
     u32 slot;
     read_from_ = ents_.size();  // (what is made stands behind what there is)
-    while (r.ok && r.remaining() && read_group(r, version, nullptr, slot)) {}
-    if (!r.ok) LOG_ERROR("chunk %d, %d: its entities end too early; the rest is lost", c.x, c.z);
+    while (r.ok && r.remaining() && read_group(r, of, nullptr, slot)) {}
+    unread_ = nullptr;
+    if (UNLIKELY(!r.ok || r.remaining())) unread.add(r.ok ? "there is no room for more, or nobody knows how to go on" : "they end too early");
+    if (UNLIKELY(unread.count)) {
+        LOG_ERROR("chunk %d, %d: not all of its entities can be read (%u: %s)", c.x, c.z, unread.count, unread.first.c_str());
+        world_.store().put_aside(c.x, c.z, "entities", bytes);
+    }
     // An arrow that was read before who shot it: whoever comes to see it is told whose it is, though it lies there and asks
     // no more (Projectile.getAddEntityPacket).
     for (u32 row = read_from_; row < ents_.size(); ++row)
@@ -925,17 +968,19 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
     read_from_ = kNone;
 }
 
-// One record of the version `version`, made an entity of this world: `slot` is its slot, or kNone for a record
+// One record of those that `of` is about, made an entity of this world: `slot` is its slot, or kNone for a record
 // that is passed over. False: nothing more can be read (the bytes end, or the world is full). `at`: it stands
 // and moves as that says and not as its record does - an entity that comes from another dimension, whose record
 // is of where it left (Entity.teleportCrossDimension: "newEntity.restoreFrom(this)", then teleportSetPosition).
 // `ahead`: how far this game's clock is ahead of the one the record's game times are of (rebase).
-bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 ahead) {
+bool Game::read_entity(Reader& r, const Of& of, const Placed* at, u32& slot, i64 ahead) {
     slot = kNone;
     twin_read_ = false;
     {
-        const u8 record = r.u8v();
-        const u32 type = r.varint();
+        Unread nobodys;  // (of one that comes from another dimension, or with a player)
+        Unread& unread = unread_ ? *unread_ : nobodys;
+        const u8 version = of.version, record = r.u8v();
+        const u32 type = older::now(of.old, Kind::kEntityType, r.varint());
         const Uuid uuid = r.uuid();
         double x = r.f64(), y = r.f64(), z = r.f64(), vx = r.f64(), vy = r.f64(), vz = r.f64();
         // Entity.load (apply_entity_tag, "Rotation"): its yaw is what whole turns leave of the one it was kept with - its head
@@ -973,13 +1018,13 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         if (record == kShot) {
             shot_flags = r.u8v();
             if (shot_flags & kShotOwner) shot_owner = r.uuid();
-            if (item::read_kept(r, stack) != item::Verdict::kOk) stack = {};
+            unread.stack(r, stack, of.old, "what flies");
             if (arrow_kind(shot_kind(type))) {
                 shot_life = static_cast<i16>(r.be16());
                 shot_shake = r.u8v(), shot_pickup = r.u8v();
                 shot_damage = r.f64();
-                shot_state = r.varint();
-                if (item::read_kept(r, weapon) != item::Verdict::kOk) weapon = {};
+                shot_state = older::state(of.old, r.varint());
+                unread.stack(r, weapon, of.old, "an arrow's weapon");
             } else if (type == entity_type::kShulkerBullet) {
                 bullet_flags = r.u8v();
                 if (bullet_flags & 1) bullet_target = r.uuid();
@@ -988,14 +1033,13 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 for (double& d : bullet_steer) d = r.f64();
             }
         } else if (record == kItem) {
-            const item::Verdict v = item::read_kept(r, stack);
+            unread.stack(r, stack, of.old, "an item that lies there");
             age = static_cast<i16>(r.be16()), delay = static_cast<i16>(r.be16());
             health = version >= 7 ? static_cast<i16>(r.be16()) : static_cast<i8>(r.u8v());
-            if (v != item::Verdict::kOk) stack = {};
         } else if (record == kTnt) {
             fuse = r.be16();
         } else if (record == kFalling) {
-            falling_state = r.varint();
+            falling_state = older::state(of.old, r.varint());
             falling_time = static_cast<i32>(r.be32());
             falling_flags = r.u8v();
         } else if (record == kOrb) {
@@ -1006,9 +1050,18 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         } else if (record != kOther && record != kShot) {
             r.ok = false;
         }
-        const std::span<const u8> told = version >= 3 ? r.bytes(r.varint()) : std::span<const u8>{};
-        const std::span<const u8> attributes = version >= 4 && record == kOther ? r.bytes(r.varint()) : std::span<const u8>{};
-        if (!r.ok || type >= entity_type::kCount || ents_.full()) return false;
+        std::span<const u8> told = version >= 3 ? r.bytes(r.varint()) : std::span<const u8>{};
+        std::span<const u8> attributes = version >= 4 && record == kOther ? r.bytes(r.varint()) : std::span<const u8>{};
+        if (!r.ok || ents_.full()) return false;
+        if (UNLIKELY(type >= entity_type::kCount)) {  // (of what flies the rest is another for each: nobody knows where it ends)
+            unread.add("an entity is of no type there is");
+            return record != kShot;
+        }
+        base::ByteBuf held[2];  // (what of these two is other than it was)
+        if (UNLIKELY(of.old)) {
+            told = now_of(of, nbt::upgrade::What::kEntity, entity_type::kNames[type], told, held[0]);
+            if (entity::Attributes::now(attributes, *of.old, held[1])) attributes = {held[1].data, held[1].len};
+        }
         // Numbers that are none put an entity nowhere: such a record is passed over (Entity.load
         // refuses a position that is not finite).
         if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(vx) && std::isfinite(vy) &&

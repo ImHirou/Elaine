@@ -162,10 +162,10 @@ TEST(Fishing, AHookIsCastTheWayItsPlayerLooks) {
     float rot[2];
     const double eyes[3] = {0.5, 65.62, 0.5};
     phys::hook_cast(m, rot, eyes, 0.0f, 0.0f, level);
-    EXPECT_EQ(m.pos[0], 0.49999999999999994);
+    EXPECT_EQ(m.pos[0], 0.5);
     EXPECT_EQ(m.pos[1], 65.62);
     EXPECT_EQ(m.pos[2], 0.8);
-    EXPECT_EQ(m.vel[0], -1.3471115378436846e-16);
+    EXPECT_EQ(m.vel[0], 0.0);
     EXPECT_EQ(m.vel[1], 0.0);
     EXPECT_EQ(m.vel[2], 1.1);
     EXPECT_NEAR(rot[0], 0.0f, 1e-4f);
@@ -174,16 +174,16 @@ TEST(Fishing, AHookIsCastTheWayItsPlayerLooks) {
     const double drawn[6] = {0.25, 0.75, 0.5, 0.125, 1.0 / 3.0, 0.9};
     const double there[3] = {10.0, 70.0, -3.0};
     phys::hook_cast(m, rot, there, -12.25f, 37.5f, drawn);
-    EXPECT_EQ(m.pos[0], 9.817386788129806);
+    EXPECT_EQ(m.pos[0], 9.817363971471787);
     EXPECT_EQ(m.pos[1], 70.0);
-    EXPECT_EQ(m.pos[2], -2.7619823276996613);
-    EXPECT_EQ(m.vel[0], -0.6581203414472742);
-    EXPECT_EQ(m.vel[1], 0.23670409886462998);
-    EXPECT_EQ(m.vel[2], 0.8572459279498783);
-    EXPECT_NEAR(rot[0], -37.513981f, 1e-3f);
-    EXPECT_NEAR(rot[1], 12.353902f, 1e-3f);
+    EXPECT_EQ(m.pos[2], -2.7619998335838316);
+    EXPECT_EQ(m.vel[0], -0.6582025692361857);
+    EXPECT_EQ(m.vel[1], 0.23670409842300688);
+    EXPECT_EQ(m.vel[2], 0.8571828770349739);
+    EXPECT_NEAR(rot[0], -37.519474f, 1e-3f);
+    EXPECT_NEAR(rot[1], 12.353901f, 1e-3f);
 
-    // Straight down and straight up: no steeper than five to one ("Mth.clamp(-(xSin / xCos), -5.0F, 5.0F)").
+    // Straight down and straight up: no steeper than five to one ("Math.clamp(-(xSin / xCos), -5.0F, 5.0F)").
     phys::hook_cast(m, rot, eyes, 90.0f, 0.0f, level);
     EXPECT_DOUBLE_EQ(m.vel[1] / m.vel[2], -5.0);
     phys::hook_cast(m, rot, eyes, -90.0f, 0.0f, level);

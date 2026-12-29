@@ -488,7 +488,7 @@ TEST(Furnace, NumbersOnlyATagGives) {
     Furnace cold;
     cold.cook = 10, cold.cook_total = -5;
     cold.tick();
-    EXPECT_EQ(cold.cook, -5);
+    EXPECT_EQ(cold.cook, 0);  // "Math.clamp(cookingTimer - 2, 0, Math.max(0, cookingTotalTime))"
 }
 
 // ---------------------------------------------------------------------------- menus
@@ -1439,8 +1439,8 @@ TEST(Stations, CartographyTableMarksWhatItsResultIsToBecome) {
 // ---------------------------------------------------------------------------- the recipes that work out what they make
 //
 // DyeRecipe, ImbueRecipe, BannerDuplicateRecipe, BookCloningRecipe, the three of fireworks, MapExtendingRecipe,
-// RepairItemRecipe, ShieldDecorationRecipe, DecoratedPotRecipe (26.3), worked out by hand. The colours are DyeColor's
-// textureDiffuseColor and fireworkColor; values are written out as their STREAM_CODECs write them.
+// RepairItemRecipe, ShieldDecorationRecipe, DecoratedPotRecipe (26.4), worked out by hand. The colours are
+// CommonColors.TEXTURE_TINT_COLORS and FireworkExplosion.DEFAULT_COLOR_TINTS; values are written out as their STREAM_CODECs write them.
 
 namespace {
 

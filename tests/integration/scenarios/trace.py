@@ -78,7 +78,7 @@ def trace_a_function_is_written_down(srv: Server):
             [M] Changed the block at 8, 70, 8
         [R = 1] execute in minecraft:the_nether run setblock 8 70 8 stone
         [C] function e:nothing
-            [E] Unknown function e:nothing                [M] Unknown function e:nothing
+            [E] Unknown function 'e:nothing'                [M] Unknown function 'e:nothing'
 """, text
     said, text = _trace_of(srv, a, "debug function e:still")
     assert text == """e:still
@@ -91,7 +91,7 @@ def trace_a_function_is_written_down(srv: Server):
     assert text == """e:forks
     [F] e:forks size=2
         [C] execute as @e[tag=two] run function e:nothing
-            [E] Unknown function e:nothing                [E] Unknown function e:nothing        [C] say on -> 1
+            [E] Unknown function 'e:nothing'                [E] Unknown function 'e:nothing'        [C] say on -> 1
 """, text
     # ---- several: one that cannot be filled in is said to who asked, and the others are followed
     said, text = _trace_of(srv, a, "debug function #e:two")
@@ -129,7 +129,7 @@ def trace_a_silent_source_says_nothing_and_its_errors_are_there(srv: Server):
             [C] scoreboard players set #n a 5 -> 5
             [C] kill @e[tag=nobody]
                 [E] No entity was found            [C] function e:nothing
-                [E] Unknown function e:nothing        [C] scoreboard players get #none a
+                [E] Unknown function 'e:nothing'        [C] scoreboard players get #none a
             [E] Can't get value of a for #none; none is set        [C] scoreboard players add #n a 2 -> 7
 """, text
 
@@ -292,7 +292,7 @@ def trace_perf_writes_what_every_dimension_did(srv: Server):
     seconds, ticks, rate = stopped["with"]
     assert TRACE_NUMBER.fullmatch(seconds) and TRACE_NUMBER.fullmatch(rate) and ticks >= 20, stopped
     folder = os.path.join(srv.folder, "debug", "profiling")
-    assert os.listdir(folder) == [saved["with"][0]] and saved["with"][0].endswith("-26_3.zip"), (os.listdir(folder), saved)
+    assert os.listdir(folder) == [saved["with"][0]] and saved["with"][0].endswith("-26_4.zip"), (os.listdir(folder), saved)
     with zipfile.ZipFile(os.path.join(folder, saved["with"][0])) as z:
         assert z.testzip() is None
         names = set(z.namelist())
@@ -312,7 +312,7 @@ def trace_perf_writes_what_every_dimension_did(srv: Server):
     rows = of["server/metrics/ticking-overworld.csv"].splitlines()
     assert rows[0].startswith("@tick,ticktime,") and len(rows) == ticks + 1 and all(row.count(",") == rows[0].count(",") for row in rows)
     assert "Tick span: %d ticks" % ticks in of["server/profiling.txt"] and "minecraft:keep_inventory=false" in of["server/gamerules.txt"]
-    assert "Minecraft Version ID: 26.3" in of["system.txt"] and "Alice" not in of["system.txt"]
+    assert f"Minecraft Version ID: {META['version']}" in of["system.txt"] and "Alice" not in of["system.txt"]
     if not plat.AS_WINDOWS:
         assert any(t["name"] == "tick-overworld" and t["ran_ms"] > 0 for t in report["threads"]), report["threads"]
     # ---- the next one, and a server that stops while it is recorded: that one leaves nothing, and is no trouble

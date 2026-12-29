@@ -6,14 +6,16 @@ namespace nbt::upgrade {
 
 namespace {
 
-// DataFixers.createRenamer: "map.getOrDefault(NamespacedSchema.ensureNamespaced(name), name)"; "" for a name that stays.
+// DataFixers.createRenamer: "map.getOrDefault(NamespacedSchema.ensureNamespaced(name), name)", of names that have one; and of
+// names that have none (kAttributes) createRenamerNoNamespace: "map.getOrDefault(id, id)". "" for a name that stays.
 sv new_name(const Step& step, sv name) {
     const auto of = [&](sv id) {
         for (const Rename& r : step.names)
             if (r.from == id) return r.to;
         return sv();
     };
-    return lacks_namespace(name) ? of(namespaced(name)) : of(name);
+    if (const sv to = of(name); !to.empty() || !lacks_namespace(name)) return to;
+    return of(namespaced(name));
 }
 
 bool connected(sv side) { return side != "none"; }

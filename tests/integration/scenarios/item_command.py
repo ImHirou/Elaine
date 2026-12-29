@@ -197,6 +197,10 @@ def item_copies_from_whom_it_names(srv: Server):
     for i, worn in enumerate(("saddle", "")):
         run_command(a, f"summon pig {x + 2 + i} {y} {z + 2} {{{NO_SPEED}{',equipment:{saddle:{id:saddle}}' if worn else ''}}}")
     assert _item(a, "override entity @s hotbar.* from entity @e[type=pig] saddle") == f"{ok} 9 Alice"
+    # From no slots at all: `override` puts nothing everywhere, the others have nothing to put.
+    run_command(a, "item replace entity @s hotbar.3 with stone")
+    assert _item(a, "fill entity @s hotbar.3 from entity @s {type:empty}") == "! source.no_such_slot.unnamed" and a.slots[39] == plain("kStone")
+    assert _item(a, "override entity @s hotbar.3 from entity @s {type:empty}") == f"{ok} 1 Alice" and a.slots[39] is None, a.slots[39]
     assert sorted(a.slots[36:38], key=str) == sorted([plain("kSaddle"), None], key=str) and a.slots[38:45] == [None] * 7, a.slots[36:45]
     full = '{type:filtered,item_filter:{count:{min:1}},slot_source:{type:slot_range,slots:"container.*"}}'
     assert _item(a, f"fill entity @s hotbar.* from block {chest} {full}") == f"{ok} 9 Alice"
@@ -380,21 +384,25 @@ def item_says_how_many_it_did_it_to(srv: Server):
 
 @test()
 def item_modifies_what_lies_there(srv: Server):
-    """/item modify: each stack that lies in the slots through a loot modifier, and back into its slot; an empty slot is none it is
-    about. A name no data pack has a modifier of is refused, and so is one that asks what this server does not know."""
+    """/item modify: what lies in the slots through a loot modifier, and back into its slot - an empty one is asked as well, and takes
+    the nothing that is made of nothing. A name no data pack has a modifier of is refused, and so is one that asks what this server does not know."""
     a = wet_start(srv)
     x, y, z = (int(v) for v in SPAWN)
     ok = "entity.modify.success.single"
     run_command(a, "item replace entity @s hotbar.0 with stone 5")
     run_command(a, "item replace entity @s hotbar.4 with diamond_sword")
-    assert _item(a, "modify entity @s hotbar.* {type:set_count,count:7}") == f"{ok} 2 Alice"
+    assert _item(a, "modify entity @s hotbar.* {type:set_count,count:7}") == f"{ok} 9 Alice"
     assert a.slots[36] == plain("kStone", 7) and a.slots[40] == plain("kDiamondSword"), a.slots[36:45]
     assert _item(a, "modify entity @s hotbar.4 {type:set_enchantments,enchantments:{sharpness:4}}") == f"{ok} 1 Alice"
     assert set(a.slots[40][2]) == {"kEnchantments"}, a.slots[40]
     assert _item(a, "modify entity @s hotbar.0 [{type:furnace_smelt},{type:set_name,name:\"Smooth\"}]") == f"{ok} 1 Alice"
     assert a.slots[36][:2] == (I["kSmoothStone"], 7) and mc.nbt(a.slots[36][2]["kCustomName"]) == mc.nbt("Smooth"), a.slots[36]
     assert _item(a, "modify entity @s hotbar.0 {type:discard}") == f"{ok} 1 Alice" and a.slots[36] is None
-    assert _item(a, "modify entity @s hotbar.0 {type:discard}") == "! target.no_such_slot hotbar.0"      # (nothing lies there)
+    assert _item(a, "modify entity @s hotbar.0 {type:discard}") == f"{ok} 1 Alice" and a.slots[36] is None      # (nothing lies there)
+    # (A horse's first place has the number of the first of her crafting grid, which is empty and is asked all the same; of a tenth
+    # she has none.)
+    assert _item(a, "modify entity @s horse.0 {type:discard}") == f"{ok} 1 Alice"
+    assert _item(a, "modify entity @s horse.9 {type:discard}") == "! target.no_such_slot horse.9"
     # What does not go back into its slot: a helmet that is a stone may stay on, a chestplate may not.
     run_command(a, "item replace entity @s armor.chest with iron_chestplate")
     assert _item(a, "modify entity @s armor.chest {type:set_item,item:stone}") == "! target.failed"

@@ -39,8 +39,8 @@ Reading the diff:
     own (2019 / 2020), which is how the script counts - B lets go when it has seen so many, and
     what it sends is read one to three ticks later. So the runs of those events are shown as one
     row, and every case ends in the middle of a stage of the cracks. A block that is let go of
-    too early goes a tick later, and the others are shown cracks of a stage that is the low byte
-    of a tick count ("counted on", whatever it was). Beside a build or a test run a bot is late by
+    too early is counted on by the server's loops, and such a case lasts until it has gone, every
+    stage of its cracks told. Beside a build or a test run a bot is late by
     more than that now and then, and a step ends a stage further on: run it again.
   * Eating: how loud and how high a bite sounds is each server's own draw, and so is where a
     chorus fruit takes its eater - the rows say which sound, that it went, and what of the teleport is an
@@ -80,7 +80,7 @@ ARM = {"swing_animation", "entity_event", "animate", "hurt_animation", "damage_e
 WORLD = {"block_update", "section_blocks_update", "level_event", "block_destruction", "sound", "sound_entity"}
 ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 # What a hit brings besides (the section `hit`, and compared of its steps alone).
-OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
+OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode", "add_entity_motion"}
 # What the last sections bring besides (USED, and compared of their steps alone): a book that opens, what is said over the hotbar.
 OF_USED = {"open_book", "system_chat", "map_item_data"}
 USED = {"book", "horn", "spyglass", "compass", "stick", "map"}
@@ -89,7 +89,7 @@ LOGGED = ARM | WORLD | ITEMS | OF_HITS | OF_USED | {"container_set_content", "co
                                           "remove_mob_effect", "player_position"}
 
 # ServerboundPlayerActionPacket.Action
-START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, RELEASE_USE, SWAP_HANDS, STAB = 0, 2, 3, 5, 6, 7, 8
+START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, RELEASE_USE, SWAP_HANDS, STAB = 0, 2, 3, 5, 6, 8, 9
 DOWN, UP = 0, 1
 MINING_EVENTS = (2019, 2020)   # LevelEvent.PARTICLES_DESTROY_PROGRESS, PARTICLES_AND_SOUND_DESTROY_PROGRESS
 # What is compared of the steps of mining alone: the ack of a prediction, a slot that is told again (a tool
@@ -194,9 +194,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             return
         mark_a, mark_b = len(a.log), len(b.log)
         start()
+        since = len(b.log)
         for until, action in zip(then[::2], then[1::2]):
-            since, marks = len(b.log), 0
-            while mining_ticks(since) < until:
+            since, marks, had, quiet = len(b.log), 0, 0, 0
+            # (A block that should be gone is told no more of: three ticks without a word behind the first.)
+            while (now := mining_ticks(since)) < until and quiet < 3:
+                quiet = quiet + 1 if now and now == had else 0
+                had = now
                 b.tick_end()
                 lock.mark()
                 marks += 1
@@ -204,11 +208,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                     raise SystemExit(f"{name}: {mining_ticks(since)} ticks of mining in {marks} loops, {until} were to come")
             if action:
                 action()
+        # What the server counts on by itself it counts by its loops, of which nobody is told: the step lasts until the block has
+        # gone, or it would be cracked on into the next ones, on either server as far as it has got.
+        if goes := getattr(start, "goes", None):
+            went, marks = mc.pack_block_pos(*goes()).hex() + "00", 0
+            while not any(kind == "block_update" and h == went for kind, h in b.log[since:]):
+                b.tick_end()
+                lock.mark()
+                marks += 1
+                if marks > 600:
+                    raise SystemExit(f"{name}: the block is there still, {marks} loops after its miner let go")
         for _ in range(ticks):
             b.tick_end()
             lock.mark()
         lock.sync()
-        steps.append({"step": name, "section": "mine", "late": getattr(start, "late", False),
+        steps.append({"step": name, "section": "mine",
                       "A": a.log[mark_a:], "B": b.log[mark_b:]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
@@ -370,9 +384,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     def spot(dx: int, what: str) -> tuple:
         return stands(dx, -2, what)
 
-    def hold(what: str, until: int, slot: int, end: str = "stop", dx: int = 0, late: bool = False):
+    def hold(what: str, until: int, slot: int, end: str = "stop", dx: int = 0, goes: bool = False):
         """B mines a block of `what` with what is in hotbar `slot` for `until` ticks, then ends it.
-        `late`: it says "done" too early, and the server counts on by itself (the diff is told)."""
+        `goes`: it says "done" too early, and the server counts on by itself, until the block has gone."""
         at = {}
 
         def start():
@@ -382,19 +396,22 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.sync()
             # (In one write: the arm swings in the tick the block is begun in, on either server.)
             b.c.send_together(b.destroy_packet(START_DESTROY, at["pos"]), ("punch",))
-        start.late = late
+        if goes:
+            start.goes = lambda: at["pos"]
         return start, until, {"stop": lambda: b.stop_destroy(at["pos"]), "abort": lambda: b.abort_destroy(at["pos"]),
                               "none": None}[end]
 
     def at_once(what: str, slot: int, dx: int = 0):
-        """...or lets go in the tick it began: too early, and the block goes a tick later."""
+        """...or lets go in the tick it began: too early, and the block goes when its time is up."""
+        at = {}
+
         def start():
-            pos = spot(dx, what)
+            pos = at["pos"] = spot(dx, what)
             lock.sync()
             b.select(slot)
             lock.sync()
             b.c.send_together(b.destroy_packet(START_DESTROY, pos), b.destroy_packet(STOP_DESTROY, pos))
-        start.late = True
+        start.goes = lambda: at["pos"]
         return (start,)
 
     PICK, DIAMOND, SHEARS, SWORD, SILK, WORN, LASTING, FAST, HAND = range(9)
@@ -409,7 +426,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # of it and stage 7: the server takes the word of a client that says it is done.
     mine("stone by hand, held until it gives: nothing drops", *hold("stone", 107, HAND))
     mine("stone by hand, given up at a quarter", *hold("stone", 36, HAND, "abort"))
-    mine("stone by hand, called done at a quarter: it goes a tick later", *hold("stone", 36, HAND, late=True))
+    mine("stone by hand, called done at a quarter: it goes in its time", *hold("stone", 36, HAND, goes=True))
     mine("a torch: at once, and it drops", *hold("torch", 0, HAND, "none"))
     mine("a log by hand", *hold("oak_log", 48, HAND))
     mine("obsidian with a diamond pickaxe: the pickaxe wears", *hold("obsidian", 154, DIAMOND))
@@ -473,10 +490,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("...and mining fatigue II in its place", lambda: (lock.console(f"effect clear {name_b}"),
                                                            lock.console(f"effect give {name_b} mining_fatigue 600 1")))
     mine("glass by hand under mining fatigue II", *hold("glass", 79, HAND))
-    mine("...called done at a third: it is not", *hold("glass", 36, HAND, late=True))
+    mine("...called done at a third: it goes in its time", *hold("glass", 36, HAND, goes=True))
     step("B's effects are taken off", lambda: lock.console(f"effect clear {name_b}"))
     step("the console makes B an adventurer to mine", lambda: lock.console(f"gamemode adventure {name_b}"))
-    mine("an adventurer mines nothing", *hold("stone", 0, HAND, "stop", late=True))
+    mine("an adventurer mines nothing", *hold("stone", 0, HAND, "stop"))
     step("the console makes B creative to mine", lambda: lock.console(f"gamemode creative {name_b}"))
     mine("a creative sword breaks nothing", *hold("stone", 0, SWORD, "none"))
     mine("a creative pickaxe breaks at once, drops nothing and does not wear", *hold("stone", 0, PICK, "none"))
@@ -1139,15 +1156,17 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                         rows.append((name, f"{ids[eid]} " + " ".join(f"{v:.4f}" for v in mc.read_lp_vec3(r))))
                 elif name == "explode":
                     # ClientboundExplodePacket: the centre, the radius, how many blocks the rays reached (each
-                    # ray's strength is a draw: left out), whom it throws how, the particle, the sound.
-                    at = (r.f64() - bx, r.f64(), r.f64() - bz)
-                    radius, _ = r.f32(), r.i32()
-                    knock = " ".join(f"{v:.3f}" for v in (r.f64(), r.f64(), r.f64())) if r.bool() else "nobody here"
-                    particle, holder = r.varint(), r.varint()
-                    rows.append((name, f"at {at[0]:.3f} {at[2]:.3f} radius {radius:g} throws {knock}; particle {particle}, "
-                                 f"{sounds.get(holder - 1, holder)}, {r.varint()} block particles"))
+                    # ray's strength is a draw: left out), the particle, the sound.
+                    e = mc.read_explosion(r)
+                    rows.append((name, f"at {e['center'][0] - bx:.3f} {e['center'][2] - bz:.3f} radius {e['radius']:g}; particle {e['particle']}, "
+                                 f"{sounds.get(e['sound'], e['sound'])}, {len(e['block_particles'])} block particles"))
+                elif name == "add_entity_motion":       # ...and whom it throws how
+                    rows.append((name, f"{ids.get(r.varint(), 'itself')} " + " ".join(f"{v:.3f}" for v in mc.read_lp_vec3(r))))
                 elif name == "level_particles":
-                    particle, _, _ = r.varint(), r.bool(), r.bool()
+                    particle = r.varint()
+                    if particle == mc.PARTICLE["kBlock"]:       # (BlockParticleOption: the dust of a landing behind a smash)
+                        particle = f"block {r.varint()}"
+                    r.bool(), r.bool()
                     at = (r.f64() - bx, r.f64(), r.f64() - bz)
                     spread = (r.f32(), r.f32(), r.f32(), r.f32(), r.f32(), r.f32())
                     rows.append((name, f"{particle} at {at[0]:.3f} {at[2]:.3f} by " + " ".join(f"{v:g}" for v in spread)
@@ -1231,11 +1250,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 pos = mc.unpack_block_pos(r.u64())
                 stage = r.u8()
                 if near(pos):
-                    # A block that is counted on after its miner let go is shown at a stage that is the
-                    # low byte of a tick count: whatever it is, after the first.
                     shown = "stage %d" % stage if stage < 10 else "none" if stage == 255 else "over"
-                    if st.get("late") and any(row[0] == name for row in rows):
-                        shown = "counted on"
                     rows.append((name, f"{ids.get(eid, eid)} {shown}"))
             elif name in OF_MINING and st.get("section") != "mine" and not hits:
                 continue    # (what the steps of the arm were never held to: see OF_MINING)

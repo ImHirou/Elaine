@@ -742,7 +742,8 @@ def test_runs_again_and_beside_one_another():
         assert said_one(a, "test clearthese") == failure(tr("commands.test.clear.error.no_tests"))
         _test_says(a, "test run my:passes 1 false 1 2", "commands.test.summary.all_required_passed")
         assert said_one(a, "execute if block 9 -58 12 test_block[mode=start]") == tr("commands.execute.conditional.pass")
-        assert "0-3. Got value 4" in str(said_one(a, "test run my:passes 1 false 4"))
+        line = "test run my:passes 1 false 4"
+        assert run_command(a, line)["said"] == [failure(tr("argument.integer.big", 3, 4)), here(line, 27)]
 
 
 @test()
@@ -906,8 +907,8 @@ def test_blocks_are_found_reset_and_made(srv: Server):
     none = failure(tr("commands.test.clear.error.no_tests"))
     assert said_one(a, "test resetclosest") == said_one(a, "test clearthat") == none
     assert said_one(a, "test runthat") == tr("commands.test.no_tests")
-    wrong = run_command(a, "test run no_such")["said"]
-    assert "argument.resource_selector.not_found" in str(wrong[0]) and "minecraft:no_such" in str(wrong[0]) and len(wrong) == 2, wrong
+    for line in ("test run no_such", "test verify no_such", "test locate no_such"):     # (asked when the line runs: no place is shown)
+        assert said_one(a, line) == failure(tr("argument.resource_selector.not_found", "minecraft:no_such", "minecraft:test_instance"))
     got = run_command(a, "test create my:new 4 3 2")
     assert got["said"] == [tr("commands.test.create.success", "my:new")] and got["blocks"][8, -60, 11] == B["kTestInstanceBlock"], got
     floor = {p for p, s in got["blocks"].items() if s == B["kBedrock"]}

@@ -246,8 +246,6 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         p.aloft.floats = floats(pi, 0.0, stands, glides);
         return;
     }
-    // "if (isOnGround && !playerStandsOnSomething) forceSendPlayerSupportBlocks()"
-    if (UNLIKELY(on_ground && !stands)) send_support_blocks(pi, from);
     phys::Movement leg;
     // (isSleeping is done with, isSpectator has no physics, and isChangingDimension has yet to answer.)
     phys::Checked check;
@@ -258,6 +256,9 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         phys::Motion goes = motion_of(pi);
         std::copy_n(to, 3, goes.pos);
         jumped = phys::player_moved(w, player_kind(pi), goes, b, p.own, from, on_ground, yaw_before, leg, check);
+        // "player.move(MoverType.PLAYER, ...); if (isOnGround && !playerStandsOnSomething) forceSendPlayerSupportBlocks()": about
+        // where that took it (Movement::to), whether or not it may stay there. (Until 26.4: about where it came from.)
+        if (UNLIKELY(on_ground && !stands)) send_support_blocks(pi, leg.to);
         if (UNLIKELY(check.wrong)) say_moved(pi, p.wrong_said, "wrongly!");
         if (UNLIKELY(check.put_back)) {
             put_back(pi, goes, from, went[1] != 0, jumped, sprinting);
@@ -278,17 +279,13 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         if (UNLIKELY(cx != chunk_of(from[0]) || cz != chunk_of(from[2]))) forget_near();  // (players_near)
     }
     p.aloft.floats = floats(pi, went[1], stands, glides);
-    Tracks::moved(*this, pi, from);
+    Tracks::moved(*this, pi);
     if (UNLIKELY(jumped)) pay_jump(pi, sprinting);
     if (UNLIKELY(b.needs_sync)) ents_.flags[pi] |= flag::kNeedsSync;
     b.needs_sync = false;
-    // What the others hear of it, in the order of handlePlayerPositionChange: the step that Entity.move ended with, the
-    // splash of a player that is in water now (doCheckFallDamage) - and then what its fall did, below.
+    // What the others hear of it, in the order of handlePlayerPositionChange: the step that Entity.move ended with - and then
+    // what its fall did, below. (That it is in water now its next tick finds.)
     if (UNLIKELY(b.heard)) play_step(pi, b);
-    if (UNLIKELY(b.splashed)) {
-        splash(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi], b.splash_volume);
-        b.splashed = 0, b.splash_volume = 0;
-    }
     std::copy_n(went, 3, p.known);  // handlePlayerKnownMovement
     p.moved_this_tick = true;
     if (went[0] * went[0] + went[1] * went[1] + went[2] * went[2] > 9.999999747378752E-6) acted(pi);
@@ -324,17 +321,25 @@ void Game::came_down(u32 pi) {
     const double fell = b.landed_distance;
     b.landed = false;
     b.fall_distance = fell;
+    // ServerPlayer.checkFallDamage: "new BlockParticleOption(BLOCK, onState), <the middle of the block's top>, (int)
+    // Math.clamp(50.0 * fallDistance, 0.0, 200.0), 0.3f, 0.3f, 0.3f, 0.15f"
+    if (UNLIKELY(std::exchange(players_[pi].dusty, false))) {
+        constexpr double kAbout = 0.30000001192092896;
+        send_particles(gen::particle::kBlock, at.x + 0.5, at.y + 1.0, at.z + 0.5,
+                       static_cast<i32>(std::clamp(50.0 * fell, 0.0, 200.0)), kAbout, kAbout, kAbout, 0.15000000596046448, 0, on);
+    }
     // LivingEntity.checkFallDamage: "if (onGround && fallDistance > 0.0) { onChangedBlock(level, pos); ..." (`b` is not good
     // behind it: ice may make something of what grew in the water.)
     if (UNLIKELY(movers_[slot].boots) && !players_[pi].spectator()) run_boots(pi);
+    raise_dust(pi, on, at, fell);
     fall_on(pi, on, at, fell, players_[pi].shift);
     Tracks::reset_fall_distance(*this, pi);  // (a death drops things: the Movers may have moved)
 }
 
-// "teleport(startX, startY, startZ, targetYRot, targetXRot); player.doCheckFallDamage(...);
-// player.removeLatestMovementRecording()": its client said that it is somewhere it cannot be, and is told where it is - `from`,
-// turned as it said -, and nothing it says of its place counts until it has answered. What the server's own move of it did it
-// did: a jump, a step, the ground under it or not
+// "teleport(start.x, start.y, start.z, targetYRot, targetXRot);
+// player.updateFallDistanceAndCheckFallDamageForClientControlledEntity(...); player.removeLatestMovementRecording()": its client
+// said that it is somewhere it cannot be, and is told where it is - `from`, turned as it said -, and nothing it says of its place
+// counts until it has answered. What the server's own move of it did it did: a jump, a step, the ground under it or not
 // (`up_or_down`: "movedVertically"). `goes`: how it is left there.
 void Game::put_back(u32 pi, const phys::Motion& goes, const double from[3], bool up_or_down, bool jumped, bool sprinting) {
     const u32 slot = ents_.slot[pi];
@@ -342,17 +347,13 @@ void Game::put_back(u32 pi, const phys::Motion& goes, const double from[3], bool
     if (up_or_down)
         ents_.flags[pi] =
             static_cast<u16>((ents_.flags[pi] & ~flag::kOnGround) | (players_[pi].own.on_ground ? flag::kOnGround : 0));
-    Tracks::moved(*this, pi, from);
+    Tracks::moved(*this, pi);
     if (UNLIKELY(jumped)) pay_jump(pi, sprinting);
     if (UNLIKELY(b.needs_sync)) ents_.flags[pi] |= flag::kNeedsSync;
     b.needs_sync = false;
     if (UNLIKELY(b.heard)) play_step(pi, b);
     resend_position(pi);
-    keep_velocity(pi, goes);  // (none: but what a current gave it as its fall was asked for)
-    if (UNLIKELY(b.splashed)) {
-        splash(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi], b.splash_volume);
-        b.splashed = 0, b.splash_volume = 0;
-    }
+    keep_velocity(pi, goes);  // (none)
     if (UNLIKELY(b.landed)) came_down(pi);
     if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
 }
@@ -446,15 +447,15 @@ void Game::say_moved(u32 pi, Player::Said& said, const char* how, double x, doub
 
 // ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks: its client says that it stands, and the last move of its body here
 // ended on nothing (Entity.verticalCollisionBelow: its own travel's, or a packet's before this one in the same tick). So what
-// is under the four corners of where it was is told it once more, with what the block entities there show - and a block that
+// is under the four corners of where it is now is told it once more, with what the block entities there show - and a block that
 // is its client's alone is gone. Every two hundred ticks at most: who lands comes down here in another tick often enough.
-void Game::send_support_blocks(u32 pi, const double from[3]) {
+void Game::send_support_blocks(u32 pi, const double at[3]) {
     Player& p = players_[pi];
     if (p.ticks - p.support_sent < 200) return;
     p.support_sent = p.ticks;
     LOG_DEBUG("Player %s standing on air - force-sending blocks below", p.name.c_str());
     const PoseSize size = pose_size(ents_.pose[pi]);
-    const world::Aabb box = world::entity_box(from[0], from[1], from[2], size.width, size.height);
+    const world::Aabb box = world::entity_box(at[0], at[1], at[2], size.width, size.height);
     const i32 y = floor_int(box.min[1] - 9.999999747378752E-6);
     BlockPos sent[4];
     u32 n = 0;
@@ -476,8 +477,7 @@ void Game::send_support_blocks(u32 pi, const double from[3]) {
 // ServerPlayer.checkMovementStatistics: a way it went on its own - who rides says nothing of one (on_move) - is counted by what
 // it went through, the first of these that is so, and costs what that costs: swimming and wading a hundredth of a point a block,
 // sprinting on the ground a tenth, by the hundredths of a block that are counted. The water is what its last look at it found
-// (Entity.isInWater, isEyeInFluid: its base tick's, or this very move's, if that took it in - doCheckFallDamage, "if
-// (!isInWater()) updateFluidInteraction()"); where it climbs is where it is now.
+// (Entity.isInWater, isEyeInFluid: its base tick's); where it climbs is where it is now.
 void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting) {
     if (dx == 0 && dy == 0 && dz == 0) return;               // didNotMove
     if (UNLIKELY(!has_.statistics && !has_.hunger)) return;  // (it counts nothing, and costs nothing)
@@ -491,18 +491,11 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
         award_stat(pi, which, distance);
         if (costs != 0.0f) cause_exhaustion(pi, costs * static_cast<float>(distance) * 0.01f);
     };
-    bool in_water = body.in_water, eyes_in_water = body.eyes_in_water;
-    if (UNLIKELY(p.spectator()) && !in_water) {  // (whose moves look at nothing here: phys::player_moved)
-        const PoseSize size = pose_size(ents_.pose[pi]);
-        const world::InWater now =
-            world::water_around(world_, box_of(pi), ents_.x[pi], ents_.y[pi] + static_cast<double>(size.eyes), ents_.z[pi]);
-        in_water = now.in, eyes_in_water = now.eyes;
-    }
     if (((flags >> shared_flag::kSwimming) & 1) && !p.flying && !p.spectator()) {  // Player.isSwimming
         went(stat::gen::kSwimOneCm, whole(), food::kExhaustionSwim);
-    } else if (eyes_in_water) {
+    } else if (body.eyes_in_water) {
         went(stat::gen::kWalkUnderWaterOneCm, whole(), food::kExhaustionSwim);
-    } else if (in_water) {
+    } else if (body.in_water) {
         went(stat::gen::kWalkOnWaterOneCm, across(), food::kExhaustionSwim);
     } else if (UNLIKELY(!has_.statistics)) {  // (of all that is left only a sprint costs anything)
         if (on_ground && sprinting && !on_climbable(pi)) went(stat::gen::kSprintOneCm, across(), food::kExhaustionSprint);
@@ -913,14 +906,12 @@ void Game::on_seen(const Note& note, std::span<const u8> tail) {
     teleport_across(pi, note.from, note.x, note.y, note.z, 0, turn[0], turn[1]);
 }
 
-// Entity.baseTick, the part a player's swimming is made of: wasEyeInWater is what its last look
-// at the fluids found, updateFluidInteraction looks again, and Player.updateSwimming says
-// whether it swims - never while it flies; else (Entity.updateSwimming) it goes on swimming
-// for as long as it sprints in water, and begins when it sprints with its eyes under water in
-// a block that holds water. The flag is what others are shown; the pose follows it.
+// Entity.baseTick, the part a player's swimming is made of: updateFluidInteraction looks at the fluids about it, and
+// Player.updateSwimming says whether it swims - never while it flies; else (Entity.updateSwimming) it goes on swimming
+// for as long as it sprints in what one can swim in (FluidTags.SWIMMABLE), and begins when it sprints with its eyes in that in
+// a block that holds some. The flag is what others are shown; the pose follows it.
 void Game::update_swimming(u32 pi) {
     Player& p = players_[pi];
-    const bool was_eyes_in_water = p.eyes_in_water;
     const PoseSize size = pose_size(ents_.pose[pi]);
     const world::InWater water =
         world::water_around(world_, world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], size.width, size.height),
@@ -933,10 +924,10 @@ void Game::update_swimming(u32 pi) {
     if (p.flying || is_passenger(pi))
         swimming = false;
     else if (swimming)
-        swimming = sprinting && p.in_water;
-    else  // isUnderWater(), and the fluid of its blockPosition is #water
-        swimming = sprinting && was_eyes_in_water && p.in_water &&
-                   world::holds_water(world_.block(floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])));
+        swimming = sprinting && water.in_swimmable;
+    else  // isEyeInFluid(FluidTags.SWIMMABLE), and the fluid of its blockPosition is of that tag
+        swimming = sprinting && water.eyes_in_swimmable &&
+                   world::swimmable(world_.block(floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])));
     ents_.set_shared_flag(pi, shared_flag::kSwimming, swimming);
 }
 

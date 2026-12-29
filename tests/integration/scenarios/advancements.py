@@ -158,8 +158,8 @@ def advancements_by_every_way_of_naming_them(srv: Server):
     says("grant @a until story/mine_stone", "many.to.many.success", 2, 2)
     says("grant @a until story/mine_stone", "many.to.many.failure", 2, 2, refused=True)
 
-    for line, why in (("grant Carol only story/none", tr("argument.entity.notfound.player")),
-                      ("grant Bob only story/none x", tr("advancement.advancementNotFound", "minecraft:story/none")),
+    assert not_there(a, "advancement grant Bob only story/none x", "story/none", "minecraft:advancement")
+    for line, why in (("grant Carol only story/root", tr("argument.entity.notfound.player")),
                       ("revoke Bob only story/shiny_gear gold_boots", tr("commands.advancement.criterionNotFound", shiny, "gold_boots"))):
         assert _advancements_say(a, line, b) == failure(why), line
     assert run_command(b, "advancement grant Bob only story/root")["said"][0] == failure(tr("command.unknown.command"))   # (no operator)
@@ -167,7 +167,7 @@ def advancements_by_every_way_of_naming_them(srv: Server):
 
 @test()
 def advancements_all_at_once(srv: Server):
-    """/advancement grant ... everything: 1866, those of the recipes among them, in one packet of which nothing slides in (`show` is false) -
+    """/advancement grant ... everything: 1919, those of the recipes among them, in one packet of which nothing slides in (`show` is false) -
     but what there was to be told before it is told as ever. Everybody reads of each that is announced, which are all that have a display
     but the five roots, by what kind it is; and what they give comes with them: 3590 points of experience. All revoked, nothing is left -
     but what the next tick gives him, as it did when he came."""
@@ -177,18 +177,18 @@ def advancements_all_at_once(srv: Server):
                     ("chat_command", mc.mc_str("advancement grant Bob everything")))
     settle(a, b)
     assert a.said(tell) == [tr("commands.advancement.grant.one.to.one.success", _advancement("story.mine_stone"), bob),
-                            tr("commands.advancement.grant.many.to.one.success", 1866, bob)]
-    assert len(b.advancements) == 1866 and all(b.advancement_done(name) for name in b.advancements)
+                            tr("commands.advancement.grant.many.to.one.success", 1919, bob)]
+    assert len(b.advancements) == 1919 and all(b.advancement_done(name) for name in b.advancements)
     assert _advancements_slid_in(b) == ["story/mine_stone"]
     (quiet,) = [p for p in b.advancement_packets[mark:] if not p["show"]]
     # (All but those that were done before: that one, and what his first tick gave him.)
     assert set(b.advancements) - set(quiet["progress"]) == {"minecraft:story/mine_stone", "minecraft:recipes/decorations/crafting_table"}, len(quiet["progress"])
     made = [m["translate"].rsplit(".", 1)[1] for m in _advancements_made(b, hear)]
-    assert {kind: made.count(kind) for kind in set(made)} == {"task": 86, "goal": 10, "challenge": 25}
+    assert {kind: made.count(kind) for kind in set(made)} == {"task": 87, "goal": 10, "challenge": 25}
     assert _advancements_made(a, tell) == _advancements_made(b, hear)
     assert b.xp[1] == 3590, b.xp
 
-    assert _advancements_say(a, "revoke Bob everything", b) == tr("commands.advancement.revoke.many.to.one.success", 1866, bob)
+    assert _advancements_say(a, "revoke Bob everything", b) == tr("commands.advancement.revoke.many.to.one.success", 1919, bob)
     assert set(b.advancements) == ADVANCEMENTS_AT_ONCE, set(b.advancements)
 
 
@@ -265,10 +265,10 @@ def advancements_are_told_while_nothing_else_goes_on(srv: Server):
     mark = len(b.advancement_packets)
     _advancements_say(a, "grant Bob only story/upgrade_tools", b)
     assert b.advancement_packets[mark:] == [], b.advancement_packets[mark:]
-    assert _advancements_say(a, "grant Bob everything", b) == tr("commands.advancement.grant.many.to.one.success", 1866, player_name("Bob"))
+    assert _advancements_say(a, "grant Bob everything", b) == tr("commands.advancement.grant.many.to.one.success", 1919, player_name("Bob"))
     waited, everything = b.advancement_packets[mark:]
     assert waited["show"] and "minecraft:story/upgrade_tools" in waited["progress"] and not everything["show"], (waited, everything["show"])
-    assert len(b.advancements) == 1866 and _advancements_slid_in(b) == ["story/mine_stone", "story/upgrade_tools"]
+    assert len(b.advancements) == 1919 and _advancements_slid_in(b) == ["story/mine_stone", "story/upgrade_tools"]
     mark = len(b.advancement_packets)
     come_back(b)
     b.send("player_loaded")
@@ -302,7 +302,7 @@ def advancements_are_told_in_the_tick_that_makes_them(srv: Server):
 @test()
 def advancements_push_nothing_out_of_what_is_said(srv: Server):
     """Who is between two dimensions while something is said hears it where it arrives, once (what_everyone_hears_is_heard_on_the_way) - and
-    does so when whoever said it has somebody granted everything behind it: a hundred and twenty-one lines of one loop (Game::said_log_).
+    does so when whoever said it has somebody granted everything behind it: a hundred and twenty-two lines of one loop (Game::said_log_).
     Bob keeps going to the nether and back, and Alice speaks a loop or some after he has left for home."""
     a, b = _advancements_start(srv)
     c = srv.client()
@@ -334,7 +334,7 @@ def advancements_push_nothing_out_of_what_is_said(srv: Server):
                 accept_teleport(b, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()), "rot": (r.f32(), r.f32()),
                                     "relative": r.i32()})
         of_carol = [m for m in _advancements_made(b, mark) if m["with"][0] == carol]
-        assert (len(spoken(b, mark)), len(of_carol)) == ((1, 121) if home else (0, 0)), (i, len(spoken(b, mark)), len(of_carol))
+        assert (len(spoken(b, mark)), len(of_carol)) == ((1, 122) if home else (0, 0)), (i, len(spoken(b, mark)), len(of_carol))
         assert not home or spoken(b, mark) == [by_player("Alice", f"line {i}")], (i, spoken(b, mark))
 
 

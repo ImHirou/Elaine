@@ -24,6 +24,7 @@
 #include "server/items/loot_level.hpp"
 #include "server/records/criteria.hpp"
 #include "server/viewers.hpp"
+#include "world/block_sounds.hpp"
 #include "world/chunk_codec.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -244,14 +245,16 @@ void Game::on_player_action(u32 pi, const sb::PlayerAction& a) {
         // "player.releaseUsingItem()": what is eaten is let go of (ItemStack.releaseUsing does nothing of it) -
         // and a bow shoots.
         case A::kReleaseUseItem: return release_using(pi);
+        // Player.cancelUsingItem (26.4): "stopUsingItem()" - it is put down, and nothing comes of it.
+        case A::kCancelUseItem: return stop_using(pi);
         // The attack of a spear: "if (!player.cannotAttackWithItem(mainHand, 5)) PIERCING_WEAPON.attack(player, MAINHAND)".
         case A::kStab: return piercing_attack(pi);
         default: break;  // the four that are about breaking a block
     }
-    if (a.sequence < 0) return;
     handle_block_break_action(pi, a);
     // ackBlockChangesUpTo: whatever came of it. What the server did not confirm with a block of
     // its own, the client takes back when the ack arrives.
+    if (UNLIKELY(a.sequence < 0)) return kick_failed(pi);  // "Expected packet sequence nr >= 0"
     ack(pi, a.sequence);
 }
 
@@ -267,7 +270,8 @@ void Game::build_limit_message(u32 pi, bool too_high) {
 // handleUseItemOn + ServerPlayerGameMode.useItemOn
 void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
     Player& p = players_[pi];
-    if (!client_loaded(p) || u.sequence < 0) return;
+    if (!client_loaded(p)) return;
+    if (UNLIKELY(u.sequence < 0)) return kick_failed(pi);  // ackBlockChangesUpTo: "Expected packet sequence nr >= 0"
     ack(pi, u.sequence);
     const BlockPos pos = u.pos;
     if (!within_reach(pi, pos)) return;
@@ -362,7 +366,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 used = place_armor_stand(pi, u, held);  // server/entities/armor_stands.cpp
             } else if (held.info().kind == gen::item_kind::kPotion || held.info().kind == gen::item_kind::kSplashPotion ||
                        held.info().kind == gen::item_kind::kLingeringPotion) {
-                used = use_potion_on(pi, u, held);  // server/items/bottles.cpp (water makes mud, and it is an empty bottle)
+                used = use_potion_on(pi, u, held);  // server/items/bottles.cpp (water makes mud, and is used up)
             } else if (held.info().kind == gen::item_kind::kFireworkRocket) {
                 used = use_rocket_on(pi, u, held);  // server/entities/fireworks.cpp
                 if (used == Used::kSuccess) consume(pi, u.hand);
@@ -395,7 +399,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             // BlockItem.useOn, where neither placed nor transformed anything: "if (!result.consumesAction() &&
             // context.getItemInHand().has(DataComponents.CONSUMABLE)) return super.use(...)" - Item.use, which
             // begins to eat what is consumed (sweet berries on stone). Its client began to eat as well, and sends
-            // no use_item after it. (PlaceOnWaterBlockItem's useOn is PASS. Not done: SolidBucketItem, a BlockItem too,
+            // no use_item after it. (PlaceOnFluidBlockItem's useOn is PASS. Not done: SolidBucketItem, a BlockItem too,
             // would empty the bucket of a consumable powder snow bucket that is begun on here.)
             if (used == Used::kPass && held.info().block != gen::kNoBlock && held.info().kind != gen::item_kind::kPlaceOnWater &&
                 held.info().kind != gen::item_kind::kSolidBucket && item::edible_of(held).consumed())
@@ -428,11 +432,15 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         const bool over = u.direction == world::kUp && pos.y >= world_.max_y();
         const bool under = u.direction == world::kDown && pos.y <= world_.min_y();
         if (UNLIKELY(over || under) && (used == Used::kPass || used == Used::kFail)) {
-            // wasBlockPlacementAttempt: a BlockItem, or a BucketItem that is not empty, and not on its cooldown. (One with a
-            // fish in it is such a bucket, too - "bucketItem.getContent() != Fluids.EMPTY": all but a sulfur cube's.)
+            // wasBlockPlacementAttempt: a BlockItem, or a BucketItem that is not empty, or (26.4) what lights a fire, and not on
+            // its cooldown. (One with a fish in it is such a bucket, too - "bucket.getContent() != Fluids.EMPTY": all but a
+            // sulfur cube's.)
             const bool bucket = (held.info().kind == gen::item_kind::kBucket && held.item() != gen::item::kBucket) ||
                                 (held.info().kind == gen::item_kind::kMobBucket && held.item() != gen::item::kSulfurCubeBucket);
-            if (!held.empty() && (held.info().block != gen::kNoBlock || bucket) && !on_cooldown(p, held))
+            // "item instanceof FlintAndSteelItem || item instanceof FireChargeItem"
+            const bool lights =
+                held.info().kind == gen::item_kind::kFlintAndSteel || held.info().kind == gen::item_kind::kFireCharge;
+            if (!held.empty() && (held.info().block != gen::kNoBlock || bucket || lights) && !on_cooldown(p, held))
                 for (u32 i = 0; i < (over ? 2u : 1u); ++i) build_limit_message(pi, over);
         }
     }
@@ -448,7 +456,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
 // with a sequence like any other, and it turned the player the way it looks now.
 void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     Player& p = players_[pi];
-    if (!client_loaded(p) || u.sequence < 0) return;
+    if (!client_loaded(p)) return;
+    if (UNLIKELY(u.sequence < 0)) return kick_failed(pi);  // ackBlockChangesUpTo: "Expected packet sequence nr >= 0"
     ack(pi, u.sequence);
     acted(pi);
     const Inventory& inv = p.menu.inv;
@@ -483,7 +492,9 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     };
     // Item.use, of what has no use of its own, asks the components: what is consumed is begun on -
     // CONSUME, which swings no arm; and while it is used its client is sent nothing of its menu.
-    const bool by_components = !item::uses_itself(held);
+    // (PlaceOnFluidBlockItem.use, of who looks at nothing: "return super.use(level, player, hand)", Item's.)
+    const bool by_components = !item::uses_itself(held) || (kind == gen::item_kind::kPlaceOnWater && held.has_patch() &&
+                                                            !pov_hit(pi, world::ClipFluid::kSourceOnly).hit);
     if (by_components && item::edible_of(held).consumed()) {
         if (use_consumable(pi, held, u.hand) != Used::kConsume || !at_once) return;
         done();
@@ -547,10 +558,10 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (kind == gen::item_kind::kSpyglass) return raise_spyglass(pi, u.hand);
         return play_instrument(pi, held, u.hand);
     }
-    // What is thrown - a snowball, an egg, a pearl, a bottle: a throw is no building.
-    if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kEnderPearl ||
-        kind == gen::item_kind::kSplashPotion || kind == gen::item_kind::kLingeringPotion ||
-        kind == gen::item_kind::kExperienceBottle) {
+    // What is thrown - a snowball, an egg, a ball of ice, a pearl, a bottle: a throw is no building.
+    if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kIceBall ||
+        kind == gen::item_kind::kEnderPearl || kind == gen::item_kind::kSplashPotion ||
+        kind == gen::item_kind::kLingeringPotion || kind == gen::item_kind::kExperienceBottle) {
         if (!may_use(pi, held)) return;  // (its components become the thing's that flies - and of a potion the cloud's)
         if (throw_item(pi, held, u.hand) == Used::kSuccess) done();
         told_anew();
@@ -608,13 +619,17 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         return;
     }
     // (A bucket and an egg both ask Player.mayUseItemAt of what they look at, and FAIL. What is put on water asks nobody:
-    // PlaceOnWaterBlockItem.use is no ItemStack.useOn.)
+    // PlaceOnFluidBlockItem.use is no ItemStack.useOn.)
     const Used used = kind == gen::item_kind::kBucket         ? use_bucket(pi, held, u.hand)
                       : kind == gen::item_kind::kMobBucket    ? use_mob_bucket(pi, held, u.hand)
                       : kind == gen::item_kind::kSpawnEgg     ? use_spawn_egg(pi, held)
                       : kind == gen::item_kind::kPlaceOnWater ? place_on_water(pi, held, u.hand)
                                                               : Used::kPass;
     if (used == Used::kPass) return;
+    if (used == Used::kConsume) {  // (what is put on water, where it cannot be, is begun to be eaten: as `by_components` has it)
+        if (at_once) done(), told_anew();
+        return;
+    }
     if (kind == gen::item_kind::kSpawnEgg) consume(pi, u.hand);
     if (used == Used::kSuccess || used == Used::kSuccessServer) done();
     swing_for_use(pi, u.hand, held.interact_swing(), used == Used::kSuccessServer);
@@ -678,15 +693,15 @@ bool Game::can_be_replaced(u32 pi, BlockState s, const ItemStack& held, const sb
             // SegmentableBlock.canBeReplaced: by one more of itself, while it holds fewer than four
             // and the player does not sneak - or as any block (leaf litter gives way, petals do not).
             const bool full = (s - b.first_state) % gen::props::flower_bed::kFacingStride == 3;
-            if (!players_[pi].shift && b.item == held.item() && !full) return true;
+            if (!placer_sneaks(pi) && b.item == held.item() && !full) return true;
             return world::is_replaceable(s) && b.item != held.item();
         }
         // SeaPickleBlock.canBeReplaced: by one more of itself, while it holds fewer than four and the player does
         // not sneak. CandleBlock's: the same.
-        case gen::block_kind::kSeaPickle: return !players_[pi].shift && b.item == held.item() && sea_pickles(s, b) < 4;
-        case gen::block_kind::kCandle: return !players_[pi].shift && b.item == held.item() && candles(s, b) < 4;
+        case gen::block_kind::kSeaPickle: return !placer_sneaks(pi) && b.item == held.item() && sea_pickles(s, b) < 4;
+        case gen::block_kind::kCandle: return !placer_sneaks(pi) && b.item == held.item() && candles(s, b) < 4;
         case gen::block_kind::kTurtleEgg:  // TurtleEggBlock's: the same
-            return !players_[pi].shift && b.item == held.item() && (s - b.first_state) / gen::props::turtle_egg::kEggsStride < 3;
+            return !placer_sneaks(pi) && b.item == held.item() && (s - b.first_state) / gen::props::turtle_egg::kEggsStride < 3;
         // VineBlock.canBeReplaced: by anything - its own item too - while it has a face to spare.
         case gen::block_kind::kVine: return std::popcount(static_cast<u32>(b.state_count - 1 - (s - b.first_state))) < 5;
         case gen::block_kind::kSnowLayer:
@@ -711,8 +726,10 @@ bool Game::gives_way(BlockState s) const {
     }
 }
 
-// PlaceOnWaterBlockItem.use: its block goes on the water its holder looks at - a source - as if the block over
-// that water had been clicked.
+// PlaceOnFluidBlockItem.use: its block goes on the water its holder looks at - a source - as if the block over
+// that water had been clicked (BlockItem.useOn: and where it cannot be, its stack makes of the block that is there what its
+// `block_transformer` says, or, being consumed, is begun to be eaten). It counts as used, and who would have put it over the top
+// of the world is told how far one may build.
 Game::Used Game::place_on_water(u32 pi, const ItemStack& held, u32 hand) {
     const world::ClipHit hit = pov_hit(pi, world::ClipFluid::kSourceOnly);
     if (!hit.hit) return Used::kPass;
@@ -722,9 +739,20 @@ Game::Used Game::place_on_water(u32 pi, const ItemStack& held, u32 hand) {
     u.direction = hit.face;
     u.cursor_x = static_cast<float>(hit.at[0] - hit.x), u.cursor_y = static_cast<float>(hit.at[1] - (hit.y + 1));
     u.cursor_z = static_cast<float>(hit.at[2] - hit.z);
-    if (!place_block(pi, u, held, true)) return Used::kPass;
-    consume(pi, hand);
-    return Used::kSuccess;
+    Used used = Used::kPass;
+    if (place_block(pi, u, held, true)) {
+        consume(pi, hand);
+        used = Used::kSuccess;
+    } else if (transform_block(pi, u, held) == Used::kSuccess) {  // Item.useOn, of a stack that says it is an axe
+        used = Used::kSuccess;
+    } else if (item::edible_of(held).consumed() && use_consumable(pi, held, hand) == Used::kConsume) {
+        used = Used::kConsume;
+    }
+    if (used != Used::kPass)
+        award_stat(pi, stat::used(held.item()));
+    else if (u.pos.y > world_.max_y())
+        build_limit_message(pi, true);
+    return used;
 }
 
 // BlockItem.place
@@ -737,16 +765,17 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     // can_apply_item_to_block.)
     // (SolidBucketItem: a BlockItem with a sound of its own - the bucket of powder snow.)
     const bool solid_bucket = item.kind == gen::item_kind::kSolidBucket;
-    // (PlaceOnWaterBlockItem.useOn is "PASS": its block is placed by its use alone. ScaffoldingBlockItem: a BlockItem
+    // (PlaceOnFluidBlockItem.useOn is "PASS": its block is placed by its use alone. ScaffoldingBlockItem: a BlockItem
     // that says where the piece goes.)
     const bool on_water = item.kind == gen::item_kind::kPlaceOnWater, scaffolding = item.kind == gen::item_kind::kScaffolding;
     if (on_water != from_use) return false;
-    if (kind != block_flag::kPlaceNone && !may_use(pi, held)) return false;  // (its components become the block entity's)
+    // (Its components become the block entity's. Nobody's is asked, and pays, behind all that refuses it: below.)
+    if (kind != block_flag::kPlaceNone && pi != kNone && !may_use(pi, held)) return false;
     if (kind == block_flag::kPlaceNone ||
         !((item.flags & (item_flag::kPlainBlockItem | item_flag::kStandingAndWall | item_flag::kDoubleHigh)) || solid_bucket ||
           on_water || scaffolding) ||
-        !can_apply_item_to_block(item.block, held)) {
-        LOG_DEBUG("%s: placing %.*s is not implemented yet", players_[pi].name.c_str(),
+        (pi != kNone && !can_apply_item_to_block(item.block, held))) {
+        LOG_DEBUG("%s: placing %.*s is not implemented yet", pi == kNone ? "a dispenser" : players_[pi].name.c_str(),
                   static_cast<int>(world::block_name(item.block).size()), world::block_name(item.block).data());
         return false;
     }
@@ -756,7 +785,10 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     BlockPos at = u.pos;
     const bool replacing = replaceable(world_.block(at.x, at.y, at.z), true);
     if (!replacing) {
-        at = {at.x + world::kStepX[u.direction], at.y + world::kStepY[u.direction], at.z + world::kStepZ[u.direction]};
+        // DirectionalPlaceContext.canPlace: the block before it gives way, or nothing is placed. (It asks it once more, and by then
+        // `replacingClickedOnBlock()` is the no of the first time: of whatever half a slab is there another makes a whole one.)
+        if (pi != kNone)
+            at = {at.x + world::kStepX[u.direction], at.y + world::kStepY[u.direction], at.z + world::kStepZ[u.direction]};
         if (!replaceable(state_for_client(at), false)) return false;
     }
     if (scaffolding && !scaffolding_place_at(pi, u, held, at)) return false;  // ScaffoldingBlockItem.updatePlacementContext
@@ -767,7 +799,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     // AbstractBedBlock.getStateForPlacement: the head lies beyond the foot, the way the player looks,
     // and what is there has to give way.
     if (kind == block_flag::kPlaceBed) {
-        const u32 facing = horizontal_direction(ents_.yaw[pi]);
+        const u32 facing = placer_looks(pi);
         const BlockPos head{at.x + world::kStepX[facing], at.y, at.z + world::kStepZ[facing]};
         if (!replaceable(state_for_client(head), false) || !in_border(head)) return false;
     }
@@ -781,6 +813,11 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     // mustSurvive is false - a piece nothing holds is placed, and falls - and to a block that is being placed
     // scaffolding has no collision shape: "context.isPlacement()".)
     if (scaffolding ? false : (!can_survive(state, at) || obstructed(state, at))) return false;
+    if (pi == kNone) {
+        // (And what a stack has that cannot be read is not read again for the next that would place it: nobody_places_.over.)
+        nobody_places_.over = !dispenser_may_use(held) || !can_apply_item_to_block(item.block, held);
+        if (nobody_places_.over) return false;
+    }
     if (item.flags & item_flag::kDoubleHigh) clear_for_upper_half(at);  // DoubleHighBlockItem.placeBlock
     if (!set_block(at, state)) return false;                            // above or below the build height
     // What the stack carries for the block and its block entity: its components, a tag.
@@ -790,7 +827,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
         world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state))
         apply_item_to_block(at, held, pi);
     if (world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state)) {  // setPlacedBy
-        if (sign_kind(placed.kind)) sign_placed(pi, at);
+        if (sign_kind(placed.kind) && pi != kNone) sign_placed(pi, at);  // ("if (by instanceof Player player && ...")
         // WitherSkullBlock.setPlacedBy: the third skull on a T of soul sand is a wither (server/blocks/golems.cpp).
         if (head_kind(placed.kind)) try_spawn_wither(at);
         // The upper half of what has two (DoorBlock, DoublePlantBlock): as the lower one is now.
@@ -805,21 +842,65 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
         if (placed.kind == gen::block_kind::kCommandBlock)
             command_block_placed_by(at,
                                     item::effective(held, item::component::kBlockEntityData).state == item::Patches::State::kSet);
-        Criteria::placed_block(*this, pi, at, held);
+        if (pi != kNone) Criteria::placed_block(*this, pi, at, held);
     }
-    // BlockItem.place: Level.playSound(player, pos, getPlaceSound(placedState), ...) - the sound
-    // of the state that is there now, at the middle of the block, for everyone but the player
+    // BlockItem.place: Level.playSound(player, pos, getPlaceSound(placedState.getSounds(level)), ...) - the sound
+    // of the state that is there now, if it has one, at the middle of the block, for everyone but the player
     // (its client made the sound when it predicted the block). Vanilla's floats, as written.
     // (BlockItem.getPlaceSound: SolidBucketItem's own.)
-    play_sound(solid_bucket ? static_cast<u32>(gen::sound::kItemBucketEmptyPowderSnow) : placed.place_sound,
-               cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5, (placed.sound_volume + 1.0f) / 2.0f,
-               placed.sound_pitch * 0.8f, pi);
+    const world::BlockSounds& heard = world::sounds_of(world_.block(at.x, at.y, at.z));
+    play_sound(solid_bucket ? static_cast<u32>(gen::sound::kItemBucketEmptyPowderSnow) : heard.place, cb::Sound::kSourceBlocks,
+               at.x + 0.5, at.y + 0.5, at.z + 0.5, (heard.volume + 1.0f) / 2.0f, heard.pitch * 0.8f, pi);
     game_event(events::kBlockPlace, at, pi, world_.block(at.x, at.y, at.z));  // (placedState)
     return true;
 }
 
-// Direction.orderedByNearest(player): the six directions, the one it looks along most first.
+// PlaceBlockDispenseBehavior: whatever a block item places, before the dispenser at `pos` - as BlockItem.place does it for
+// nobody (DirectionalPlaceContext): turned the dispenser's way, on the block's floor where there is something under it, else on
+// its face. kDone: it was placed, and the stack is one smaller. (kStopped: the dispensers' purse is empty.)
+Game::Dispensed Game::dispense_block(BlockPos pos, u32 facing, ItemStack& stack) {
+    const BlockPos front{pos.x + world::kStepX[facing], pos.y + world::kStepY[facing], pos.z + world::kStepZ[facing]};
+    if (front.y < world_.min_y() || front.y > world_.max_y()) return Dispensed::kFailed;
+    sb::UseItemOn u{};
+    u.pos = front;
+    // "level.isEmptyBlock(relativePos.below()) ? facing : Direction.UP", clicked at Vec3.atBottomCenterOf(pos)
+    u.direction = world::is_air(state_for_client({front.x, front.y - 1, front.z})) ? facing : u32{world::kUp};
+    u.cursor_x = 0.5f, u.cursor_y = 0.0f, u.cursor_z = 0.5f;
+    nobody_places_ = {facing, &stack, false};
+    // (PlaceOnFluidBlockItem.place is BlockItem's: that a hand's click on a block places none is its useOn's.)
+    const bool placed = place_block(kNone, u, stack, stack.info().kind == gen::item_kind::kPlaceOnWater);
+    const bool over = nobody_places_.over;
+    nobody_places_ = {};
+    if (!placed) return over ? Dispensed::kStopped : Dispensed::kFailed;
+    stack.shrink(1);
+    return Dispensed::kDone;
+}
+
+// BlockPlaceContext.getRotation; DirectionalPlaceContext's: "direction.get2DDataValue() * 90", which of up and down is -1.
+float Game::placer_turn(u32 pi) const {
+    if (LIKELY(pi != kNone)) return ents_.yaw[pi];
+    static constexpr float kTurn[6] = {-90.0f, -90.0f, 180.0f, 0.0f, 90.0f, 270.0f};
+    return kTurn[nobody_places_.direction];
+}
+
+const ItemStack& Game::placer_holds(u32 pi, u32 hand) const {
+    if (pi == kNone) return *nobody_places_.stack;
+    const Inventory& inv = players_[pi].menu.inv;
+    return hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+}
+
+// Direction.orderedByNearest(player): the six directions, the one it looks along most first. Of nobody:
+// DirectionalPlaceContext.getNearestLookingDirections, down ahead of all.
 void Game::nearest_looking_directions(u32 pi, u32 out[6]) const {
+    if (UNLIKELY(pi == kNone)) {
+        using namespace world;
+        static constexpr u8 kOrder[6][6] = {
+            {kDown, kNorth, kEast, kSouth, kWest, kUp}, {kDown, kUp, kNorth, kEast, kSouth, kWest},
+            {kDown, kNorth, kEast, kWest, kUp, kSouth}, {kDown, kSouth, kEast, kWest, kUp, kNorth},
+            {kDown, kWest, kSouth, kUp, kNorth, kEast}, {kDown, kEast, kSouth, kUp, kNorth, kWest}};
+        std::copy_n(kOrder[nobody_places_.direction], 6, out);
+        return;
+    }
     const float pitch = ents_.pitch[pi] * 0.017453292f, yaw = -ents_.yaw[pi] * 0.017453292f;
     const float pitch_sin = phys::mth_sin(static_cast<double>(pitch)), pitch_cos = phys::mth_cos(static_cast<double>(pitch));
     const float yaw_sin = phys::mth_sin(static_cast<double>(yaw)), yaw_cos = phys::mth_cos(static_cast<double>(yaw));
@@ -851,7 +932,7 @@ void Game::nearest_looking_directions(u32 pi, u32 out[6]) const {
 // first - but against a face, into that face comes first.
 void Game::placement_directions(u32 pi, u32 face, bool replacing_clicked, u32 out[6]) const {
     nearest_looking_directions(pi, out);
-    if (replacing_clicked) return;
+    if (replacing_clicked || pi == kNone) return;  // (DirectionalPlaceContext's: whatever gives way)
     const u32 into = world::opposite(face);
     u32 index = 0;
     while (index < 6 && out[index] != into) ++index;
@@ -872,7 +953,7 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
             return block.alt[world::is(above, world::tag::block::kSnow) ? 1 : 0];
         }
         case block_flag::kPlaceFacing: {  // AbstractFurnaceBlock: facing the one who places it, unlit
-            const u32 facing = world::opposite(horizontal_direction(ents_.yaw[pi]));
+            const u32 facing = world::opposite(placer_looks(pi));
             return static_cast<BlockState>(block.first_state + (facing - world::kNorth) * gen::props::furnace::kFacingStride + 1);
         }
         case block_flag::kPlaceChest: return chest_for_placement(pi, block, at, u.direction);
@@ -959,7 +1040,7 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
         case block_flag::kPlaceScaffolding: return attached_for_placement(pi, u, block, kind, at, replacing_clicked);
         case block_flag::kPlaceEndPortalFrame:  // EndPortalFrameBlock: turned to who places it, without an eye
             return static_cast<BlockState>(block.first_state + gen::props::end_portal_frame::kEyeStride +
-                                           (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *
+                                           (world::opposite(placer_looks(pi)) - world::kNorth) *
                                                gen::props::end_portal_frame::kFacingStride);
         case block_flag::kPlaceWet:  // the default state, wet in a source of water
             return static_cast<BlockState>(block.default_state -

@@ -24,7 +24,8 @@ CLASSES = {
         "saves": ["CollarColor"],
         # (_methods has a body down to its first label.)
         "reads": {
-            "getAmbientSound": ["if (!this.isAngry()) goto L23;", "return this.getSoundSet().growlSound().value();"],
+            "getAmbientSound": ["if (!this.isAngry()) goto L30;",
+                                "return this.getSoundSet().growlSound().map(&Holder.value).orElse(null);"],
             "getHurtSound": ["if (!this.canArmorAbsorb(source)) goto L12;", "return SoundEvents.WOLF_ARMOR_DAMAGE;"],
         },
         "goals": [
@@ -84,7 +85,7 @@ GOALS = {
     "Wolf$WolfAvoidEntityGoal": {"flags": "MOVE", "as": "AvoidEntityGoal", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
                                  "digest": {WOLF + "Wolf$WolfAvoidEntityGoal": "bf96ff6bc44b", "AvoidEntityGoal": "39c6aadad431"}},
     "BegGoal": {"flags": "LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-                "digest": {"BegGoal": "f16056525cec"}, "fields": {"distance": "f0"}},
+                "digest": {"BegGoal": "9465c5745179"}, "fields": {"distance": "f0"}},
 }
 
 # Llama$LlamaAttackWolfGoal's: "!((Wolf) target).isTame()".

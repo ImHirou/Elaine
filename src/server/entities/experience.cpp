@@ -274,7 +274,9 @@ u32 Game::orb_follows(u32 slot, u32 row) {
     };
     if (o.following) {
         const u32 pi = ents_.resolve(o.following);
-        if (pi != kNone && pi < np && !players_[pi].spectator() && !(distance2(pi) > kFollowDistance * kFollowDistance))
+        // "!followingPlayer.isRemoved() && !followingPlayer.isSpectator() && !(followingPlayer.distanceToSqr(this) > 64.0)"
+        if (pi != kNone && pi < np && !(ents_.flags[pi] & entity::flag::kGone) && !players_[pi].spectator() &&
+            !(distance2(pi) > kFollowDistance * kFollowDistance))
             return pi;
     }
     o.following = 0;
@@ -348,11 +350,13 @@ void Game::tick_orb(u32 slot, u32 row) {
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     phys::Body& body = movers_[slot].body;
-    if (UNLIKELY(phys::orb_tick(w, m, body, whom != kNone ? toward : nullptr, &random_float_of, this) == phys::Fate::kGone))
+    const i64 together = static_cast<i64>(ents_.uuid[row].lo ^ static_cast<u64>(time_));  // setSynchronizedRandomSeed
+    if (UNLIKELY(phys::orb_tick(w, m, body, whom != kNone ? toward : nullptr, together, &random_float_of, this) ==
+                 phys::Fate::kGone))
         return remove_orb(slot);  // it fell out of the world
     store_motion(row, m, body);
     move_orb_cell(slot, began[0], began[2]);
-    body.splashed = 0;  // ExperienceOrb.doWaterSplashEffect: nothing
+    body.splashed = 0;  // ExperienceOrb.onEnterFluid: nothing
     Orb& o = orbs_[slot];
     // ExperienceOrb.hurtServer, for what the tick says of fire: a tick of burning takes one point of
     // its five (Entity.baseTick), each cell of lava it was in four (Entity.lavaHurt, which is heard) -

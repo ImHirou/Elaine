@@ -96,6 +96,8 @@ constexpr Kind kKinds[] = {
     once("decorated_pot_pattern", &read_looks),
     once("block_transformer", &read_transformers),
     of_the_world("worldgen/block_state_provider", &read_state_providers),
+    once("block_sound_set", &read_block_sounds),
+    once("dispense_behavior", &read_dispense),
     // ...DIMENSION_REGISTRIES
     of_the_world("dimension", &read_dimensions),
 };

@@ -89,8 +89,8 @@ TEST(ScoreArguments, ErrorsAndWhereTheyStand) {
     EXPECT_EQ(read("board does =="), "Invalid operation @-1");
     EXPECT_EQ(read("board style {color:\"red\",bold:true}", &v), "ok");
     EXPECT_EQ(v.tag.empty() ? 0 : v.tag[0], 10);
-    EXPECT_EQ(read("board style {color:\"mauve\"}").rfind("Invalid style: ", 0), 0u);
-    EXPECT_EQ(read("board style 5").rfind("Invalid style: ", 0), 0u);
+    EXPECT_EQ(read("board style {color:\"mauve\"}").rfind("Invalid style '", 0), 0u);
+    EXPECT_EQ(read("board style 5").rfind("Invalid style '", 0), 0u);
 }
 
 // ScoreHolderArgument.Info: a byte, whose first bit says any number of them; both ask the server for suggestions, as the
@@ -124,13 +124,13 @@ TEST(ScoreArguments, WhatAClientIsSentOfThem) {
     };
     node("many", kSuggests, argument::kScoreHolder);
     EXPECT_EQ(rd.u8v(), 1);
-    EXPECT_EQ(rd.str(99), "minecraft:ask_server");
+    EXPECT_EQ(rd.varint(), proto::gen::command::suggestion::kAskServer);
     node("one", kSuggests, argument::kScoreHolder);
     EXPECT_EQ(rd.u8v(), 0);
-    EXPECT_EQ(rd.str(99), "minecraft:ask_server");
+    EXPECT_EQ(rd.varint(), proto::gen::command::suggestion::kAskServer);
     node("objective", 0, argument::kObjective);
     node("objective", kSuggests, argument::kObjective);
-    EXPECT_EQ(rd.str(99), "minecraft:ask_server");
+    EXPECT_EQ(rd.varint(), proto::gen::command::suggestion::kAskServer);
     EXPECT_EQ(rd.varint(), 0u);
     EXPECT_TRUE(rd.ok && rd.remaining() == 0);
 }

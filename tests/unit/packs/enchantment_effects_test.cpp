@@ -567,14 +567,15 @@ TEST_F(PackEffects, WhatIsWrong) {
     const std::string attribute =
         "{\"type\":\"attribute\",\"id\":\"x:a\",\"attribute\":\"armor\",\"amount\":2,\"operation\":\"add_value\"}";
     EXPECT_TRUE(is_wrong(values("tick", attribute), "enchantment_entity_effect_type")) << says;
-    // A predicate of a file is not there yet, and a context has what it has.
+    // A predicate of a file is not there yet, and a context has what it has: a number that asks for more is wrong. (A condition
+    // that does is only never so, as of 26.4: OneThatIsNeverSo.)
     EXPECT_TRUE(is_wrong(values("damage", add("1"), "\"x:mine\""), "Registry does not exist")) << says;
-    EXPECT_TRUE(is_wrong(values("item_damage", add("1"), "{\"type\":\"location_check\"}"), "minecraft:origin")) << says;
-    EXPECT_TRUE(is_wrong(values("tick", "{\"type\":\"ignite\",\"duration\":1}", "{\"type\":\"match_tool\"}"), "minecraft:tool"))
+    EXPECT_TRUE(is_wrong(values("damage", add("1"),
+                                "{\"type\":\"int_value_check\",\"value\":{\"type\":\"score\",\"target\":\"attacking_player\","
+                                "\"score\":\"a\"},\"test\":1}"),
+                         "last_damage_player"))
         << says;
-    EXPECT_TRUE(is_wrong(values("damage", add("1"), "{\"type\":\"killed_by_player\"}"), "last_damage_player")) << says;
-    EXPECT_TRUE(
-        is_wrong(values("damage", add("1"), "{\"type\":\"enchantment_active_check\",\"active\":true}"), "enchantment_active"))
+    EXPECT_TRUE(is_wrong(values("damage", add("1"), "{\"type\":\"inverted\",\"term\":\"x:mine\"}"), "Registry does not exist"))
         << says;
     EXPECT_TRUE(is_wrong(enchantment("{\"equipment_drops\":[{\"enchanted\":\"damaging_entity\",\"effect\":" + add("1") + "}]}"),
                          "damaging_entity"))
@@ -596,6 +597,40 @@ TEST_F(PackEffects, WhatIsWrong) {
     read({"x/damage_type/a.json={\"message_id\":\"a\",\"scaling\":\"sometimes\",\"exhaustion\":0}",
           "x/damage_type/b.json={\"scaling\":\"never\",\"exhaustion\":0}"});
     EXPECT_EQ(wrong, (Strings{"x:a", "x:b"}));
+}
+
+// Conditions that ask for what their context has not: read, and nobody's (LootItemCondition.ContextUser.constantValue).
+TEST_F(PackEffects, OneThatIsNeverSo) {
+    for (const auto& [which, effect, never] :
+         {std::tuple{"item_damage", add("1"), "{\"type\":\"location_check\"}"},
+          {"tick", std::string("{\"type\":\"ignite\",\"duration\":1}"), "{\"type\":\"match_tool\"}"},
+          {"damage", add("1"), "{\"type\":\"killed_by_player\"}"},
+          {"damage", add("1"), "{\"type\":\"enchantment_active_check\",\"active\":true}"}})
+        EXPECT_NE(one(values(which, effect, never)), nullptr) << which << never << says;
+    // ...and asked of a stack alone (ENCHANTED_ITEM: the tool and the level) each says no, and its contrary yes.
+    const auto worth = [&](const std::string& condition) {
+        const auto does = one(values("item_damage", add("1"), condition));
+        EXPECT_TRUE(does) << condition << says;
+        LootWorld world;
+        Script script;
+        server::LootContext ctx{world, script.draws()};
+        const ItemStack sword(gen::item::kIronSword, 1);
+        ctx.tool = &sword, ctx.enchantment_level = 1;
+        Drawn drawn;
+        float value = 5.0f;
+        if (does) packs::modify(*does, combat::kDoesItemDamage, 1, ctx, drawn.draws(), value);
+        return value;
+    };
+    EXPECT_EQ(worth("{\"type\":\"match_tool\"}"), 6.0f);
+    for (const std::string never :
+         {"{\"type\":\"location_check\"}", "{\"type\":\"killed_by_player\"}", "{\"type\":\"match_block\"}",
+          "{\"type\":\"enchantment_active_check\",\"active\":true}", "{\"type\":\"enchantment_active_check\",\"active\":false}",
+          "{\"type\":\"damage_source_properties\",\"predicate\":{}}",
+          "{\"type\":\"entity_scores\",\"entity\":\"this\",\"scores\":{}}",
+          "{\"type\":\"entity_properties\",\"entity\":\"attacker\",\"predicate\":{\"entity_type\":\"#minecraft:undead\"}}"}) {
+        EXPECT_EQ(worth(never), 5.0f) << never;
+        EXPECT_EQ(worth("{\"type\":\"inverted\",\"term\":" + never + "}"), 6.0f) << never;
+    }
 }
 
 // What it asks follows the tags of a `/reload`; what no tag of its is about stays the same object.

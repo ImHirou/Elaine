@@ -97,13 +97,13 @@ phys::World Game::phys_world(u32 mover) {
             static_cast<const Game*>(game)->walls_in(area, but, &out);
         };
     }
-    if (UNLIKELY(fast_lava())) w.lava_flow_scale = 0.007;  // Entity.updateFluidInteraction: LAVA_FAST_FLOW_SCALE
+    if (UNLIKELY(fast_lava())) w.lava_flow_scale = 0.007;  // LavaFluid.getFlowScale: EnvironmentAttributes.FAST_LAVA
     // ...and who sits in a boat is in no water that stands lower than its rim.
     if (UNLIKELY(!ents_.riding.none()) && mover != kNone)
         if (const u32 row = ents_.by_slot(mover); row != kNone)
             if (const u32 on = vehicle_of(row); on != kNone) w.fluid_from = dry_below(on);
     w.level = this;
-    if (UNLIKELY(portal_delay_ == 0)) w.falls_through = world::FallsThrough::kNone;
+    w.nether_portals_break_falls = portal_delay_ == 0;
     w.random_int = [](void* game, u32 bound) { return static_cast<Game*>(game)->random_int(bound); };
     w.climbs_at = [](void* game, i32 x, i32 y, i32 z) { return static_cast<const Game*>(game)->climbable({x, y, z}); };
     // Level.isRainingAt answers no everywhere while it does not rain: then nobody is asked.
@@ -119,19 +119,17 @@ phys::World Game::phys_world(u32 mover) {
 // What the fire and the lava took of its health is returned: nothing here has health but an
 // item, so that is whose business it is (Game::tick_item).
 //
-// The order is the tick's: what lives looks at the fluids again inside its move, before the
-// blocks' effects, an item after them. The hiss of what lives is left where it is (Body::extinguished), as its step is
-// (Body::heard): both come behind what hurt it, which is dealt after this - Game::tick_health plays them there, and who
-// has nothing to deal plays them itself. (A splash inside its move belongs there too, and is still heard ahead of it.)
+// The order is the tick's: an item looks at the fluids again behind the blocks' effects, and nothing else does. The hiss of
+// what lives is left where it is (Body::extinguished), as its step is
+// (Body::heard): both have their place among what hurts it, which is dealt after this - Game::tick_health plays them there, and
+// who has nothing to deal plays them itself.
 Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool living) {
     const Burnt burnt{b.burned, b.lava_hurts, b.fire_hurts, b.soul_fire};
     if (UNLIKELY(b.splashed || (b.extinguished && !living))) {
         b.splash_volume = loud_as_steered(row, b.splash_volume, 0.9f);
-        const auto now = [&] { splash(row, ents_.x[row], ents_.y[row], ents_.z[row], b.splash_volume); };
         if (b.splashed == phys::kSplashedBefore) splash(row, before[0], before[1], before[2], b.splash_volume);
-        if (b.splashed == phys::kSplashedAfter && living) now();
         if (b.extinguished && !living) hiss(row, b);
-        if (b.splashed == phys::kSplashedAfter && !living) now();
+        if (b.splashed == phys::kSplashedAfter) splash(row, ents_.x[row], ents_.y[row], ents_.z[row], b.splash_volume);
     }
     b.burned = false, b.splashed = 0, b.splash_volume = 0, b.lava_hurts = 0;
     b.fire_hurts = 0, b.soul_fire = 0;
@@ -562,21 +560,26 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     const u32 driver = mounted ? driver_of(row) : kNone;
     // LivingEntity.floatInLiquidWhileRidden: "isVehicle() && is(EntityTypeTags.CAN_FLOAT_WHILE_RIDDEN)" - a horse, a camel.
     const bool floats = mounted && is_vehicle(row) && (gen::riding::kRows[ents_.type[row]].flags & gen::riding::kFloatsRidden);
-    if (rides || floats) {
+    // ...and jumpOutOfFluid: "hasControllingPassenger()", of one that a mob sits on (what a player steers does not travel here).
+    const bool driven = mounted && driver == kNone && is_vehicle(row) && controlling_passenger(row) != kNone;
+    if (rides || floats || driven) {
         if (!mvp->own_physics && !small && !shulker && !camel) own = phys::living_kind(ents_.type[row]);
         if (rides) own.steps = false;
         own.floats_ridden = floats;
+        own.driven = driven;
     }
     // Whether it stalks or sprints, of a class that does (class_hooks.hpp): as its last thought left it, and again behind this
     // one's.
     const auto goes = hooks_of(ents_.type[row]).goes;
     if (UNLIKELY(goes != nullptr)) {
-        if (!mvp->own_physics && !small && !shulker && !camel && !rides && !floats) own = phys::living_kind(ents_.type[row]);
+        if (!mvp->own_physics && !small && !shulker && !camel && !rides && !floats && !driven)
+            own = phys::living_kind(ents_.type[row]);
         goes(*this, row, own);
     }
-    const phys::Kind& kind = UNLIKELY(mvp->own_physics || small || shulker || camel || rides || floats || goes != nullptr)
-                                 ? own
-                                 : phys::living_kind(ents_.type[row]);
+    const phys::Kind& kind =
+        UNLIKELY(mvp->own_physics || small || shulker || camel || rides || floats || driven || goes != nullptr)
+            ? own
+            : phys::living_kind(ents_.type[row]);
     const bool first_tick = mvp->body.first_tick;
     moving_effects(slot, mvp->body);
     const gp::Flight& flight = gp::kFlight[ents_.type[row]];
@@ -641,7 +644,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
             w.known = players_[driver].known;
         }
-        phys::living_stay(w, kind, m, mvp->body);
+        phys::living_stay(w, kind, m, mvp->body, false);  // (its fall its client counts: on_move_vehicle)
     };
     if (mind) {
         // Nobody asks it what it wants: it is idle for that, and what of it has to come to its end goes on.
@@ -681,6 +684,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             ents_.set_shared_flag(row, entity::shared_flag::kSwimming, mvp->body.swimming);
         }
         if (LIKELY(fate == phys::Fate::kStays) && UNLIKELY(driver != kNone)) {
+            mind->bits &= static_cast<u8>(~ai::kLookHeld);  // (Mob.tick's end, of one whose look is nobody's to hold: think)
             if (thinks) ambient_sound(row, *mind);
             steered();
         } else if (LIKELY(fate == phys::Fate::kStays)) {

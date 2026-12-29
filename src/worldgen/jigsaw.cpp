@@ -17,6 +17,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -36,6 +37,7 @@ namespace worldgen {
 namespace {
 
 namespace jg = proto::gen::worldgen::jigsaw;
+namespace wg = proto::gen::worldgen;
 using jg::ElementType;
 
 // Piece::own of a PoolElementStructurePiece: its element (jg::kElements), how it is turned, where it
@@ -187,6 +189,30 @@ struct Placer {
     i32 ground_at(const Pos& at) {
         steps += kStepsAColumn;
         return base_height(ctx, at.x, at.z, proto::gen::worldgen::kWorldSurfaceWg);
+    }
+
+    // CornerConstraint.test: whether the box of a piece lies where its element has it. (SamplerContext.EMPTY_UNCACHED.)
+    std::optional<Sampler> uncached = std::nullopt;
+    bool corners_suit(u32 element, const Box& box) {
+        const jg::Element& its = jg::kElements[element];
+        if (LIKELY(its.check_count == 0)) return true;
+        if (!uncached) uncached.emplace(ctx.world.noises(), false);
+        for (u32 i = its.checks; i < its.checks + its.check_count; ++i) {
+            const jg::CornerCheck& check = jg::kCornerChecks[i];
+            const wg::CornerNode& asked = wg::kCornerNodes[ctx.world.preset().corner_nodes + check.function];
+            const Box wide = box.inflated(check.padding);
+            u32 suit = 0;
+            for (u32 corner = 0; corner < 8; ++corner) {
+                const bool top = corner & 4;
+                if (check.corners != jg::Corners::kAll && top != (check.corners == jg::Corners::kTop)) continue;
+                steps += asked.cost;
+                const double density = static_cast<double>(uncached->value(
+                    asked.node, corner & 1 ? wide.x1 : wide.x0, top ? wide.y1 : wide.y0, corner & 2 ? wide.z1 : wide.z0));
+                suit += density >= check.least && density <= check.most;
+            }
+            if (suit < check.fewest || suit > check.most_corners) return false;
+        }
+        return true;
     }
 
     // PoolAliasLookup: the names that stand for another pool in this start - a word, the pool's row.
@@ -352,7 +378,7 @@ struct Placer {
                             target_box.y1 = std::max(target_box.y1, target_box.y0 + new_size);
                         }
                         steps += rooms[room].taken.size();
-                        if (!rooms[room].has(target_box)) continue;
+                        if (!rooms[room].has(target_box) || !corners_suit(target_element, target_box)) continue;
                         rooms[room].taken.push_back(target_box);
                         const i32 target_ground_delta =
                             target_rigid ? source_ground_delta - delta_y : 1;  // (getGroundLevelDelta)
@@ -427,7 +453,7 @@ bool add_pieces(StartContext& ctx, StartRandom& random, const jg::Structure& j, 
     if ((j.pad_bottom | j.pad_top) != 0 && (center.box.y0 < world_bottom + j.pad_bottom || center.box.y1 > world_top - j.pad_top))
         return false;
     const i32 center_y = bottom_y + local.y;
-    if (!valid_biome(ctx, biomes, center_x, center_y, center_z)) return false;
+    if (!valid_biome(ctx, biomes, center_x, center_y, center_z) || !placer.corners_suit(element, center.box)) return false;
     if (ctx.point_only) return true;
 
     // The pieces: the start, and - if anything may be set against it - whatever its jigsaws lead to,
@@ -465,7 +491,7 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
     const i32 height = UNLIKELY(j.height != 0)       ? drawn(ft::kHeights[j.height - 1u], random, counted_from(ctx))
                        : j.start_low == j.start_high ? j.start_low
                                                      : random.next_int(j.start_high - j.start_low + 1) + j.start_low;
-    Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}, 0, {}};
+    Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}, 0, {}, {}};
     const bool named = j.start_jigsaw != 0xFFFF;
     const std::string_view start_name = named ? Placer::tpl_name(j.start_jigsaw) : std::string_view();
     if (!add_pieces(ctx, random, j, named ? &start_name : nullptr, ctx.placements.biomes(structure),
@@ -584,7 +610,7 @@ bool jigsaw_parts(const PlaceWorld& in, u32 pool, std::string_view target, i32 m
     ask.waterlog = true;
     StartRandom random{LegacyRandom(0)};
     random.set_large_feature_seed(in.world.seed(), ctx.cx, ctx.cz);  // Structure.GenerationContext.makeRandom
-    Placer placer{ctx, random, ask, {}, {}, {}, {}, {}, {}, 0, {}};
+    Placer placer{ctx, random, ask, {}, {}, {}, {}, {}, {}, 0, {}, {}};
     if (!add_pieces(ctx, random, ask, &target, {}, at, placer)) return false;  // "Optional.of(target)"
     if (max_depth <= 0) return true;  // "pieces.add(centerPiece); if (maxDepth > 0) { ... }": not even the first is built
     for (const Made& made : placer.pieces) out.push_back({made.element, made.at, made.rotation, made.box});

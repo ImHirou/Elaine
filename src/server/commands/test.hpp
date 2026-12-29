@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// `/test`: TestCommand, TestFinder (net.minecraft.gametest.framework of the 26.3 jar). What runs the tests it finds is
+// `/test`: TestCommand, TestFinder (net.minecraft.gametest.framework of the 26.4 jar). What runs the tests it finds is
 // server/tests/runner.hpp. docs/conventions/game-tests.md.
 //
 // A line is carried out in the game of its source's level, where every test instance block it looks for by a place is; `locate`
@@ -31,7 +31,7 @@ struct Game::Testing {
     static i32 pos(cmd::Invocation& in);
     static i32 create(cmd::Invocation& in);
 
-    static std::vector<const TestInstance*> selected(const cmd::Invocation& in);
+    static bool selected(cmd::Invocation& in, std::vector<const TestInstance*>& out);  // those of `tests`
     static bool with_structure(cmd::Invocation& in, const std::vector<const TestInstance*>& tests, i64 times, usize most,
                                std::vector<const TestInstance*>& out);
     static bool dimension_of(cmd::Invocation& in, const TestInstance& test, u32& out);

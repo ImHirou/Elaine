@@ -1,37 +1,41 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What the terrain's stone becomes: net.minecraft.world.level.levelgen.material of the 26.3 jar -
-// MaterialSystem.buildSurface, the material rules and their conditions.
+// What the ground of a chunk becomes: net.minecraft.world.level.levelgen.ChunkTerrainBuilder of the
+// 26.4 jar, its SurfaceExtensions, and levelgen.material - the material rules and their conditions.
 //
-// After the density and the aquifers a chunk is stone, water, lava and air. This step goes down
-// every column and asks the world's material rule about each block of stone: bedrock at the
+// After the density and the aquifers a chunk is ground, water, lava and air. Every column is gone down
+// once more, and the world's material rule is asked about each block of ground: bedrock at the
 // bottom, an ore vein, the surface of the column's biome - grass over dirt, sand over sandstone,
 // snow, the bands of the badlands - and deepslate below; in the nether soul sand, gravel, basalt
 // and a roof of bedrock; in the end nothing but end stone. The rule is data (generated:
-// kMaterialRules, kMaterialConditions); what its parts mean is here.
+// kMaterialRules, kMaterialConditions); what its parts mean is here. A block that the rule gives
+// nothing for is air: that all of it is stone at least is the rule's to say.
 //
-// Two things are added to the terrain itself on the way, by biome: the pillars of the eroded
-// badlands and the icebergs of the frozen oceans.
+// What was carved (carver.hpp) is given to the aquifer on the way, which makes it air, water or lava -
+// or leaves it; and where the first of the ground was carved, the dirt under it becomes what the rule
+// says the first of the ground is.
 //
-// The order is vanilla's - columns x first, then z; in a column from the top - because the
-// surface's slope is read off a heightmap the columns before have changed, and because an ore
-// vein and the level the surface is built down to ask the chunk's context, whose caches answer by
-// what they were asked before.
+// Two things are added by biome: pillars to the ground of the eroded badlands before the rule is asked,
+// and icebergs to the frozen oceans once a column is done.
+//
+// The order is vanilla's - columns x first, then z; in a column from the top - where it matters: to what
+// a density function comes to that hangs on what was asked before (the plain way), and to the order in
+// which the fluids of a chunk are let flow (BlockMarks).
 #pragma once
 
+#include "worldgen/carver.hpp"
 #include "worldgen/climate.hpp"
 #include "worldgen/terrain.hpp"
 
 namespace worldgen {
 
-// MaterialSystem.buildSurface
-void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& biomes, Terrain& terrain);
-// The same as vanilla does it, every block of every column asked the rule whole: what the other is held to (WorldgenWays).
-void build_surface_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& biomes, Terrain& terrain);
-
-// MaterialSystem.topMaterial: what the rule makes of one block as the top of its column - the
-// grass a carver puts back on the dirt it lays bare. False: nothing.
-bool top_material(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const Terrain& terrain, i32 x, i32 y, i32 z,
-                  bool under_fluid, u16& out);
+// NoiseChunk and ChunkTerrainBuilder.fillChunk: the terrain of a chunk that has been begun (Terrain::begin), whole and finished.
+// `biomes`: the cells its blocks' biomes are found by. `mask`: what is carved out of it, or null.
+void build_terrain(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& biomes, const CarvingMask* mask,
+                   Terrain& terrain);
+// The same as vanilla does it, column by column, every block of the ground asked the rule whole: what the other is held to
+// (WorldgenWays), and how a world is made that is not made the quick ways.
+void build_terrain_by_blocks(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& biomes, const CarvingMask* mask,
+                             Terrain& terrain);
 
 // Biome.BIOME_INFO_NOISE - the same in every world: what the count of some features goes by.
 float biome_info_noise(double x, double z);

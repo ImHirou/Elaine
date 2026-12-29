@@ -425,33 +425,17 @@ void Game::fill_loot(std::string_view name, i64 seed, const loot::Params& given,
     if (kept_sequence) kept_sequence->lo = run.sequence.lo, kept_sequence->hi = run.sequence.hi;
 }
 
-// LevelReader.getBiome(pos): BiomeManager.getBiome - the cell the block is nearest to, by the
-// world's seed as clients know it - of the chunk that cell is in. (Of a chunk that is not here the generator
-// answers, as in vanilla (getUncachedNoiseBiome) - but beside one that is: there the block's own does, with the cell brought into
-// it.)
-u16 Game::biome_at(i32 x, i32 y, i32 z) const { return biome_of_cell(worldgen::zoom_cell(zoom_seed_, x, y, z), x, z); }
-
-// BiomeManager.getNoiseBiomeAtPosition: the cell of four blocks the block is in, as it is - what an
-// environment attribute that is not blended between biomes asks (EnvironmentAttributeSystem).
-u16 Game::noise_biome_at(i32 x, i32 y, i32 z) const { return biome_of_cell({x >> 2, y >> 2, z >> 2}, x, z); }
-
-// The biome of a cell, for a block at (x, z).
-u16 Game::biome_of_cell(worldgen::QuartCell cell, i32 x, i32 z) const {
-    const world::Chunk* chunk = world_.find(cell.x >> 2, cell.z >> 2);
-    if (!chunk) {
-        chunk = world_.find(x >> 4, z >> 4);
-        if (!chunk) return noise_generator_ ? noise_generator_->biome(cell.x, cell.y, cell.z) : own_biome();
-        cell.x = std::clamp(cell.x, (x >> 4) * 4, (x >> 4) * 4 + 3), cell.z = std::clamp(cell.z, (z >> 4) * 4, (z >> 4) * 4 + 3);
+// LevelReader.getBiome: the block's own, its height brought into the chunk's (ChunkAccess.getBiome). Of a chunk that is not here
+// the generator answers (getUncachedBiome: BiomeManager.getBiome over its cells).
+u16 Game::biome_at(i32 x, i32 y, i32 z) const {
+    const world::Chunk* const chunk = world_.find(x >> 4, z >> 4);
+    if (UNLIKELY(!chunk)) {
+        if (!noise_generator_) return own_biome();
+        const worldgen::QuartCell cell = worldgen::zoom_cell(zoom_seed_, x, y, z);
+        return noise_generator_->biome(cell.x, cell.y, cell.z);
     }
-    // ChunkAccess.getNoiseBiome: the cell's height brought into the chunk's
-    const i32 lowest = world_.min_y() >> 2, highest = lowest + static_cast<i32>(world_.sections()) * 4 - 1;
-    const i32 qy = std::clamp(cell.y, lowest, highest);
-    const u32 section = static_cast<u32>((qy - lowest) >> 2);
-    if (chunk->biomes && chunk->biomes[section].count != 0) {
-        const world::BiomeSection& b = chunk->biomes[section];
-        return b.palette[b.index[(qy & 3) << 4 | (cell.z & 3) << 2 | (cell.x & 3)]];
-    }
-    return chunk->biome_of(section);
+    const u32 up = static_cast<u32>(std::clamp(y, world_.min_y(), world_.max_y()) - world_.min_y());
+    return chunk->biome_at(up >> 4, (up & 15) << 8 | (static_cast<u32>(z) & 15) << 4 | (static_cast<u32>(x) & 15));
 }
 
 // Containers.dropContents: every stack falls out in pieces of 10 to 30, all pieces of a stack
@@ -520,9 +504,9 @@ BlockState Game::copper_chest_at(const world::BlockInfo& block, u32 facing, Bloc
 BlockState Game::chest_for_placement(u32 pi, const world::BlockInfo& block, BlockPos at, u32 face) const {
     // Waterlogged when it replaces a water source. (There is no water yet; the rule is the block's.)
     const BlockState replaced = world_.block(at.x, at.y, at.z);
-    ChestState c{world::opposite(horizontal_direction(ents_.yaw[pi])), kSingle,
+    ChestState c{world::opposite(placer_looks(pi)), kSingle,
                  world::state::fluid_legacy_of(replaced) == gen::block::kWater && replaced != world::kAir};
-    const bool sneaking = players_[pi].shift;  // BlockPlaceContext.isSecondaryUseActive
+    const bool sneaking = placer_sneaks(pi);  // BlockPlaceContext.isSecondaryUseActive
     const bool horizontal_face = face >= world::kNorth;
     if (horizontal_face && sneaking) {
         const u32 facing = partner_facing(world_, block, at, world::opposite(face));
@@ -593,11 +577,14 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 return Used::kPass;
             }
             set_block(pos, world::kAir);
-            // The flint and steel wears by one, the charge is used up.
-            if (held.item() == gen::item::kFlintAndSteel)
+            // The flint and steel wears by one, the charge is used up; either is heard.
+            if (held.item() == gen::item::kFlintAndSteel) {
+                lighter_sound(pos, false, cb::Sound::kSourcePlayers);
                 hurt_and_break(pi, hand, 1);
-            else
+            } else {
+                lighter_sound(pos, true, cb::Sound::kSourceBlocks);
                 consume(pi, hand);
+            }
             award_stat(pi, stat::used(held.item()));
             return Used::kSuccess;
         case block_kind::kBerryBush:
@@ -896,8 +883,19 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 if (second != kNone) chest_opened(second, pi);
             }
             p.open_counted = true;
-            open_menu(pi, Menu::Kind::kChest, second == kNone ? gen::menu::kGeneric9x3 : gen::menu::kGeneric9x6, title,
-                      second == kNone ? 3 : 6);
+            // ChestBlockEntity.createMenu: "level.getBlockEntity(worldPosition.below()) instanceof JukeboxBlockEntity" - of a
+            // chest by itself, whatever a jukebox takes discs from.
+            u32 below = kNone;
+            if (second == kNone && world::block_info_of(state_for_client({pos.x, pos.y - 1, pos.z})).kind == block_kind::kJukebox)
+                if (const world::BlockEntityRef* its = block_entity_at({pos.x, pos.y - 1, pos.z});
+                    its && !(its->data & kOpaqueBlockEntity))
+                    below = its->data;
+            open_menu(pi, Menu::Kind::kChest,
+                      below != kNone    ? gen::menu::kJukebox
+                      : second == kNone ? gen::menu::kGeneric9x3
+                                        : gen::menu::kGeneric9x6,
+                      title, second == kNone ? 3 : 6);
+            if (below != kNone) p.menu.over_jukebox(), p.open_jukebox = below;
             p.open_pos = pos;
             p.open_data[0] = first;
             p.open_data[1] = second;
@@ -1279,6 +1277,13 @@ Containers Game::containers(const Player& p) {
         c.chest[0] = chests_[p.open_data[0]].items;
         if (p.menu.crafter()) c.crafter = &chests_[p.open_data[0]];
         if (p.open_data[1] != kNone) c.chest[1] = chests_[p.open_data[1]].items;
+        if (UNLIKELY(p.menu.jukebox())) {
+            // (The jukebox may have gone from under the chest: its client is left with the last it was told, as vanilla's menu
+            // holds on to a block entity that is no more.)
+            const world::BlockEntityRef* its = world_.block_entity(p.open_pos.x, p.open_pos.y - 1, p.open_pos.z);
+            if (its && its->data == p.open_jukebox && chests_[p.open_jukebox].ticker == Chest::kJukeboxTicker)
+                c.numbers = chests_[p.open_jukebox].num + Chest::kPlaylist;
+        }
     } else if (p.menu.kind() == Menu::Kind::kFurnace) {
         c.furnace = &furnaces_[p.open_data[0]];
     } else if (p.menu.kind() == Menu::Kind::kBrewing || p.menu.kind() == Menu::Kind::kLectern) {
@@ -1305,7 +1310,7 @@ void Game::open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8>
     p.container_counter = p.container_counter % 100 + 1;  // nextContainerCounter
     send(pi, cb::OpenScreen{p.container_counter, menu_type, title});
     p.menu.open(kind, p.container_counter, rows, slots, crafter, shulker);
-    p.open_data[0] = p.open_data[1] = kNone;
+    p.open_data[0] = p.open_data[1] = p.open_jukebox = kNone;
     p.open_ender = false;
     p.open_entity = 0;
     if (kind == Menu::Kind::kCrafting || kind == Menu::Kind::kAnvil || Menu::station(kind)) send_menu(pi);
@@ -1593,6 +1598,7 @@ bool Game::count_loud(Player& p, u32 weight) {
 // ServerLevel.playSeededSound -> PlayerList.broadcast: everyone within the sound's range
 // (SoundEvent.getRange: 16 blocks, more for a volume above 1).
 void Game::play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but) {
+    if (UNLIKELY(sound == gen::kNoSound)) return;  // (an Optional<Holder<SoundEvent>> that is empty: a block's, an instrument's)
     sound_to(nullptr, static_cast<u32>(players_.size()), {sound, source, x, y, z, volume, pitch, 0}, but);
 }
 
@@ -1635,6 +1641,7 @@ bool Game::pay_long_name(u32 purse, usize letters, double x, double y, double z,
 // for the moment it is asked in, so this may be called at any time of a loop - of a player's step as its packet is
 // read, `but` that player, as of a mob's in the entities' tick.
 void Game::play_sound_near(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but) {
+    if (UNLIKELY(sound == gen::kNoSound)) return;
     if (UNLIKELY(volume > kNearVolume || sound_reaches_as_it_says(sound)))
         return play_sound(sound, source, x, y, z, volume, pitch, but);
     const std::span<const u32> near = players_near(chunk_of(x), chunk_of(z)).players;

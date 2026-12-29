@@ -42,6 +42,8 @@ class names containing `$` (`'…ClientboundPlayerInfoUpdatePacket$Action'`).
 | `optional(codec)`, `readNullable/writeNullable`, `readOptional` | bool, then the value if true |
 | `STRING_UTF8`, `stringUtf8(n)`, `readUtf(n)`, `Identifier.STREAM_CODEC`, `ResourceKey.streamCodec(...)` | VarInt byte length + UTF-8 |
 | `BYTE_ARRAY`, `byteArray(max)` | VarInt length + bytes |
+| `fixedSizeByteArray(n)` | n bytes and **no** count |
+| `X509_XDH_PUBLIC_KEY`, `X509_RSA_PUBLIC_KEY` | a `byteArray` of 384 / 512 at most: the key's X.509 SubjectPublicKeyInfo; one that `KeyFactory` does not take does not decode ("XDH" is X25519 and X448: the curve is asked later) - `crypto::read_public_key` |
 | `LONG_ARRAY`, `FriendlyByteBuf.writeBitSet` | VarInt count + big-endian longs |
 | `ByteBufCodecs.BIT_SET` (light masks) | VarInt **byte** count + `BitSet.toByteArray()`: little-endian bytes, no trailing zero byte |
 | `writeFixedSizeLongArray` | longs with **no** count (paletted container data) |
@@ -54,8 +56,9 @@ class names containing `$` (`'…ClientboundPlayerInfoUpdatePacket$Action'`).
 | `BlockPos.STREAM_CODEC` | one long: x:26 \| z:26 \| y:12 |
 | `Vec3.STREAM_CODEC` | three doubles |
 | `Vec3.LP_STREAM_CODEC` (`LpVec3`: velocities) | 1 byte `0` for ~zero, else 6 bytes (3 x 15-bit fractions + 2-bit scale) + a VarInt when the scale needs more bits - `proto::put_lp_vec3` |
-| `X.STREAM_CODEC.dispatch(type, codec)` (`PositionPath`) | the type's id (VarInt), then that type's own codec |
-| `VecDelta.write` (entity moves) | no count of its own: the step count is in the packet's "properties" VarInt (`steps << 1 \| onGround`); 0 steps = three shorts, else per step VarInt ticks + three shorts |
+| `X.STREAM_CODEC.dispatch(type, codec)` (`PositionPath`) | the type's id (VarInt), then that type's own codec (a stepped path: its steps, then a bool, `startImmediately` - in a `VecDelta` it stands in front of them) |
+| `ByteBufCodecs.enumCodec(X.class, id)` (26.4), with a strategy | what `idMapper` over `ByIdMap.continuous` was: VarInt, `ZERO` unless it is told another |
+| `VecDelta.write` (entity moves) | no count of its own: the step count is in the packet's "properties" VarInt (`steps << 1 \| onGround`); 0 steps = three shorts, else (26.4) a bool, `startImmediately`, and per step VarInt ticks + three shorts |
 | `ClientboundBundlePacket` | not a packet of its own: `bundle_delimiter`, the sub-packets, `bundle_delimiter` |
 | `writeChunkPos` | one long: `(z << 32) \| (x & 0xFFFFFFFF)` |
 | `ByteBufCodecs.TAG`, `COMPOUND_TAG` (`FriendlyByteBuf.readNbt/writeNbt`) | one network NBT tag: type byte, payload, no name (`NbtIo.readAnyTag`). A lone `TAG_End` is "no tag" and throws here. `TAG` weighs what it reads against 2 MiB (`NbtAccounter.defaultQuota`); the `TRUSTED_` ones do not - `nbt::Doc`, `nbt::Writer` |
@@ -76,7 +79,7 @@ class names containing `$` (`'…ClientboundPlayerInfoUpdatePacket$Action'`).
 | `ParticleTypes.STREAM_CODEC` | VarInt particle type id, then that type's own options - nothing for the simple ones (explosion, poof, smoke) |
 | `WeightedList.streamCodec(c)` | VarInt count, then per entry the value and a VarInt weight |
 | `ClientboundBlockEventPacket` | position, two bytes, and the block as its **block registry** id (not a state id) |
-| `ClientboundCommandsPacket` | VarInt count, then per node: a flags byte (bits 0-1: root / literal / argument; 4 runs; 8 redirects; 16 suggestions; 32 restricted), VarInt array of child indices, the redirect index if any, the name unless root, and for an argument its `command_argument_type` id with that type's properties (numbers: a byte 1 = min, 2 = max, then those; string: VarInt word / phrase / greedy; entity: a byte 1 = single, 2 = players only; resource: the registry's identifier; most: nothing) and the suggestions' identifier if flagged; last the root's index - `cmd::Registry::encode_tree` |
+| `ClientboundCommandsPacket` | VarInt count, then per node: a flags byte (bits 0-1: root / literal / argument; 4 runs; 8 redirects; 16 suggestions; 32 restricted), VarInt array of child indices, the redirect index if any, the name unless root, and for an argument its `command_argument_type` id with what that type says of itself (26.4, `SerializableArgumentTypes`: numbers and times a byte 1 = min, 2 = max, then those; entity: a byte 1 = single, 2 = players only; vec2, vec3: a bool, whether whole numbers are centred; score_holder: a bool, multiple; resource, resource_or_tag, resource_selector: the registry's identifier; loot_table, loot_predicate, loot_modifier, slot_source, context_*_provider: a `context_key_set` id; pattern: the pattern, an optional component; most: nothing) and, if flagged, its `command_suggestion_type` id (`literal`: a list of strings behind it); last the root's index - `cmd::Registry::encode_tree` |
 | `SoundEvent.STREAM_CODEC` (a `Holder`) | VarInt registry id + 1; or `0`, then the event inline: its identifier and an optional (bool-prefixed) float range - what `/playsound` sends for any name |
 | `ClientboundStopSoundPacket` | a byte: bit 0 a source (VarInt enum) follows, bit 1 a sound (identifier) follows |
 | `ClientboundPlayerChatPacket` | VarInt global index (the server's count per recipient, from 0), sender UUID, VarInt index, optional 256-byte signature (no length), `SignedMessageBody.Packed` (content of 256 chars, long ms, long salt, VarInt count of at most 20 packed signatures: VarInt id + 1, or 0 and the 256 bytes), optional component, `FilterMask` (VarInt type; 2 is followed by a `BIT_SET`), `ChatType.Bound` (holder: registry id + 1; the name; an optional target name) - `proto::cb::PlayerChatTail` |
@@ -88,7 +91,7 @@ class names containing `$` (`'…ClientboundPlayerInfoUpdatePacket$Action'`).
 | `ClientboundUpdateAttributesPacket` | VarInt entity, VarInt count (at most 128) x (`AttributeSnapshot`: the attribute's id in `minecraft:attribute` as a VarInt, double base, VarInt n x (identifier, double amount, VarInt operation id)) - the base and *all* modifiers of each attribute named; the client replaces what it had, and throws for an entity that is not alive - `proto::cb::UpdateAttributes` |
 | `ServerboundChatCommandSignedPacket` | command, long timestamp, long salt, up to 8 x (argument name of 16 chars, 256-byte signature), then `LastSeenMessages.Update`: VarInt offset, 20 bits as 3 bytes, a checksum byte |
 
-All rows above were read from the 26.3 jar. If you meet a codec that is not in the table, read its
+All rows above were read from the 26.3 jar, and held against 26.4's. If you meet a codec that is not in the table, read its
 implementation (`mcgen.py find 'codec/ByteBufCodecs'`, then `javap --full` the anonymous class) and add a row.
 
 ## Codecs over NBT
@@ -142,7 +145,7 @@ older than that is worth a look at the text of today.
   `ClientConfigurationPacketListenerImpl`, `RegistryDataCollector`. This is the real spec for clientbound packets:
   a field the client ignores is free, a missing packet the client waits for is a hang.
 - **Registry contents and tags**: inside the server jar under `data/minecraft/…`
-  (`unzip -l .cache/mc/26.3/server-inner.jar | grep data/minecraft/tags/block/`).
+  (`unzip -l .cache/mc/26.4/server-inner.jar | grep data/minecraft/tags/block/`).
 - **Constants / enum ordinals**: `javap --full <Enum> --method 'static \{\}'` shows `ldc "NAME"` with the ordinal
   and constructor arguments after it.
 - **What a block does, and in which order**: the hooks are methods of `net.minecraft.world.level.block.<Class>`

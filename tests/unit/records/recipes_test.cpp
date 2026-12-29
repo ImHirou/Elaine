@@ -135,7 +135,7 @@ void expect_shown(std::string_view name, const Bytes& display, u8 category, std:
 // ---------------------------------------------------------------------------- the tables
 
 TEST(Recipes, HaveANumberByTheirIdAndByTheRowThatMakesThem) {
-    ASSERT_EQ(server::recipe_count(), 2042u);  // the files of data/minecraft/recipe
+    ASSERT_EQ(server::recipe_count(), 2107u);  // the files of data/minecraft/recipe
     for (u32 n = 0; n < server::recipe_count(); ++n) {
         const auto number = static_cast<RecipeNumber>(n);
         ASSERT_EQ(server::find_recipe(server::recipe_id(number)), number);
@@ -747,18 +747,22 @@ TEST(RecipeBook, KeepsWhatItKnowsAndHowItWasLeft) {
 }
 
 // Until 2026-12-27: the version (1), the settings, how many recipes the jar has (2042), then a bit for each that is known, and
-// for each that is highlighted - 32 words each, the highest byte of a word first.
+// for each that is highlighted - 32 words each, the highest byte of a word first. Only 26.3 wrote it: which is which goes by its
+// jar.
 TEST(RecipeBook, ReadsTheOldFormOnce) {
     Bytes old{1, 0b01, 0x07, 0xFA};
     old.resize(4 + 2 * 32 * 8);
     const auto put = [&](u32 set, u32 n) { old[4 + set * 256 + n / 64 * 8 + 7 - n % 64 / 8] |= static_cast<u8>(1 << n % 8); };
-    for (const u32 n : {0u, 64u, 2041u}) put(0, n);
+    for (const u32 n : {0u, 64u, 140u, 1000u, 2041u}) put(0, n);
     put(1, 64);
     RecipeBook book;
     ASSERT_TRUE(book.load(old));
-    std::vector<u32> known;
-    book.each_known([&](RecipeNumber n) { known.push_back(n); });
-    EXPECT_EQ(known, (std::vector<u32>{0, 64, 2041}));
+    std::vector<std::string_view> known;
+    book.each_known([&](RecipeNumber n) { known.push_back(server::recipe_id(n)); });
+    EXPECT_EQ(known,
+              (std::vector<std::string_view>{"minecraft:acacia_boat", "minecraft:birch_stairs",
+                                             "minecraft:brewing/lingering_potion_awkward_magma_cream",
+                                             "minecraft:gray_dye_from_closed_eyeblossom", "minecraft:yellow_wool_stairs"}));
     EXPECT_TRUE(!book.highlighted(0) && book.highlighted(64) && book.settings() == 0b01);
     base::ByteBuf out;
     book.save(out);

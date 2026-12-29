@@ -12,7 +12,7 @@ GOALS = {
     # (mob, speedModifierWhenCharging, speedModifierWhenRepositioning, approachDistance, targetInRangeRadius)
     "SpearUseGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
                      "fields": {"charging": "speed", "repositioning": "speed2", "approach": "f0", "in_range": "f1"},
-                     "digest": {"SpearUseGoal": "2822abea62c3", "SpearUseGoal$SpearUseState": "cf4d980a603c"}},
+                     "digest": {"SpearUseGoal": "7a7fb6fe6397", "SpearUseGoal$SpearUseState": "cf4d980a603c"}},
 }
 
 BEHAVIORS = {

@@ -195,7 +195,8 @@ NOINLINE u16 shape_by_rule(Level& level, u16 of, i32 x, i32 y, i32 z, u32 direct
             const bool hangs = shapes::flag(state, info, props::lantern::kHangingStride);
             return direction == (hangs ? u32{world::kUp} : u32{world::kDown}) && !stays() ? kAir : of;
         }
-        case block_kind::kAmethystCluster:  // AmethystClusterBlock: the same
+        case block_kind::kAmethystCluster:  // AbstractCrystalClusterBlock: the same
+        case block_kind::kIceCrystal:
             water();
             return towards == world::stay::kFacingOfSix[(state - info.first_state) / props::amethyst_cluster::kFacingStride] &&
                            !stays()
@@ -331,7 +332,17 @@ NOINLINE u16 shape_by_rule(Level& level, u16 of, i32 x, i32 y, i32 z, u32 direct
         // ---- fire, portals, bells, notes, repeaters
         case block_kind::kFire: return stays() ? fire_here(level, state, x, y, z) : kAir;      // FireBlock
         case block_kind::kSoulFire: return stays() ? static_cast<u16>(blk::kSoulFire) : kAir;  // SoulFireBlock
-        case block_kind::kNoteBlock:                                                           // NoteBlock
+        case block_kind::kJukebox: {  // JukeboxBlock.withUpdatedPlaylistMode: under a chest that is no half of a pair it plays
+                                      // what lies there
+            namespace jukebox = props::jukebox;
+            const auto over = static_cast<BlockState>(level.block(x, y + 1, z));
+            const BlockInfo& its = world::block_info_of(over);
+            const bool plays = world::is(over, world::tag::block::kJukeboxContainers) && its.kind == block_kind::kChest &&
+                               chest_type(over - its.first_state) == kSingle;
+            const u32 mode = (state - info.first_state) / jukebox::kPlaylistModeStride % 2;  // true, false
+            return static_cast<u16>(state + (plays ? 0 : 1) * jukebox::kPlaylistModeStride - mode * jukebox::kPlaylistModeStride);
+        }
+        case block_kind::kNoteBlock:  // NoteBlock
             return direction < world::kNorth ? with_instrument(level, state, x, y, z) : of;
         case block_kind::kNetherPortal: {
             PortalLevel<Level> there{level};

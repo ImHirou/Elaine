@@ -417,7 +417,8 @@ struct Dripstone {
         return true;
     }
     // growSpeleothem, buildBaseToTipColumn: a base, a middle as long as it takes, a frustum and a tip.
-    void grow(Pos start, u32 tip_direction, i32 height, bool merged_tip) const {
+    // `attached`: what stands on the base is told so (BaseBlockTransformer.SET_ATTACHED), if it is a block that can be.
+    void grow(Pos start, u32 tip_direction, i32 height, bool merged_tip, bool attached = false) const {
         if (!is_base(at(moved(start, world::opposite(tip_direction))))) return;
         Pos p = start;
         enum : u32 { kTipMerge, kTip, kFrustum, kMiddle, kBase };
@@ -425,6 +426,7 @@ struct Dripstone {
             u16 state = prop::with(prop::with(pointed_block, Prop::kVerticalDirection, tip_direction == world::kUp ? 0 : 1),
                                    Prop::kThickness, thickness);
             state = prop::with_flag(state, Prop::kWaterlogged, in_state_set(ft::kSetHoldsWater, at(p)));
+            if (attached && p == start) state = prop::with_flag(state, Prop::kAttached, true);
             region.set_block(p.x, p.y, p.z, state, 2);
             p = moved(p, tip_direction);
         };
@@ -503,6 +505,14 @@ bool Decorator::place_speleothem_cluster(const ft::SpeleothemCluster& c, Feature
             p.y += step;
         }
     };
+    // canPlaceAt, getAvailableSpeleothemHeight: it grows as far as there is room for it.
+    const bool both = c.placement == ft::SpeleothemPlacement::kFloorAndCeiling;
+    const auto may_grow_into = [&](u16 state) { return c.in_water ? is_empty_or_water(state) : world::is_air(state); };
+    const auto available = [&](Pos p, i32 step, i32 wanted) {
+        i32 there = 0;
+        for (; there < wanted && may_grow_into(at(p.x, p.y, p.z)); ++there) p.y += step;
+        return there;
+    };
     const auto beside_water_ok = [&](i32 x, i32 y, i32 z) {
         const u16 state = at(x, y, z);
         return in_state_set(ft::kSetBaseStoneOverworld, state) || in_state_set(ft::kSetHoldsWater, state);
@@ -515,9 +525,15 @@ bool Decorator::place_speleothem_cluster(const ft::SpeleothemCluster& c, Feature
                                                 c.chance_at_max_distance_from_center, 1.0f));
             // placeColumn
             const Pos p{origin.x + dx, origin.y, origin.z + dz};
-            Column column = scan_column(region, p, c.floor_to_ceiling_search_range, is_empty_or_water,
+            Column column = scan_column(region, p, c.floor_to_ceiling_search_range, may_grow_into,
                                         [](u16 state) { return !is_empty_or_water(state); });
-            if (!column.found || (!column.has_ceiling && !column.has_floor)) continue;
+            if (!column.found) continue;
+            // getMaxHeightForThisColumn: where only one end is grown from, the other still is where the room ends. Then
+            // filterPlacementColumn: only the end that is grown from is there.
+            const i32 room = !both && column.range() ? std::min(cluster_height, column.height()) : cluster_height;
+            column.has_floor &= c.placement != ft::SpeleothemPlacement::kCeilingOnly;
+            column.has_ceiling &= c.placement != ft::SpeleothemPlacement::kFloorOnly;
+            if (!column.has_ceiling && !column.has_floor) continue;
             // (`ceiling` and `floor` are where the search ended, whether something was there or not.)
             if (!region.pay(2 * (column.ceiling - column.floor))) return true;
             const bool has_ceiling = column.has_ceiling;
@@ -545,7 +561,7 @@ bool Decorator::place_speleothem_cluster(const ft::SpeleothemCluster& c, Feature
             if (has_ceiling && want_stalactite && !is_block(at(p.x, ceiling, p.z), blk::kLava)) {
                 const i32 thickness = sample(ft::kInts[c.layer_thickness], random);
                 replace_with_base({p.x, ceiling, p.z}, thickness, 1);
-                stalactite = height_of(dx, dz, has_floor ? std::min(cluster_height, ceiling - floor) : cluster_height);
+                stalactite = height_of(dx, dz, both && has_floor ? std::min(cluster_height, ceiling - floor) : room);
             }
             const bool want_stalagmite = random.next_double() < chance;
             i32 stalagmite = 0;
@@ -557,7 +573,7 @@ bool Decorator::place_speleothem_cluster(const ft::SpeleothemCluster& c, Feature
                                                                 c.max_stalagmite_stalactite_height_diff);
                     stalagmite = std::max(0, stalactite + differ);
                 } else {
-                    stalagmite = height_of(dx, dz, cluster_height);
+                    stalagmite = height_of(dx, dz, room);
                 }
             }
             if (has_ceiling && has_floor && ceiling - stalactite <= floor + stalagmite) {
@@ -568,10 +584,12 @@ bool Decorator::place_speleothem_cluster(const ft::SpeleothemCluster& c, Feature
                 stalactite = ceiling - bottom;
                 stalagmite = bottom - 1 - floor;
             }
+            if (has_ceiling) stalactite = available({p.x, ceiling - 1, p.z}, -1, stalactite);
+            if (has_floor) stalagmite = available({p.x, floor + 1, p.z}, 1, stalagmite);
             const bool merge = random.next_boolean() && stalactite > 0 && stalagmite > 0 && has_ceiling && has_floor &&
                                stalactite + stalagmite == ceiling - floor - 1;
-            if (has_ceiling) drip.grow({p.x, ceiling - 1, p.z}, world::kDown, stalactite, merge);
-            if (has_floor) drip.grow({p.x, floor + 1, p.z}, world::kUp, stalagmite, merge);
+            if (has_ceiling) drip.grow({p.x, ceiling - 1, p.z}, world::kDown, stalactite, merge, c.attached_base);
+            if (has_floor) drip.grow({p.x, floor + 1, p.z}, world::kUp, stalagmite, merge, c.attached_base);
         }
     return true;
 }
@@ -593,8 +611,8 @@ double speleothem_height_by(double xz_from_center, double radius, double scale, 
 
 }  // namespace
 
-// LargeDripstone.getHeightAtRadius: (int) SpeleothemUtils.getSpeleothemHeight - how many blocks
-// tall a dripstone is so far from its middle. Vanilla's height is made of Math.pow and Math.log,
+// LargeSpeleothem.getHeightAtRadius: (int) SpeleothemUtils.getSpeleothemHeight - how many blocks
+// tall a speleothem is so far from its middle. Vanilla's height is made of Math.pow and Math.log,
 // and what counts of it is the whole number below it: so the C library's functions do for all
 // but the heights that lie within a millionth of a whole number - a thousand million times what
 // any two logarithms differ by - and there the answer is made of our own (jmath.hpp), which no
@@ -611,7 +629,7 @@ i32 speleothem_height(double xz_from_center, double radius, double scale, double
 
 namespace {
 
-// LargeDripstoneFeature.WindOffsetter: a dripstone leans, the further from where it began the more.
+// LargeSpeleothemFeature.WindOffsetter: a speleothem leans, the further from where it began the more.
 struct Wind {
     bool blows = false;
     i32 origin_y = 0, max_offset = 0;
@@ -625,8 +643,8 @@ struct Wind {
     }
 };
 
-// LargeDripstoneFeature.LargeDripstone
-struct LargeDripstone {
+// LargeSpeleothemFeature.LargeSpeleothem
+struct LargeSpeleothem {
     Pos root;
     bool pointing_up;
     i32 radius;
@@ -661,7 +679,7 @@ struct LargeDripstone {
         }
         return false;
     }
-    void place_blocks(Region& region, FeatureRandom& random, const Wind& wind) const {
+    void place_blocks(Region& region, FeatureRandom& random, const Wind& wind, u16 base_block) const {
         for (i32 dx = -radius; dx <= radius; ++dx)
             for (i32 dz = -radius; dz <= radius; ++dz) {
                 const float current =
@@ -680,7 +698,7 @@ struct LargeDripstone {
                     const u16 state = region.block(to.x, to.y, to.z);
                     if (is_empty_or_water_or_lava(state)) {
                         out_of_stone = true;
-                        region.set_block(to.x, to.y, to.z, static_cast<u16>(blk::kDripstoneBlock), 2);
+                        region.set_block(to.x, to.y, to.z, base_block, 2);
                     } else if (out_of_stone && in_state_set(ft::kSetBaseStoneOverworld, state)) {
                         break;
                     }
@@ -692,12 +710,12 @@ struct LargeDripstone {
 
 }  // namespace
 
-bool Decorator::place_large_dripstone(const ft::LargeDripstone& d, FeatureRandom& random, Pos origin) {
+bool Decorator::place_large_speleothem(const ft::LargeSpeleothem& d, FeatureRandom& random, Pos origin) {
     Region& region = region_;
     if (!is_empty_or_water(region.block(origin.x, origin.y, origin.z))) return false;
     region.charge(100 + 2 * d.floor_to_ceiling_search_range);
     const Column column = scan_column(region, origin, d.floor_to_ceiling_search_range, is_empty_or_water, [&](u16 state) {
-        return is_block(state, blk::kDripstoneBlock) || in_state_set(d.replaceable, state) ||
+        return is_block(state, d.base_block) || in_state_set(d.replaceable, state) ||
                is_block(state, blk::kLava);  // isBaseOrLava
     });
     if (!column.found || !column.range()) return false;
@@ -708,12 +726,12 @@ bool Decorator::place_large_dripstone(const ft::LargeDripstone& d, FeatureRandom
     const auto make = [&](i32 y, bool pointing_up, const ft::Float& bluntness) {
         const double blunt = static_cast<double>(sample(bluntness, random));
         const double scale = static_cast<double>(sample(ft::kFloats[d.height_scale], random));
-        return LargeDripstone{{origin.x, y, origin.z}, pointing_up, radius, blunt, scale};
+        return LargeSpeleothem{{origin.x, y, origin.z}, pointing_up, radius, blunt, scale};
     };
-    LargeDripstone stalactite = make(column.ceiling - 1, false, ft::kFloats[d.stalactite_bluntness]);
-    LargeDripstone stalagmite = make(column.floor + 1, true, ft::kFloats[d.stalagmite_bluntness]);
+    LargeSpeleothem stalactite = make(column.ceiling - 1, false, ft::kFloats[d.stalactite_bluntness]);
+    LargeSpeleothem stalagmite = make(column.floor + 1, true, ft::kFloats[d.stalagmite_bluntness]);
     Wind wind;
-    const auto suits = [&](const LargeDripstone& one) {
+    const auto suits = [&](const LargeSpeleothem& one) {
         return one.radius >= d.min_radius_for_wind && one.bluntness >= static_cast<double>(d.min_bluntness_for_wind);
     };
     if (suits(stalactite) && suits(stalagmite)) {
@@ -727,8 +745,167 @@ bool Decorator::place_large_dripstone(const ft::LargeDripstone& d, FeatureRandom
     }
     const bool hangs = stalactite.settle(region, wind);
     const bool stands = stalagmite.settle(region, wind);
-    if (hangs) stalactite.place_blocks(region, random, wind);
-    if (stands) stalagmite.place_blocks(region, random, wind);
+    if (hangs) stalactite.place_blocks(region, random, wind, d.base_block);
+    if (stands) stalagmite.place_blocks(region, random, wind, d.base_block);
+    return true;
+}
+
+// -------------------------------------------------------------------------------- CrevasseFeature
+
+namespace {
+
+// The columns a crevasse is made of (Long2ObjectOpenHashMap<CarveColumn>), by where they lie from its origin: a branch goes half
+// of `max_length` that is 16 at the most, and reaches as far aside as half of `max_width`, which is 8.
+struct Crevasse {
+    static constexpr i32 kReach = 14, kWide = 2 * kReach + 1;
+    struct Cut {
+        i32 y, depth;  // surfacePos, and how far below it it goes
+        u16 was;       // originalSurfaceBlock
+        bool there;
+    };
+    Pos origin;
+    Cut cuts[kWide * kWide] = {};  // (by x, then z: the order CarveColumn.compareTo carves them in)
+    i32 count = 0;
+
+    Cut& at(i32 x, i32 z) {
+        const i32 dx = x - origin.x + kReach, dz = z - origin.z + kReach;
+        DCHECK(dx >= 0 && dx < kWide && dz >= 0 && dz < kWide);
+        return cuts[dx * kWide + dz];
+    }
+    const Cut* find(i32 x, i32 z) const {
+        const i32 dx = x - origin.x + kReach, dz = z - origin.z + kReach;
+        if (dx < 0 || dx >= kWide || dz < 0 || dz >= kWide) return nullptr;
+        const Cut& cut = cuts[dx * kWide + dz];
+        return cut.there ? &cut : nullptr;
+    }
+    bool steep(i32 x, i32 z, i32 y) const {  // hasSteepNeighbor
+        for (const u32 side : kHorizontal)
+            if (const Cut* beside = find(x + world::kStepX[side], z + world::kStepZ[side]);
+                beside && std::abs(java_sub(y, beside->y)) > 1)
+                return true;
+        return false;
+    }
+    // removeDisconnectedColumns: what can be come to from the middle by steps of a block.
+    void connect() {
+        const Cut* const middle = find(origin.x, origin.z);
+        bool reached[kWide * kWide] = {};
+        i32 waiting[kWide * kWide], first = 0, last = 0;
+        const auto reach = [&](i32 x, i32 z) {
+            const i32 i = (x - origin.x + kReach) * kWide + z - origin.z + kReach;
+            if (!reached[i]) reached[i] = true, waiting[last++] = i;
+        };
+        if (middle && !steep(origin.x, origin.z, middle->y)) reach(origin.x, origin.z);
+        for (; first < last; ++first) {
+            const i32 x = origin.x + waiting[first] / kWide - kReach, z = origin.z + waiting[first] % kWide - kReach;
+            for (const u32 side : kHorizontal) {
+                const i32 to_x = x + world::kStepX[side], to_z = z + world::kStepZ[side];
+                if (const Cut* beside = find(to_x, to_z); beside && !steep(to_x, to_z, beside->y)) reach(to_x, to_z);
+            }
+        }
+        for (i32 i = 0; i < kWide * kWide; ++i) cuts[i].there &= reached[i];
+        count = last;
+    }
+};
+
+}  // namespace
+
+bool Decorator::place_crevasse(const ft::Crevasse& c, FeatureRandom& random, Pos origin) {
+    Region& region = region_;
+    const ft::Predicate &carvable = ft::kPredicates[c.carvable_blocks], &barrier = ft::kPredicates[c.acceptable_barrier];
+    const i32 carve_depth = sample(ft::kInts[c.carve_depth], random);
+    if (origin.y <= java_add(region.min_y(), carve_depth)) return false;
+    const i32 branch = c.max_length / 2;
+    const float turned = random.next_float() * 6.2831855f;
+    const i32 fill_depth = sample(ft::kInts[c.fill_depth], random);
+    // findCarvableSurface: the first block from above that may be carved and has air on it. False: none.
+    const auto surface = [&](i32 x, i32 y, i32 z, i32 range, i32& found, u16& was) {
+        i32 at = java_add(y, range / 2);
+        bool open = world::is_air(region.block(x, java_add(at, 1), z));
+        for (const i32 least = std::max(region.min_y(), java_sub(at, range)); at >= least; --at) {
+            const u16 state = region.block(x, at, z);
+            if (!region.pay(1)) return false;
+            if (test(region, carvable, {x, at, z}) && open) return found = at, was = state, true;
+            open = world::is_air(state);
+        }
+        return false;
+    };
+    Crevasse cut{.origin = origin};
+    // appendBranchColumns, one way and the other.
+    for (i32 way = 0; way < 2; ++way) {
+        double x_at = origin.x, z_at = origin.z;
+        i32 y_at = origin.y;
+        float yaw = turned + static_cast<float>(way) * 3.1415927f, turning = 0.0f;
+        for (i32 step = 0; step < branch; ++step) {
+            x_at += jmath::cos(static_cast<double>(yaw)), z_at += jmath::sin(static_cast<double>(yaw));
+            const float direction = static_cast<float>(random.next_gaussian());
+            const float magnitude = random.next_float();
+            turning *= 0.5f;
+            turning += direction * magnitude * c.twistiness;
+            yaw += turning * c.turn_factor;
+            const i32 mid_x = floor_int(x_at), mid_z = floor_int(z_at);
+            i32 mid_y = 0;
+            u16 was = 0;
+            if (!surface(mid_x, y_at, mid_z, c.cursor_surface_search_range, mid_y, was)) continue;
+            const float taper = 1.0f - static_cast<float>(step) / static_cast<float>(branch) * c.tapering;
+            const float radius = std::max(static_cast<float>(c.max_width) * 0.5f * taper, 0.5f);
+            const i32 deepest = std::max(static_cast<i32>(static_cast<float>(carve_depth) * taper), 1);
+            const i32 around = static_cast<i32>(std::ceil(radius));
+            for (i32 x = mid_x - around; x <= mid_x + around; ++x)
+                for (i32 z = mid_z - around; z <= mid_z + around; ++z) {
+                    const float dx = static_cast<float>(x - mid_x), dz = static_cast<float>(z - mid_z);
+                    if (dx * dx + dz * dz > radius * radius) continue;
+                    Crevasse::Cut& column = cut.at(x, z);
+                    if (column.there) continue;
+                    i32 y = 0;
+                    if (!surface(x, mid_y, z, c.column_surface_search_range, y, was)) continue;
+                    i32 depth = 1;
+                    while (depth < deepest && region.pay(1) && test(region, carvable, {x, y - depth, z})) ++depth;
+                    column = {y, depth - 1, was, true};
+                }
+            y_at = mid_y;
+        }
+    }
+    cut.connect();
+    if (region.spent() || cut.count < c.min_footprint) return false;
+    // getFillLevel: so far below where it began, and below the lowest of its edges.
+    i32 lowest = INT32_MAX;
+    for (const Crevasse::Cut& column : cut.cuts)
+        if (column.there) lowest = std::min(lowest, column.y);
+    const i32 fill_level = std::min(java_sub(origin.y, fill_depth), lowest - 1);
+    constexpr u16 kAir = static_cast<u16>(blk::kAir);
+    for (i32 i = 0; i < Crevasse::kWide * Crevasse::kWide; ++i) {  // carveColumn
+        const Crevasse::Cut& column = cut.cuts[i];
+        if (!column.there) continue;
+        const i32 x = origin.x + i / Crevasse::kWide - Crevasse::kReach, z = origin.z + i % Crevasse::kWide - Crevasse::kReach;
+        const i32 bottom = column.y - column.depth;
+        bool carved = false;
+        for (i32 y = column.y; y >= bottom && region.pay(4); --y) {
+            const i32 filling = optional_state(ft::kProviders[c.fill_block], random, {x, y, z});
+            const bool fills = filling >= 0 && y <= fill_level;
+            // wouldExposeSideLiquid: nothing is opened that a fluid lies beside.
+            bool wet = false;
+            for (u32 s = 0; !fills && !wet && s < 4; ++s)
+                wet = world::fluid_of(region.block(x + world::kStepX[kHorizontal[s]], y, z + world::kStepZ[kHorizontal[s]])) != 0;
+            if (wet) break;
+            const u16 placed = fills ? static_cast<u16>(filling) : kAir;
+            // sealExternalSides, sealFilledBottom: a side that would hold nothing is made of what the ground was.
+            const auto seal = [&](Pos p) {
+                if (!is_block(region.block(p.x, p.y, p.z), placed)) region.set_block(p.x, p.y, p.z, column.was, 2);
+            };
+            for (const u32 side : kHorizontal) {
+                const Pos p{x + world::kStepX[side], y, z + world::kStepZ[side]};
+                if (test(region, barrier, p)) continue;
+                const Crevasse::Cut* const beside = cut.find(p.x, p.z);
+                if (!beside || y < beside->y - beside->depth || y > beside->y) seal(p);
+            }
+            region.set_block(x, y, z, placed, 2);
+            if (fills && y == bottom && !test(region, barrier, {x, y - 1, z})) seal({x, y - 1, z});
+            carved = true;
+        }
+        if (!carved) continue;
+        if (const i32 top = optional_state(ft::kProviders[c.surface_block], random, {x, column.y, z}); top >= 0)
+            region.set_block(x, column.y, z, static_cast<u16>(top), 2);
+    }
     return true;
 }
 

@@ -33,15 +33,15 @@ def _asked(srv: Server, line: str) -> str:
 
 
 def _biomes_told(r) -> dict:
-    """ClientboundChunksBiomesPacket: {(chunk x, chunk z): [each section's biomes by name, y << 4 | z << 2 | x]}, of a world of 24."""
+    """ClientboundChunksBiomesPacket: {(chunk x, chunk z): [each section's biomes by name, y << 8 | z << 4 | x]}, of a world of 24."""
     out = {}
     for _ in range(r.varint()):
         x, z = struct.unpack(">ii", struct.pack(">Q", r.u64()))[::-1]
         size = r.varint()
         inner = mc.Reader(r.take(size))
-        sections = [mc._paletted(inner, 64, 4) for _ in range(24)]
+        sections = [mc._paletted(inner, 4096, 9) for _ in range(24)]
         inner.done()
-        out[(x, z)] = [[BIOMES[mc.paletted_get(s, i)] for i in range(64)] for s in sections]
+        out[(x, z)] = [[BIOMES[mc.paletted_get(s, i)] for i in range(4096)] for s in sections]
     r.done()
     return out
 
@@ -280,7 +280,7 @@ def land_the_forced_chunks_of_a_vanilla_world_are_forced():
 
 @test()
 def land_a_biome_changes_under_who_looks():
-    """/fillbiome: whoever has the chunk is told its biomes, in one packet and at once; the cells within the box are set, the others
+    """/fillbiome: whoever has the chunk is told its biomes, in one packet and at once; the blocks within the box are set, the others
     stay; a filter lets the others be; and the chunk has them after a restart."""
     world = tempfile.mkdtemp(prefix="world-biomes-")
     srv = None
@@ -303,25 +303,32 @@ def land_a_biome_changes_under_who_looks():
             assert a.said(mark) == list(answers), a.said(mark)
             a.mark_chat_read()
             return packets
-        # Sixteen blocks each way and thirteen up, from a block that begins no cell: 4 x 4 x 4 cells of (0, 0), and one of (1, 0).
+        # Seventeen blocks by twelve by fourteen, and those very ones: of (0, 0) all but the edge, two columns of (1, 0).
+        def filled(chunk: int, what: str) -> list:
+            return [what if 1 <= chunk * 16 + (i & 15) <= 17 and 2 <= i >> 8 <= 13 and i >> 4 & 15 >= 2 else "minecraft:plains"
+                    for i in range(4096)]
         line = "fillbiome 1 -62 2 17 -51 15 minecraft:desert"
-        got = told(line, tr("commands.fillbiome.success.count", 80, 0, -64, 0, 16, -52, 12))
+        got = told(line, tr("commands.fillbiome.success.count", 17 * 12 * 14, 1, -62, 2, 17, -51, 15))
         assert len(got) == 1 and set(got[0]) == {(0, 0), (1, 0)}, [set(g) for g in got]
-        assert got[0][(0, 0)][0] == ["minecraft:desert"] * 64 and got[0][(0, 0)][1] == ["minecraft:plains"] * 64, got[0][(0, 0)][:2]
-        assert got[0][(1, 0)][0] == ["minecraft:desert" if i & 3 == 0 else "minecraft:plains" for i in range(64)], got[0][(1, 0)][0]
+        for x in (0, 1):
+            assert got[0][(x, 0)][0] == filled(x, "minecraft:desert"), x
+            assert got[0][(x, 0)][1] == ["minecraft:plains"] * 4096, x
         assert told(line, failure(tr("commands.fillbiome.no_changes"))) == []
+        # What has the biome already is counted by nobody; and a filter lets the others be.
+        told("fillbiome 1 -62 2 17 -50 15 minecraft:desert", tr("commands.fillbiome.success.count", 17 * 14, 1, -62, 2, 17, -50, 15))
+        told("fillbiome 1 -50 2 17 -50 15 minecraft:plains", tr("commands.fillbiome.success.count", 17 * 14, 1, -50, 2, 17, -50, 15))
         got = told("fillbiome 0 -64 0 31 -48 15 minecraft:swamp replace minecraft:desert",
-                   tr("commands.fillbiome.success.count", 80, 0, -64, 0, 28, -48, 12))
-        assert got[0][(1, 0)][0][:2] == ["minecraft:swamp", "minecraft:plains"] and got[0][(1, 0)][1] == ["minecraft:plains"] * 64
+                   tr("commands.fillbiome.success.count", 17 * 12 * 14, 0, -64, 0, 31, -48, 15))
+        assert got[0][(1, 0)][0] == filled(1, "minecraft:swamp") and got[0][(1, 0)][1] == ["minecraft:plains"] * 4096
         assert told("fillbiome 0 -64 0 31 -48 15 minecraft:desert replace #minecraft:is_ocean", failure(tr("commands.fillbiome.no_changes"))) == []
-        assert told("fillbiome 0 -64 0 15 300 15 minecraft:desert", failure(tr("commands.fillbiome.toobig", 32768, mc.Long(13 * 13 * 365)))) == []
+        assert told("fillbiome 0 -64 0 15 300 15 minecraft:desert", failure(tr("commands.fillbiome.toobig", 32768, mc.Long(16 * 365 * 16)))) == []
         a.close()
         assert srv.stop() == 0
         srv = _started(world=world)
         b = srv.client()
         j = join(b, "Bob")
         ch = j["chunks"][(0, 0)]
-        assert {BIOMES[mc.paletted_get(ch["sections"][0]["biomes"], i)] for i in range(64)} == {"minecraft:swamp"}
+        assert [BIOMES[mc.paletted_get(ch["sections"][0]["biomes"], i)] for i in range(4096)] == filled(0, "minecraft:swamp")
         b.close()
         assert srv.stop() == 0
         srv = None
@@ -377,14 +384,13 @@ def land_what_freezes_goes_by_the_light_and_the_sea_of_the_place(srv: Server):
     a = _land_start(srv)
     a.ignore = a.ignore | {"chunks_biomes"}
     snow = mc.BLOCK["kSnow"]
-    # (Around the chunk as well: what biome a block is in is a cell's near it, not always its own - BiomeManager.getBiome.)
-    run_command(a, "fillbiome -16 -64 -16 31 -53 31 minecraft:snowy_plains")
+    run_command(a, "fillbiome 0 -64 0 15 -53 15 minecraft:snowy_plains")
     run_command(a, "setblock 4 -60 4 torch", ticks=6)
     got = run_command(a, "place feature minecraft:freeze_top_layer 0 -60 0")
     lies = {p for p, state in got["blocks"].items() if state == snow}
     assert {(15, -60, 15), (0, -60, 15), (15, -60, 0)} <= lies, (got["said"], sorted(lies)[:10])
     assert not [p for p in lies if abs(p[0] - 4) + abs(p[2] - 4) <= 4], sorted(lies)
-    run_command(a, "fillbiome -16 56 -16 31 71 31 minecraft:taiga")
+    run_command(a, "fillbiome 0 56 0 15 71 15 minecraft:taiga")
     run_command(a, "setblock 12 60 12 stone")
     got = run_command(a, "place feature minecraft:freeze_top_layer 0 -60 0")
     assert got["blocks"].get((12, 61, 12)) == snow, got
@@ -399,7 +405,8 @@ def land_what_looks_for_ground_finds_it_from_any_height(srv: Server):
     got = run_command(a, "place feature minecraft:ice_spike")
     assert got["said"] == [tr("commands.place.feature.success", "minecraft:ice_spike", 8, 19000000, 8)], got["said"]
     ice = [p for p, state in got["blocks"].items() if state == mc.BLOCK["kPackedIce"]]
-    assert len(ice) > 10 and min(p[1] for p in ice) < 0, sorted(ice)[:5]
+    # (Its size is drawn: one in three hundred has nine or ten blocks.)
+    assert len(ice) > 4 and min(p[1] for p in ice) < 0, sorted(ice)[:5]
 
 
 @test()
@@ -438,8 +445,7 @@ def land_a_structure_is_placed_with_who_lives_in_it(srv: Server):
         collect(a, ticks=4)
     assert set(cats) != {'"minecraft:all_black"'} and all(c.startswith('"minecraft:') for c in cats), cats
     assert said_one(a, "place structure minecraft:monument 8 -60 8") == failure(tr("commands.place.structure.failed"))
-    assert said_one(a, "place structure minecraft:no_such_house 8 -60 8") == \
-        failure(tr("commands.place.structure.invalid", "minecraft:no_such_house"))
+    assert not_there(a, "place structure minecraft:no_such_house 8 -60 8", "minecraft:no_such_house", "minecraft:worldgen/structure")
 
 
 @test()
@@ -489,8 +495,7 @@ def land_a_jigsaw_is_generated(srv: Server):
     assert got["said"] == [tr("commands.place.jigsaw.success", 8, -60, 8)], got["said"]
     assert len(got["blocks"]) > 50 and not [p for p, s in got["blocks"].items() if B["kJigsaw"] - 11 <= s <= B["kJigsaw"] + 11], got["blocks"]
     assert said_one(a, "place jigsaw minecraft:village/plains/town_centers minecraft:top_hat 1 8 -60 8") == failure(tr("commands.place.jigsaw.failed"))
-    assert said_one(a, "place jigsaw minecraft:no_pool minecraft:bottom 1 8 -60 8") == \
-        failure(tr("commands.place.jigsaw.invalid", "minecraft:no_pool"))
+    assert not_there(a, "place jigsaw minecraft:no_pool minecraft:bottom 1 8 -60 8", "minecraft:no_pool", "minecraft:worldgen/template_pool")
 
 
 @test()
@@ -534,8 +539,10 @@ def land_the_nearest_biome_is_located(srv: Server):
     # ...and it is there: whoever goes sees it in the chunk.
     taken_to(srv, a, "Alice", fx, 200, fz, 2)
     ch = a.chunks[(fx >> 4, fz >> 4)]
-    cell = ch["sections"][(fy + 64) >> 4]["biomes"]
-    assert BIOMES[mc.paletted_get(cell, ((fy >> 2) & 3) << 4 | ((fz >> 2) & 3) << 2 | (fx >> 2) & 3)] == "minecraft:desert"
+    # (What is found is a cell of four blocks; which blocks have its biome is another matter: the nearest to it.)
+    section, corner = ch["sections"][(fy + 64) >> 4]["biomes"], (fy & 12) << 8 | (fz & 12) << 4 | fx & 12
+    assert "minecraft:desert" in {BIOMES[mc.paletted_get(section, corner + (y << 8 | z << 4 | x))]
+                                  for y in range(4) for z in range(4) for x in range(4)}
     assert located("minecraft:nether_wastes") == failure(tr("commands.locate.biome.not_found", "minecraft:nether_wastes"))
 
 

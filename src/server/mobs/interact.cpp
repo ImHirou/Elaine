@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The right button on an entity (26.3): ServerGamePacketListenerImpl.handleInteract, Player.interactOn,
 // Mob.interact with what comes before a mob's own answer (checkAndHandleImportantInteractions: a name tag, a
-// spawn egg), and what an item does to what lives (ItemStack.interactLivingEntity: NameTagItem, DyeItem).
+// spawn egg), and what an item does to what lives (ItemStack.interactLivingEntity: NameTagItem).
 // What the mob itself makes of the hand is its classes' (Game::mob_interact, server/mobs/mob_animals.cpp).
 //
 // What is NOT here:
@@ -61,6 +61,8 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
         open_hold(pi, row);  // a boat or a cart that holds something, where nobody else is told of it
         return Used::kPass;
     }
+    // "if (getCooldowns().isOnCooldown(itemStack)) return PASS"
+    if (on_cooldown(p, hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand])) return Used::kPass;
     const u32 slot = ents_.slot[row];
     if (entity::is_boat(ents_.type[row])) {
         // AbstractBoat.interact begins with "super.interact(player, hand, location)": it can be put on a lead, once
@@ -122,10 +124,9 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
     const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
     if (held.empty() || !living(row)) return Used::kPass;
     // ("gameEvent(ENTITY_INTERACT, entity.position(), Context.of(this))": the same, of what the stack does.)
-    const auto by_stack = [&](Used used) { return used == Used::kPass ? used : told(used); };
     if (const Used used = equip_on_target(pi, row, hand); used != Used::kPass) return told(used);
-    if (held.item() == gen::item::kNameTag) return by_stack(name_with_tag(pi, row, hand));
-    if (item::default_of(held.item(), item::component::kDye).has) return by_stack(dye_sheep(pi, row, hand));
+    if (held.item() == gen::item::kNameTag)
+        if (const Used used = name_with_tag(pi, row, hand); used != Used::kPass) return told(used);
     return Used::kPass;
 }
 
@@ -302,23 +303,6 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
     if (const i32 v = value(variant, variants); v >= 0) set_variant(row, static_cast<u32>(v));
     if (sound != co::kCount)
         if (const i32 v = value(sound, sounds); v >= 0) set_sound_variant(row, static_cast<u32>(v));
-}
-
-// DyeItem.interactLivingEntity: a sheep that has its wool takes the colour of the dye - one dye less - and it is
-// heard by everybody but the player, whose client made the sound itself.
-Game::Used Game::dye_sheep(u32 pi, u32 row, u32 hand) {
-    Player& p = players_[pi];
-    const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
-    if (ents_.type[row] != entity_type::kSheep || !alive(row)) return Used::kPass;
-    const item::Patches::Found dye = item::effective(held, item::component::kDye);
-    if (dye.state != item::Patches::State::kSet || dye.value.empty() || dye.value[0] > 15) return Used::kPass;
-    const entity::Cold* c = ents_.cold(row);
-    const u8 wool = c ? c->wool : 0;
-    if ((wool & 16) || (wool & 15) == dye.value[0]) return Used::kPass;  // "sheep.isSheared()", "sheep.getColor() == dyeColor"
-    entity_sound(ents_.slot[row], gen::sound::kItemDyeUse, cb::Sound::kSourcePlayers, 1.0f, 1.0f, pi);
-    set_wool(row, static_cast<u8>((wool & 16) | dye.value[0]));
-    consume(pi, hand);
-    return Used::kSuccess;
 }
 
 }  // namespace server

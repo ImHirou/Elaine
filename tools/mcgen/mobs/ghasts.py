@@ -103,12 +103,12 @@ GOALS = {
                                      "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
                                      "digest": {GHAST + "$GhastShootFireballGoal": "06e3ea8cbd86"}},
     "HappyGhast$HappyGhastFloatGoal": {"flags": "JUMP", "every_tick": True, "declares": {"canUse", "requiresUpdateEveryTick", "tick"},
-                                       "digest": {HAPPY + "HappyGhast$HappyGhastFloatGoal": "2f192bdc2ba5", "FloatGoal": "ff9ac4141e22"}},
+                                       "digest": {HAPPY + "HappyGhast$HappyGhastFloatGoal": "2f192bdc2ba5", "FloatGoal": "d922f9f9c8f2"}},
     # (mob, speedModifier, items, canScare, stopDistance): it is no PathfinderMob, and goes straight there by its move control
     "TemptGoal$ForNonPathfinders": {"id": "TemptStraight", "flags": "MOVE LOOK",
                                     "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
                                     "fields": {"speed": "speed", "items": "items", "stop": "f0"},
-                                    "digest": {"TemptGoal$ForNonPathfinders": "7c178ded4f53", "TemptGoal": "bab68a313cec"}},
+                                    "digest": {"TemptGoal$ForNonPathfinders": "7c178ded4f53", "TemptGoal": "8b2439438006"}},
 }
 
 # "Math.abs(target.getY() - getY()) <= 4.0": whom it is after is about as high up as it is.
@@ -116,8 +116,8 @@ SELECTORS = {"Ghast.lambda$registerGoals$0": "kSelectAboutAsHigh"}
 
 # Their move control, and what a happy ghast has in the place of Mob's other two.
 HELD = {
-    GHAST + "$GhastMoveControl": "da7145e773f7",
-    HAPPY + "HappyGhast$HappyGhastLookControl": "d47ce1f4ab81",
+    GHAST + "$GhastMoveControl": "3ae273d8ff6f",
+    HAPPY + "HappyGhast$HappyGhastLookControl": "bbe8a3e9c2d3",
     HAPPY + "HappyGhast$HappyGhastBodyRotationControl": "0e8966d03d37",
 }
 

@@ -3,12 +3,13 @@
 A data pack's structures are `.nbt` files of the version their author built them in: of the 15457 of 105 packs 337 are of this version or a
 newer one, the rest go back to 1.14. Vanilla lifts each to the present as it reads it (`TemplateSource.readStructure`: `DataFixTypes.STRUCTURE`),
 and so does `src/nbt/upgrade`: from 1.14 (1948) to now, step by step, over the tag. It is a library with no ties to the rest of the server -
-no state, no files, no clock - and any thread may call it. Nothing else is upgraded: chunks, players and the world's own files are in a
-format of ours (`what-is-kept-on-disk.md`), and an imported world has to be of this version.
+no state, no files, no clock - and any thread may call it. Chunks, players and the world's own files are in a format of ours and are brought up in
+their own way (`what-is-kept-on-disk.md`, "Files of an older version"); the tags that lie in them, and those of an imported world, go through here
+(`in_bytes`).
 
 | Where | What |
 |---|---|
-| `nbt/upgrade/upgrade.hpp` | what others call: `structure` (a template whole, tag in, bytes out), and `block_state`, `block_entity`, `item`, `entity`, each over an `nbt::Tree`; `Said`, what was not understood |
+| `nbt/upgrade/upgrade.hpp` | what others call: `structure` (a template whole, tag in, bytes out), and `block_state`, `block_entity`, `item`, `entity`, each over an `nbt::Tree`; `in_bytes`, an entity, a block entity or a text as it lies in a file of ours; `Said`, what was not understood |
 | `steps.cpp` | the chain: a row a data fix and type, in the order `DataFixers.addFixers` has them, and the tables of names |
 | `steps_*.cpp` | the steps, by what they are for: names and block states, entities, block entities, stacks with tags, components, texts |
 | `schema.cpp` | the jar's schemas as tables: which entities and block entities a version has, and where in each tag the stacks, texts, entities, states lie; `Walk`, which goes there |
@@ -76,9 +77,9 @@ with the first such name. Nothing is an error: what is not understood is placed 
 - What an entity wore lies in vanilla beside `equipment` once more under its old name (`HandItems`, `body_armor_item`...), because `DataFixerUpper` writes back
   what it read and the new schema knows no such field; so do `shards` beside `sherds`, `Potion` beside `Item`, `Trident` beside `item`, `Particle` beside
   `custom_particle`. Nothing reads it, and `/data get` shows it only where an entity is kept as a tag: in a spawner, in a stack's `entity_data`. Here
-  it is gone. It is all that `upgrade_files` tells apart (three of 221 cases).
+  it is gone. It is all that `upgrade_files` tells apart (three of 231 cases; two or so more by the order of two components, which are laid into
+  a map in another order than vanilla's fixes do and may share a place in it).
 - Vanilla reads anew behind a fix that writes (a stack at 3818.5, a horse at 3808), and may then know an id that the file's version did not. Here
   the file's version decides to the end. It takes a file with something newer in it than it says it is.
 - A file that costs more than `kMostWork` is read as it is. Vanilla has no bound.
-- `AddFieldFix` (4424, the style of a waypoint's icon) hands back the icon in the place of the entity. Here the entity stays.
 - Names of recipes (`StonecutterRecipeRenameFix`) are not followed: a furnace remembers only what it smelted.

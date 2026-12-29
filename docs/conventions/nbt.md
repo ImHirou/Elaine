@@ -22,8 +22,8 @@ else reads a tag where it lies in its bytes, and makes a new one by writing it.
 
 A number is read the way vanilla reads that very field, and there are two. What an entity or a block entity reads with a
 getter (`getIntOr`, `getShortOr`, `getByteOr`, `getBooleanOr`) is read with those of `server/save/tag_values.hpp`:
-`NumericTag`'s conversions, of which a fraction goes down (-0.5 is -1, and true), a short of 40000 is -25536 and a boolean is
-a byte that is not nought (256 is false). What it reads with a codec (`input.read(name, SOME_CODEC)`), and every item
+`NumericTag`'s conversions, of which a fraction goes down (-0.5 is -1, and true) and no further than its type goes (a short of 40000.0 is
+32767; but of the int 40000 it is -25536, its low bits) and a boolean is a byte that is not nought (the int 256 is false, 256.0 is 127 and true). What it reads with a codec (`input.read(name, SOME_CODEC)`), and every item
 component, is read with `Tag::as_int` and its like: `java.lang.Number`'s, of which a fraction goes toward zero, and whose
 boolean (`Codec.BOOL`, `Tag::as_bool`) is any number but nought (256 is true). Look which of the two the class calls.
 
@@ -42,7 +42,7 @@ as its codec complains of anything, so that a vault's `rewarded_players` are non
 nothing: a world's spawn of four ints is none (`save/import.cpp`).
 
 A number that was read is any of its type, and what a tick then does with it is Java's arithmetic: `java_add`, `java_sub`,
-`java_mul` (`base/types.hpp`), `proto::java_int` and `floor_int` for its casts, and `Mth.clamp` as "the smaller of the upper end and
+`java_mul` (`base/types.hpp`), `proto::java_int` and `floor_int` for its casts, and `Math.clamp` as "the smaller of the upper end and
 what is not below the lower" where the ends come from a tag as well - `std::clamp` wants them in order
-(`docs/for-opus.md`, section 2). The scenarios `a_blocks_counters_are_any_int` and `an_entitys_counters_are_any_int` give each
+(`docs/for-opus.md`, section 2) -, of floats `base::java_clamp`, which makes 0.0 of a -0.0 where nought is the least. The scenarios `a_blocks_counters_are_any_int` and `an_entitys_counters_are_any_int` give each
 its extremes: a new counter gets its line there.

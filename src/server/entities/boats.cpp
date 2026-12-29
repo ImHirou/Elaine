@@ -41,15 +41,6 @@ constexpr i32 kBubbleTime = 60;                                               //
 constexpr u8 kEventBubblesDown = 71, kEventBubblesUp = 72;                    // handleEntityEvent
 constexpr double kReach = 0.20000000298023224, kLow = -0.009999999776482582;  // "getBoundingBox().inflate(0.2f, -0.01f, 0.2f)"
 
-// BoatItem.entityType: the boat of the same name (gamedata/items.json: so of all twenty-two).
-constexpr u32 kNoBoat = ~0u;
-u32 boat_of(u32 item) {
-    const std::string_view name = world::item_name(item);
-    for (u32 type = 0; type < entity_type::kCount; ++type)
-        if (entity::is_boat(type) && entity_type::kNames[type] == name) return type;
-    return kNoBoat;
-}
-
 // An AbstractChestBoat: its chest has the other seat (getMaxPassengers).
 bool has_chest(u32 type) { return gr::kRows[type].room == 1; }
 
@@ -128,23 +119,25 @@ void Game::tick_boat(u32 slot, u32 row) {
 
     if (LIKELY(!rowed)) {
         ents_.set_paddles(row, false, false);  // "if (!(getFirstPassenger() instanceof Player)) setPaddleState(false, false)"
-        // One that itself sits on something falls no distance ("if (isPassenger()) return", checkFallDamage) and takes no step
-        // ("!isPassenger()", Entity.move).
+        // One that itself sits on something takes no step ("!isPassenger()", Entity.move).
         phys::Body& body = movers_[slot].body;
-        const double fell = body.fall_distance;
         const float way = body.move_dist, next = body.next_step;
         phys::boat_move(w, m, body, boat->way);
-        if (UNLIKELY(ents_.mounted(row)) && is_passenger(row))
-            body.fall_distance = fell, body.move_dist = way, body.next_step = next, body.heard = 0;
+        if (UNLIKELY(ents_.mounted(row)) && is_passenger(row)) body.move_dist = way, body.next_step = next, body.heard = 0;
     } else {
         m.vel[0] = m.vel[1] = m.vel[2] = 0.0;  // "setDeltaMovement(Vec3.ZERO)"
     }
 
-    // "applyEffectsFromBlocks(); applyEffectsFromBlocks();": over the way it went, and once more over the straight line of it -
-    // so that a cactus pricks it twice, and what bubbles in it pushes twice.
+    // "applyEffectsFromBlocks(); applyEffectsFromBlocks(List.of(new Movement(oldPosition(), position())), false);": over the way
+    // it went, and once more over the straight line of it -
+    // so that a cactus pricks it twice, and what bubbles in it pushes twice. (How far it falls the first counts alone.)
     bool stepped = false;
     for (u32 pass = 0; pass < 2; ++pass) {
-        phys::apply_effects_from_blocks(w, phys::kBoat, m, movers_[slot].body, began);
+        if (pass == 0)
+            phys::boat_effects(w, m, movers_[slot].body, boats_.find(slot)->way, began, rowed,
+                               UNLIKELY(ents_.mounted(row)) && is_passenger(row));
+        else
+            phys::boat_effects_again(w, m, movers_[slot].body, began);
         stepped |= movers_[slot].body.stepped;
         // ("if (entity.canSimulateMovement())": what bubbles push is nobody's here but its client's. And nothing else here moves
         // what stands still.)
@@ -397,9 +390,10 @@ double Game::dry_below(u32 vehicle) const {
     return !boat || boat->way.under_water() ? kAnywhere : box_of(vehicle).max[1];
 }
 
-// handleMoveVehicle's doCheckFallDamage, of what AbstractBoat.checkFallDamage has of its own beside the fall (phys::boat_fall, by
-// way of phys::steered_moved): "lastYd = getDeltaMovement().y", which is nothing of a boat that is rowed.
-void Game::boat_moved(u32 row, double, bool) {
+// handleMoveVehicle's updateFallDistanceAndCheckFallDamageForClientControlledEntity, a piston's applyEffectsFromBlocks: of what
+// AbstractBoat.checkFallDamage has of its own beside the fall "lastYd = getDeltaMovement().y", which is nothing of a boat that is
+// rowed.
+void Game::boat_moved(u32 row) {
     if (Boat* boat = boats_.find(ents_.slot[row])) boat->way.last_yd = ents_.vy[row];
 }
 
@@ -423,13 +417,13 @@ Game::Used Game::boat_interact(u32 pi, u32 row, u32) {
 // ---------------------------------------------------------------------------- its item
 
 // EntityType.create, "EntityType.createDefaultStackConfig(level, itemStack, player).apply(boat)" - the stack's name and data on
-// it, then its ENTITY_DATA loaded over it, if that is of this very type -, "boat.setYRot(yaw)" and addFreshEntity: the slot,
-// kNone where the world is full. (EntityType.onlyOpCanSetNbt: of no boat.)
+// it, then its ENTITY_DATA loaded over it, if that is of this very type and says anything besides (an item's own does not) -,
+// "boat.setYRot(yaw)" and addFreshEntity: the slot, kNone where the world is full. (EntityType.onlyOpCanSetNbt: of no boat.)
 u32 Game::make_boat(u32 type, const double at[3], float yaw, const ItemStack& stack) {
     if (UNLIKELY(ents_.full())) return kNone;
     const u32 slot = summon(type, at[0], at[1], at[2], yaw);
     take_stack_components(ents_.by_slot(slot), stack);
-    if (const EggType data = egg_type(stack); UNLIKELY(data.ok && data.type == type && !data.rest.empty())) {
+    if (const EggType data = egg_type(stack); UNLIKELY(data.ok && data.type == type && data.says())) {
         nbt::Doc doc;
         std::string why;
         if (doc.parse(data.rest, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && doc.root().type == nbt::kCompound &&
@@ -457,11 +451,11 @@ bool Game::boat_fits(const world::Aabb& box, u32 slot) {
 }
 
 // BoatItem.use: where its holder looks, as far as the hand reaches - at a fluid of any height, or at a block -, if it has not its
-// eyes in something that can be picked ("bb.contains(from)": in another boat), and if the boat has room there.
+// eyes in something that can be picked ("bb.contains(from)": in another boat), and if the boat has room there. Which boat it is
+// the stack says (TypedEntityData.getType, of its ENTITY_DATA), whatever its item is called; one that says none is none.
 Game::Used Game::use_boat(u32 pi, const ItemStack& held, u32 hand) {
-    const u32 type = boat_of(held.item());
     const world::ClipHit hit = pov_hit(pi, world::ClipFluid::kAny);
-    if (type == kNoBoat || !hit.hit) return Used::kPass;
+    if (!hit.hit) return Used::kPass;
     double view[3];
     look_of(pi, ents_.yaw[pi], view);
     const double eyes[3] = {ents_.x[pi], eye_y(pi), ents_.z[pi]};
@@ -479,11 +473,13 @@ Game::Used Game::use_boat(u32 pi, const ItemStack& held, u32 hand) {
     bool in_dragon = false;
     parts_in(area, [&](u32 row, u32 part) { in_dragon |= contains(dragon_part_box(row, part), eyes); });
     if (UNLIKELY(in_dragon)) return Used::kPass;
+    const EggType its = egg_type(held);
+    if (!its.ok || !entity::is_boat(its.type)) return Used::kFail;
 
     if (!boat_fits(world::entity_box(hit.at[0], hit.at[1], hit.at[2], phys::kBoat.width, phys::kBoat.height), kNone))
         return Used::kFail;
     const ItemStack stack = held;  // (`held` is the hand's own)
-    const u32 slot = make_boat(type, hit.at, ents_.yaw[pi], stack);
+    const u32 slot = make_boat(its.type, hit.at, ents_.yaw[pi], stack);
     if (slot == kNone) return Used::kFail;
     // (Its item's data may have put it elsewhere: "noCollision(boat, boat.getBoundingBox())" is asked behind that.)
     if (const u32 row = ents_.by_slot(slot);
@@ -498,11 +494,12 @@ Game::Used Game::use_boat(u32 pi, const ItemStack& held, u32 hand) {
     return Used::kSuccess;
 }
 
-// BoatDispenseItemBehavior.execute: beside the dispenser at `pos`, a boat's half width off its face - in the water before it, a
-// block up; or over the water below that, where nothing is before it. False: it is dropped as an item is.
-bool Game::dispense_boat(BlockPos pos, u32 facing, const ItemStack& stack) {
+// PlaceBoatDispenseBehavior.execute: beside the dispenser at `pos`, a boat's half width off its face - in the water before it, a
+// block up; or over the water below that, where nothing is before it.
+Game::Dispensed Game::dispense_boat(BlockPos pos, u32 facing, const ItemStack& stack) {
     const auto water = [&](i32 x, i32 y, i32 z) { return world::holds_water(world_.block(x, y, z)); };
-    const u32 type = boat_of(stack.item());
+    const EggType its = egg_type(stack);
+    if (!its.ok || !entity::is_boat(its.type)) return Dispensed::kFailed;
     const i32 x = pos.x + world::kStepX[facing], y = pos.y + world::kStepY[facing], z = pos.z + world::kStepZ[facing];
     double up;
     if (water(x, y, z))
@@ -510,14 +507,15 @@ bool Game::dispense_boat(BlockPos pos, u32 facing, const ItemStack& stack) {
     else if (world::is_air(world_.block(x, y, z)) && water(x, y - 1, z))
         up = 0.0;
     else
-        return false;
+        return Dispensed::kFailed;
+    if (ents_.full() || !dispenser_may_use(stack)) return Dispensed::kStopped;  // (what it is called, its data: the boat's then)
     const double outside = 0.5625 + static_cast<double>(phys::kBoat.width) / 2.0;  // justOutsideDispenser
     const double at[3] = {pos.x + 0.5 + static_cast<double>(world::kStepX[facing]) * outside,
                           pos.y + 0.5 + static_cast<double>(static_cast<float>(world::kStepY[facing]) * 1.125f) + up,
                           pos.z + 0.5 + static_cast<double>(world::kStepZ[facing]) * outside};
     // Direction.toYRot: "(data2d & 3) * 90" - and of up and down, whose data2d is -1, 270.
     const float yaw = facing == world::kSouth ? 0.0f : facing == world::kWest ? 90.0f : facing == world::kNorth ? 180.0f : 270.0f;
-    return type != kNoBoat && make_boat(type, at, yaw, stack) != kNone;
+    return make_boat(its.type, at, yaw, stack) == kNone ? Dispensed::kStopped : Dispensed::kDone;
 }
 
 // ---------------------------------------------------------------------------- its tag

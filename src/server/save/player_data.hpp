@@ -4,8 +4,9 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (22)
+//     u8      version (23)
 //     u8      the dimension it is in, by its number in a file (dimension_in_file)   - not before version 12: the overworld
+//     be16    the data version whose numbers it has (world/older.hpp)                               - not before version 23
 //     u8      flags: 1 on the ground, 2 flying, 4 gliding                - the last not before version 14
 //     u8      the game mode (GameType's id)                              - not in version 1
 //     u8      the game mode before it, + 1; 0: there was none            - not in version 1
@@ -51,9 +52,9 @@
 //             of the second: its uuid, i32 how many ticks ago (ticks_since_last_hurt_by_mob)
 //     i32 x3  its warden_spawn_tracker (WardenSpawnTracker): ticks_since_last_warning, warning_level,   - not before version 15
 //             cooldown_ticks
-//     VarInt n + n bytes   what it sat on, if nobody else did who is a player (RootVehicle); n = 0: nothing. u8 the version of a
-//             chunk's entities, the uuid of whom of them it sat on itself (Attach), then the vehicle and whoever else
-//             rides it as a chunk's bytes have them (server/save/persist.cpp)                         not before version 16
+//     VarInt n + n bytes   what it sat on, if nobody else did who is a player (RootVehicle); n = 0: nothing. The version of a
+//             chunk's entities and what goes with it (record::Of), the uuid of whom of them it sat on itself (Attach), then the
+//             vehicle and whoever else rides it as a chunk's bytes have them (server/save/persist.cpp) not before version 16
 //     u8      1: where a raid omen came of (ServerPlayer.raidOmenPosition), i32 x3 the block; 0: none  not before version 17
 //     2 x     who sits on its left and on its right shoulder (ShoulderEntityLeft, ShoulderEntityRight):  - not before version 17
 //             VarInt n + n bytes, the entity as vanilla's tag has it, `id` and all; n = 0: nobody
@@ -72,9 +73,9 @@
 //             the block; 0: it never did
 //   (No server was released that wrote version 18 without those places: such a file is refused, as any that ends too soon.)
 //
-// Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's
-// (world.json says which). The cursor and the crafting grids are not here: a player who leaves
-// drops them (Player.remove), and vanilla saves before that too.
+// Big-endian, like everything else that is kept (server/save/persist.cpp). Its numbers are those of the data version it says -
+// what it sat on and its statistics say their own -, and become this one's as it is read. The cursor and the crafting grids are
+// not here: a player who leaves drops them (Player.remove), and vanilla saves before that too.
 #pragma once
 
 #include <span>
@@ -187,7 +188,7 @@ struct PlayerData {
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 22;
+inline constexpr u8 kPlayerVersion = 23;
 inline constexpr u32 kPlayerPearls = 32;  // the most pearls a file holds: what more there were are not kept
 inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity = 4;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;
@@ -210,5 +211,8 @@ bool read_player(std::span<const u8> bytes, PlayerData& out);
 // the player to that dimension's game. The overworld, of a file that says none or cannot be read
 // (its game then finds that out, and the player begins anew). kNoDimension: one that the world knows nothing of.
 u32 player_dimension(std::span<const u8> bytes);
+// Whether a newer version of the game wrote it than this server is of, or a newer server of this one: it is whole, and no more to
+// be read than to be written over - whose it is does not come in (Hub::route).
+bool player_is_newer(std::span<const u8> bytes);
 
 }  // namespace server

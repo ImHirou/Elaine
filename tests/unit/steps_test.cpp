@@ -19,6 +19,7 @@
 #include "world/dimension.hpp"
 
 #include "states.hpp"
+#include "world/block_sounds.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_STEPS_HPP
@@ -144,25 +145,32 @@ TEST(Steps, TheBlockThatIsToldOfIsTheOneUnderTheFeet) {
 }
 
 // Entity.checkFallDamage: "if (onGround) { if (fallDistance > 0.0) { ...; gameEvent(HIT_GROUND, position, Context.of(this,
-// mainSupportingBlockPos.map(getBlockState).orElse(onState))) }" - of an item too, and of no ghast, whose own is empty. One that
-// stands falls a hair each tick, and is stopped at once: no fall is counted, and nobody is told.
+// mainSupportingBlockPos.map(getBlockState).orElse(onState))) }" - of an item too, and of no ghast, whose own is empty; and
+// behind what the blocks did (applyEffectsFromBlocks), not as it moves. One that stands falls a hair each tick, and is stopped at
+// once: no fall is counted, and nobody is told.
 TEST(Steps, WhoComesDownIsToldOf) {
     Walk w;
     phys::World world{w.dim, w.scratch};
+    const auto falls = [&](const phys::Kind& kind, double by) {
+        const double from[3] = {w.m.pos[0], w.m.pos[1], w.m.pos[2]};
+        phys::move(world, kind, w.m, w.b, 0, by, 0);
+        EXPECT_EQ(w.b.happened, 0) << "not as it moves";
+        phys::apply_effects_from_blocks(world, kind, w.m, w.b, from);
+    };
     for (const phys::Kind* kind : {&phys::living_kind(entity_type::kPig), &phys::kItem}) {
         w.at(2.5, -59.5, 5.5);
-        phys::move(world, *kind, w.m, w.b, 0, -0.2, 0);
+        falls(*kind, -0.2);
         EXPECT_EQ(w.b.happened, 0);
-        phys::move(world, *kind, w.m, w.b, 0, -0.4, 0);
+        falls(*kind, -0.4);
         ASSERT_TRUE(w.b.on_ground);
         EXPECT_EQ(w.b.happened, phys::kHitGround);
         EXPECT_EQ(w.b.fell_on, state_of("minecraft:grass_block"));
         w.b.happened = 0;
-        phys::move(world, *kind, w.m, w.b, 0, kFalls, 0);
+        falls(*kind, kFalls);
         EXPECT_EQ(w.b.happened, 0);
     }
     w.at(8.5, -59.5, 8.5);
-    phys::move(world, phys::living_kind(entity_type::kGhast), w.m, w.b, 0, -0.6, 0);
+    falls(phys::living_kind(entity_type::kGhast), -0.6);
     EXPECT_TRUE(w.b.on_ground);
     EXPECT_EQ(w.b.happened, 0);
 }
@@ -297,24 +305,30 @@ TEST(Steps, TheBlocksAStepAsksAbout) {
         EXPECT_TRUE(in(steps::kCombinationStep, name)) << name;
         EXPECT_FALSE(in(steps::kInsideStep, name)) << name;
     }
-    // SoundType: a step of its own beside the sounds of being placed, broken and landed on.
-    const BlockInfo& grass = block_info_of(state_of("minecraft:grass_block"));
-    EXPECT_NE(grass.step_sound, grass.break_sound);
-    EXPECT_NE(grass.step_sound, grass.fall_sound);
-    EXPECT_NE(grass.step_sound, block_info_of(state_of("minecraft:stone")).step_sound);
-    // AbstractHorse.isWoodSoundType. The stem of a melon (SoundType.HARD_CROP) is none, though a step on it is wood's; the one
-    // that has its melon (WOOD) is.
+    // BlockSoundSet: a step of its own beside the sounds of being placed, broken and landed on.
+    const auto sounds = [](const char* name) { return world::sounds_of(state_of(name)); };
+    const world::BlockSounds grass = sounds("minecraft:grass_block");
+    EXPECT_NE(grass.step, grass.broken);
+    EXPECT_NE(grass.step, grass.fall);
+    EXPECT_NE(grass.step, sounds("minecraft:stone").step);
+    // #sounds_wooden, which a horse asks. The stem of a melon (hard_crop) is none of it, though a step on it is wood's; the one
+    // that has its melon (wood) is.
     const auto wood = [](const char* name) {
-        const unsigned short placed = block_info_of(state_of(name)).place_sound;
-        return std::find(std::begin(steps::kHorseWood), std::end(steps::kHorseWood), placed) != std::end(steps::kHorseWood);
+        return proto::gen::tag::has(proto::gen::tag::block_sound_set::kSoundsWooden, world::sound_set_of(state_of(name)));
     };
     for (const char* name : {"minecraft:oak_planks", "minecraft:crimson_planks", "minecraft:warped_stem",
                              "minecraft:cherry_planks", "minecraft:bamboo_planks", "minecraft:attached_melon_stem"})
         EXPECT_TRUE(wood(name)) << name;
     for (const char* name : {"minecraft:melon_stem", "minecraft:grass_block", "minecraft:stone", "minecraft:white_wool"})
         EXPECT_FALSE(wood(name)) << name;
-    EXPECT_EQ(block_info_of(state_of("minecraft:melon_stem")).step_sound,
-              block_info_of(state_of("minecraft:oak_planks")).step_sound);
+    EXPECT_EQ(sounds("minecraft:melon_stem").step, sounds("minecraft:oak_planks").step);
+    // One that is cracked is another set (DecoratedPotBlock.getSounds); a sound there is not; and no set at all.
+    EXPECT_NE(sounds("minecraft:decorated_pot[cracked=true]").broken, sounds("minecraft:decorated_pot").broken);
+    EXPECT_EQ(sounds("minecraft:cactus_flower").step, proto::gen::kNoSound);
+    EXPECT_NE(sounds("minecraft:cactus_flower").place, proto::gen::kNoSound);
+    EXPECT_EQ(sounds("minecraft:water").place, proto::gen::kNoSound);
+    EXPECT_EQ(sounds("minecraft:air").place, sounds("minecraft:stone").place);  // (as of whatever says nothing of its sounds)
+    EXPECT_EQ(sounds("minecraft:anvil").volume, 0.3f);
 }
 
 // ---------------------------------------------------------------------------- a player
@@ -682,11 +696,10 @@ TEST(PlayerTravel, WaterThatFlowsCarriesIt) {
     EXPECT_EQ(w.heard[0].what, phys::kHeardWade);
     EXPECT_NEAR(w.heard[0].x, 4.5 + 0.0698646, 1e-6);
     EXPECT_NEAR(w.b.swim_volume, 0.0698646 * std::sqrt(0.2) * 0.35, 1e-7);
-    // The packet that takes it in is a push by itself: who is not in water yet looks at it once more
-    // (LivingEntity.checkFallDamage).
+    // The packet that takes it in is no push by itself: its tick alone looks at what it is in (Entity.updateFluidInteraction).
     w.put(4.5, -60.0, 5.5);
     w.go(0, 0, 0);
-    EXPECT_NEAR(w.m.vel[0], 2 * 0.014 * 0.8, 1e-7);
+    EXPECT_NEAR(w.m.vel[0], 0.014 * 0.8, 1e-7);
 }
 
 // Entity.restituteMovementAfterCollisions, on slime (getBounceRestitution 1): by 0.5 down on to it from 0.3 over it, six tenths

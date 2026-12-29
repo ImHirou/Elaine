@@ -20,6 +20,7 @@ size_t on_body(char* data, size_t size, size_t nmemb, void* user) {
 struct Client {
     CURL* easy = nullptr;
     CURLM* multi = nullptr;
+    curl_slist* headers = nullptr;  // (`easy` only has its address)
 };
 
 void start() { curl_global_init(CURL_GLOBAL_DEFAULT); }
@@ -28,7 +29,8 @@ void finish() { curl_global_cleanup(); }
 // A name is looked up by a thread of curl's own, which may be at it for as long as the name server says nothing: whoever closes
 // does not wait for it. (Two options: of curl 7.87, and of 8.20, which has its threads in a pool.)
 Client* open() {
-    Client* const c = new Client{curl_easy_init(), curl_multi_init()};
+    Client* const c = new Client{curl_easy_init(), curl_multi_init(), curl_slist_append(nullptr, version_header().c_str())};
+    curl_easy_setopt(c->easy, CURLOPT_HTTPHEADER, c->headers);
 #if LIBCURL_VERSION_NUM >= 0x075700
     curl_easy_setopt(c->easy, CURLOPT_QUICK_EXIT, 1L);
 #endif
@@ -40,6 +42,7 @@ Client* open() {
 void close(Client* c) {
     curl_multi_cleanup(c->multi);
     curl_easy_cleanup(c->easy);
+    curl_slist_free_all(c->headers);
     delete c;
 }
 

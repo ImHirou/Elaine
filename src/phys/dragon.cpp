@@ -49,7 +49,7 @@ void dragon_fly(Motion& m, float& yaw, DragonBody& d, const double target[3], fl
         ydd = ydd / horizontal;
         ydd = ydd < least ? least : std::min(ydd, most);
     }
-    m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + ydd * 0.01, m.vel[2] = m.vel[2] + 0.0;
+    m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + ydd * 0.1, m.vel[2] = m.vel[2] + 0.0;
     yaw = wrap_degrees(yaw);
     double aim[3] = {target[0] + -m.pos[0], target[1] + -m.pos[1], target[2] + -m.pos[2]};
     normalize(aim);

@@ -559,8 +559,8 @@ told it in.
   nothing is gained by the round trip: the game that is asked writes its copy, tells the hub (`Setting::kPace`:
   the state whole, and what its players were told), and the others take it over a loop later and tell their own
   players the same. Each counts its own steps down. A sprint is counted by the game that was asked for it
-  (`TickRate::sprint_by`): it says how fast it was - its own measure, to its own operators - and that the sprint
-  is over; the others sprint until they hear so.
+  (`TickRate::sprint_by`): it says how fast it was - its own measure, to its own operators; ended by a line, to who
+  wrote it, as that line's answer (26.4) - and that the sprint is over; the others sprint until they hear so.
 - The hub leads while its last word of the pace says that the game stands or sprints. A game that waits while
   the hub leads nobody - it has not read yet that the game runs again - is begun by itself, when it is due.
 - `/tick freeze` holds the game that typed it from that loop and the others from theirs - a loop later;

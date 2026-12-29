@@ -91,7 +91,7 @@ def packs_recipes_come_and_go_with_a_reload(srv: Server):
     assert b.recipe_sets["minecraft:furnace_input"] == furnace and len(b.stonecutter_list) == cuts
     assert _pr_makes(b, "kStick", 4) == [before] and not b.book[before]["highlight"]
     assert not _pr_makes(a, "kDiamond", 2, gem[2])
-    assert _pr_give(a, "Alice", "x:aaa") == failure(tr("recipe.notFound", "x:aaa"))
+    assert not_there(a, "recipe give Alice x:aaa", "x:aaa", "minecraft:recipe")
     give(a, 2, I["kOakPlanks"], 2)
     settle(a)
     assert a.slots[0] == plain("kStick", 4)
@@ -364,7 +364,8 @@ def packs_recipes_that_an_advancement_would_have_taught():
         with open(os.path.join(w.path, "datapacks", "p", "pack.mcmeta"), "w") as f:
             json.dump({"pack": {"description": "p", **PACKS_META}, "filter": {"block": [{"path": path} for path in paths]}}, f)
     stick, its = "^recipe/stick\\.json$", "^advancement/recipes/misc/stick\\.json$"
-    gone = failure(tr("recipe.notFound", "minecraft:stick"))
+    gone = lambda a: failure(tr("argument.resource.not_found", "minecraft:stick", "minecraft:recipe")) in \
+        run_command(a, "recipe give Alice stick")["said"]
     unbound = "Unbound values in registry ResourceKey[minecraft:root / minecraft:recipe]: [minecraft:stick]"
     with _PacksWorld() as w:
         a = _packs_op(w.start())
@@ -372,16 +373,16 @@ def packs_recipes_that_an_advancement_would_have_taught():
         takes(stick)
         answers = _packs_ask(a, "reload", "datapack list available", answers=3)
         assert failure(tr("commands.reload.failure")) in answers and unbound in w.srv.read_log(), answers
-        assert _pr_give(a, "Alice", "stick") != gone
+        assert not gone(a)
         takes(stick, its)
         _pr_read(a)
-        assert _pr_give(a, "Alice", "stick") == gone
-        assert "advancement.advancementNotFound" in str(said_one(a, "advancement grant @s only minecraft:recipes/misc/stick"))
+        assert gone(a)
+        assert not_there(a, "advancement grant @s only minecraft:recipes/misc/stick", "minecraft:recipes/misc/stick", "minecraft:advancement")
         w.stop()
 
         takes(stick)
         a = _packs_op(w.start())
-        assert unbound in w.srv.read_log() and _pr_give(a, "Alice", "stick") == gone
+        assert unbound in w.srv.read_log() and gone(a)
         run_command(a, "advancement revoke @s everything")
         run_command(a, "recipe take @s *")
         settle(a)
@@ -402,12 +403,12 @@ def packs_recipes_with_a_mistake_are_not_taken():
         assert failure(tr("commands.reload.failure")) in answers, answers
         log = w.srv.read_log()[since:]
         assert "x:bad" in log and "minecraft:no_such_thing" in log, log
-        assert _pr_give(a, "Alice", "x:good") == failure(tr("recipe.notFound", "x:good"))
+        assert not_there(a, "recipe give Alice x:good", "x:good", "minecraft:recipe")
         w.stop()
         a = _packs_op(w.start())
         assert "x:bad" in w.srv.read_log()
         assert _pr_give(a, "Alice", "x:good")["translate"] == "commands.recipe.give.success.single"
-        assert _pr_give(a, "Alice", "x:bad") == failure(tr("recipe.notFound", "x:bad"))
+        assert not_there(a, "recipe give Alice x:bad", "x:bad", "minecraft:recipe")
 
 
 @test()

@@ -36,10 +36,10 @@ ENGINE = {
     "applyMovementEmissionAndPlaySound": "47fe4ea5b90e", "isStateClimbable": "d36192caba40",
     "vibrationAndSoundEffectsFromBlock": "5e2ad6dda4f2", "processFlappingMovement": "2e2d6f1b6a09", "nextStep": "bf234e95b53b",
     "getSwimSound": "488d0a827596", "walkingStepSound": "05e15adb9e42", "waterSwimSound": "476681df6144",
-    "playStepSound": "a40ff5f419bf", "shouldPlayAmethystStepSound": "cfc9315e26e4", "playAmethystStepSound": "180648bca972",
+    "playStepSound": "9f1f07c2d730", "shouldPlayAmethystStepSound": "cfc9315e26e4", "playAmethystStepSound": "180648bca972",
     "playSwimSound": "a0b218ce6c06", "getMovementEmission": "d80cc7610667",
     # (...and these, which nothing of Entity's calls but Player.playStepSound.)
-    "getPrimaryStepSoundBlockPos": "8cf91690d1b8", "playCombinationStepSounds": "b471d41bd562", "playMuffledStepSound": "f0e5f0d3869b",
+    "getPrimaryStepSoundBlockPos": "8cf91690d1b8", "playCombinationStepSounds": "8875f13234c4", "playMuffledStepSound": "9089cea37e89",
 }
 
 # ---- Entity.getMovementEmission: ALL, but for these. EVENTS: game events (Row::told), and never a sound (Endermite and
@@ -51,7 +51,7 @@ EMISSION = {
 # ...and a player's, which is read as a whole: "!flying && (!onGround() || !isDiscrete()) ? ALL : NONE" is phys' to ask
 # (Kind::steps, Kind::carefully), and its playStepSound - with a stroke in water, with what lies on the block - is
 # Game::play_player_step.
-PLAYER = {"getMovementEmission": "56f0e6bda8b0", "playStepSound": "8f602ea2bc1e"}
+PLAYER = {"getMovementEmission": "56f0e6bda8b0", "playStepSound": "f24f694d2fdb"}
 PLAYERS = {"Player"}
 # ...and of what does not live, whose row says so of each of them: left out, by name. NONE is not heard in vanilla either;
 # EVENTS is a game event and no sound.
@@ -71,7 +71,7 @@ NEXT_STEP = {"Strider": 0.6, "Turtle": 0.15, "Warden": 0.55}
 # ---- playStepSound: Entity's plays the block's own (its step sound at 0.15 of its volume, at its pitch). Else:
 #   ("sound", field of SoundEvents, volume)                    "this.playSound(SoundEvents.X, 0.15f, 1)"
 #   ("own", volume)                                            the same of getStepSound(): STEP_SOUND below has the class's
-#   ("set", registry of its sound variants, volume)            the same of getSoundSet().stepSound(): a grown one's, a young one's
+#   ("set", registry of its sound variants, volume)            the same of getSoundSet().stepSound(), if it has one: a grown one's, a young one's
 #   ("none",)                                                  an empty body
 #   (when, field, field when it is so, volume, digest)         one of two - "young": isBaby(), "sand": the block is in
 #                                                              #camel_sand_step_sound_blocks, "lava": isInLava()
@@ -91,22 +91,19 @@ STEPS = {
     "IronGolem": ("sound", "IRON_GOLEM_STEP", 1.0), "Warden": ("sound", "WARDEN_STEP", 10.0),
     "AbstractFish": ("none",), "AbstractNautilus": ("none",), "Allay": ("none",), "Bee": ("none",), "HappyGhast": ("none",),
     "Turtle": ("young", "TURTLE_SHAMBLE", "TURTLE_SHAMBLE_BABY", 0.15, "5f05f12042e9"),
-    "Camel": ("sand", "CAMEL_STEP", "CAMEL_STEP_SAND", 1.0, "0649c103ce42"),
+    "Camel": ("sand", "CAMEL_STEP", "CAMEL_STEP_SAND", 1.0, "a96597bf9651"),
     "CamelHusk": ("sand", "CAMEL_HUSK_STEP", "CAMEL_HUSK_STEP_SAND", 0.4, "39c55413e7aa"),
     "Strider": ("lava", "STRIDER_STEP", "STRIDER_STEP_LAVA", 1.0, "aab3e4477ed3"),
-    "AbstractHorse": ("horse", "c7a7c194e92f"),
-    "CopperGolem": ("copper", "3c72408c95ac"),
+    "AbstractHorse": ("horse", "c7324e0a9bc8"),
+    "CopperGolem": ("copper", "31f22e39b274"),
     "SulfurCube": ("cube", "a3335115bda2"),
 }
 WHENS = {"young": "kYoung", "sand": "kOnSand", "lava": "kInLava"}
 STEP_SOUND = {
     "Zombie": "ZOMBIE_STEP", "Husk": "HUSK_STEP", "Drowned": "DROWNED_STEP", "ZombieVillager": "ZOMBIE_VILLAGER_STEP",
     "Skeleton": "SKELETON_STEP", "Stray": "STRAY_STEP", "Bogged": "BOGGED_STEP", "Parched": "PARCHED_STEP",
-    "WitherSkeleton": "WITHER_SKELETON_STEP",
+    "WitherSkeleton": "WITHER_SKELETON_STEP", "Frostbite": "FROSTBITE_STEP",
 }
-# AbstractHorse.isWoodSoundType: these of SoundType's. Told by the sound a block is placed with, which no other type has (its
-# step would not do: HARD_CROP has WOOD's, and a melon's stem is stood on - under a carpet).
-HORSE_WOOD = ("WOOD", "NETHER_WOOD", "STEM", "CHERRY_WOOD", "BAMBOO_WOOD")
 
 # ---- getSwimSound: entity.generic.swim, but for these. (field, a young one's)
 SWIMS = {
@@ -183,7 +180,7 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], cfloat32, d
                 movers += [fq] if b"MoverType" in code and b"SELF" in code else []
     declared: dict[str, dict[str, list[str]]] = {}
     for fq in named:
-        said = {m: body for m, body in _bodies(version, fq).items() if m in asked}
+        said = {m: body for m, body in _bodies(version, fq).items() if m in asked or m == "lambda$playStepSound$0"}
         if said:
             declared[fq.rsplit(".", 1)[1]] = said
     entity = declared.pop("Entity")
@@ -211,7 +208,7 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], cfloat32, d
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
         for fq in (n[:-6].replace("/", ".") for n in sorted(z.namelist())
                    if n.startswith("net/minecraft/world/entity/") and n.endswith(".class") and b"checkFallDamage" in z.read(n)):
-            if "  protected void checkFallDamage(double, boolean, BlockState, BlockPos);" in \
+            if "  protected void checkFallDamage(boolean, BlockState, BlockPos);" in \
                     pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [fq]), None, fields=False).splitlines():
                 empty.add(fq.rsplit(".", 1)[1])
     if empty != NEVER_LAND:
@@ -230,11 +227,12 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], cfloat32, d
         reads(cls, "nextStep", f"return this.moveDist + {_java(more)};")
     for cls, step in STEPS.items():
         if step[0] == "sound":
-            reads(cls, "playStepSound", f"this.playSound(SoundEvents.{step[1]}, {_java(step[2])}, 1);")
+            reads(cls, "playStepSound", f"this.playSound(SoundEvents.{step[1]}{'' if step[2] == 1 else f', {_java(step[2])}, 1'});")
         elif step[0] == "own":
             reads(cls, "playStepSound", f"this.playSound(this.getStepSound(), {_java(step[1])}, 1);")
         elif step[0] == "set":
-            reads(cls, "playStepSound", f"this.playSound(this.getSoundSet().stepSound().value(), {_java(step[2])}, 1);")
+            reads(cls, "playStepSound", f"this.getSoundSet().stepSound().ifPresent(&{cls}.lambda$playStepSound$0[this]);")
+            reads(cls, "lambda$playStepSound$0", f"this.playSound(s, {_java(step[2])}, 1);")
         elif step[0] == "none":
             reads(cls, "playStepSound")
         else:
@@ -257,21 +255,6 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], cfloat32, d
     for method, digest in PLAYER.items():
         held("Player", method, declared["Player"][method], digest)
 
-    # ---- the sounds a horse makes on wood
-    placed = {}     # SoundType: (volume, pitch, broken, walked on, placed, hit, landed on)
-    for line in pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, ["net.minecraft.world.level.block.SoundType"]), None,
-                              fields=False).splitlines():
-        m = re.fullmatch(r"\s+(\w+) = new SoundType\([^,]+, [^,]+, SoundEvents\.\w+, SoundEvents\.\w+, SoundEvents\.(\w+), .*\);", line)
-        if m:
-            placed[m.group(1)] = m.group(2)
-    if not set(HORSE_WOOD) <= set(placed):
-        die("gen_steps: SoundType is not made the way it is read here")
-    wood = [placed[name] for name in HORSE_WOOD]
-    if {name for name, place in placed.items() if place in wood} != set(HORSE_WOOD):
-        problems.append("a SoundType is placed with the sound of one of AbstractHorse.isWoodSoundType's: it is not told from it (gen_steps.HORSE_WOOD)")
-    horse = _bodies(version, "net.minecraft.world.entity.animal.equine.AbstractHorse")["isWoodSoundType"]
-    if set(re.findall(r"SoundType\.(\w+)", " ".join(horse))) != set(HORSE_WOOD):
-        problems.append(f"AbstractHorse.isWoodSoundType reads {horse}")
     # ---- a copper golem's, by how far it has weathered (CopperGolem.playStepSound: getOxidationLevel(getWeatherState()).stepSound())
     levels = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, ["net.minecraft.world.entity.animal.golem.CopperGolemOxidationLevels"]),
                            None, fields=True)
@@ -281,9 +264,6 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], cfloat32, d
         if not m:
             die(f"gen_steps: CopperGolemOxidationLevels.{state} is not made the way it is read here")
         green.append(sound(m.group(1)))
-    # (Game::play_step says how loud a block's step can be, before it looks which block: as loud as the row says, at the most.)
-    if max(b["sound"]["volume"] for b in game["blocks"].values()) > 1:
-        problems.append("a block's SoundType is louder than 1")
     if problems:
         die("gen_steps: what is heard of an entity that moves is not what was read (mcgen.py pseudo; then its tables):\n       " +
             "\n       ".join(problems))
@@ -400,8 +380,6 @@ inline constexpr Row kRows[entity_type::kCount] = {
              "// What a player's step sounds like, where one lies on the block it is on - in its place, or with the block muffled under it\n"
              "// (Entity.getPrimaryStepSoundBlockPos).\n" + tags.named("kInsideStep", "block", "inside_step_sound_blocks") +
              tags.named("kCombinationStep", "block", "combination_step_sound_blocks") +
-             "// AbstractHorse.isWoodSoundType, by the sound the block is placed with\n"
-             f"inline constexpr unsigned short kHorseWood[{len(HORSE_WOOD)}] = {{{', '.join(str(sound(w)) for w in wood)}}};\n"
              f"inline constexpr unsigned short kHorseStepWood = {sound('HORSE_STEP_WOOD')};\n"
              "// CopperGolemOxidationLevels, stepSound: by WeatheringCopper.WeatherState\n"
              f"inline constexpr unsigned short kCopperGolem[4] = {{{', '.join(str(i) for i in green)}}};\n\n"
@@ -409,7 +387,7 @@ inline constexpr Row kRows[entity_type::kCount] = {
              "namespace sound {\n")
     names = {i: n.split(":", 1)[1] for n, i in sounds.items()}
     made = {by[key] for by, _ in rows if by["heard"] for key in ("sound", "other", "swim", "swim_young")} | {sound("HORSE_STEP_WOOD")} | set(green)
-    made |= {sounds[b["sound"]["step"]] for b in game["blocks"].values()}
+    made |= {sounds[b["sound"]["step"]] for b in game["blocks"].values() if b["sound"]["step"]}
     made |= {step for registry in ("cow", "pig", "chicken", "wolf") for step in every(f"{registry}_sound_variant")}
     for i in sorted(made - {0}):
         o.append(f"inline constexpr unsigned {_ident(names[i])} = {i};\n")

@@ -187,7 +187,9 @@ struct ReactorConfig {
     // number that ends one - when all that came before it can be read by its owner.
     u32 asking_id = ~0u;
     std::function<void(u32)> ask;
-    u32 most_handshake = 1024;  // how large its frame can be: a proxy may say in it whom it brings
+    // How large its frame can be: three bytes at the most for each of the 1024 letters of the host, and five numbers about it
+    // (ClientIntentionPacket). A proxy may say in it whom it brings, and then it is larger.
+    u32 most_handshake = 3 * 1024 + 32;
     bool header_first = false;  // whether a connection begins with something that is no frame (PreSink::on_header)
 
     // ---- what may wait. Bounds of this server's own.
@@ -276,10 +278,11 @@ class Reactor {
     void run_on_loop(std::function<void()> fn);
 
     // ---- [loop] API for PreSink -------------------------------------------------------------
+    // Null: it is gone - or was told to go meanwhile (close_after_flush): an answer that was asked for it is nobody's then.
     Conn* lookup(u32 slot, u32 gen) {
         if (slot >= cfg_.max_conns) return nullptr;
         Conn& c = conns_[slot];
-        return (c.open && c.gen == gen && !c.closing) ? &c : nullptr;
+        return (c.open && c.gen == gen && !c.closing && !c.close_after_send) ? &c : nullptr;
     }
     template <class P>
     void send(Conn& c, const P& pkt) {
@@ -290,8 +293,10 @@ class Reactor {
         c.out.append(framed.data(), framed.size());
         mark_dirty(c);
     }
-    void enable_encryption(Conn& c, const u8 key[16]);
-    void set_compression(Conn& c, i32 threshold) { c.threshold = threshold; }
+    // From here on: what is read behind the frame that is being handled (PreSink::on_frame), and what is sent behind what was
+    // staged up to now.
+    void enable_encryption(Conn& c, const crypto::StreamKey& in, const crypto::StreamKey& out);
+    void set_compression(Conn& c, i32 threshold) { c.threshold = threshold; }  // the same, of both
     void set_phase(Conn& c, Phase p);
     void close(Conn& c);              // drop now
     void close_after_flush(Conn& c);  // send what is staged/queued, then drop

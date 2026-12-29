@@ -351,7 +351,7 @@ void read_told(const base::ByteBuf& body, u32 sections, Told& t) {
         Told::Section& s = t.sections.emplace_back();
         s.non_air = r.be16(), s.fluids = r.be16();
         s.states = container(r, 4096, 8, 4);
-        s.biomes = container(r, 64, 3, 1);
+        s.biomes = container(r, 4096, 8, 1);
     }
     ASSERT_EQ(static_cast<usize>(r.p - first), t.sections_bytes);
     t.block_entities = r.varint();
@@ -415,7 +415,7 @@ TEST(TallWorld, AClientIsToldOfEverySection) {
             const Told::Section& s = t.sections[si];
             ASSERT_EQ(s.non_air, chunk.sections[si].non_air) << si;
             ASSERT_TRUE(s.states == blocks_of(chunk.sections[si])) << si;
-            ASSERT_EQ(s.biomes, std::vector<u32>(64, 39));
+            ASSERT_EQ(s.biomes, std::vector<u32>(4096, 39));
         }
         // Light section i is the one of y = lowest section - 1 + i, and the last is over the world.
         u32 lit = 0;
@@ -578,8 +578,8 @@ TEST(TallWorld, AChunkComesBackAsItWas) {
         const bool like_the_games =
             (height.min_y == -64 && height.sections == 24) || (height.min_y == 0 && height.sections == 16);
         EXPECT_EQ(bytes.data[1] >> 7, like_the_games ? 0 : 1);
-        EXPECT_EQ(bytes.data[10], height.sections);
-        EXPECT_EQ(bytes.data[11], static_cast<u8>(like_the_games ? static_cast<i32>(height.sections) + 2 : height.min_y / 16));
+        EXPECT_EQ(bytes.data[12], height.sections);
+        EXPECT_EQ(bytes.data[13], static_cast<u8>(like_the_games ? static_cast<i32>(height.sections) + 2 : height.min_y / 16));
         EXPECT_EQ(ticks.data[0], height.sections > 32 ? 2 : 1);
 
         const Kept back(bytes, w.dim.layout());
@@ -751,7 +751,7 @@ TEST(TallWorld, PointsOfInterestKeepTheirPlacesWhenAWorldGrows) {
     put(was, -60), put(was, 70), put(was, 319);
     base::ByteBuf file;
     was.write(file);
-    EXPECT_EQ(file.data[0], 1);  // (as ever: a server from before reads it)
+    EXPECT_EQ(static_cast<i8>(file.data[3]), -4);  // (behind the version and the data version)
     poi::Index taller(-127, 254, -4);
     ASSERT_TRUE(taller.read({file.data, file.len}));
     for (const i32 y : {-60, 70, 319}) EXPECT_NE(taller.type_at({5, y, 6}), poi::kNoType) << y;
@@ -761,12 +761,12 @@ TEST(TallWorld, PointsOfInterestKeepTheirPlacesWhenAWorldGrows) {
     put(taller, 2000), put(taller, -2032);
     base::ByteBuf now;
     taller.write(now);
-    EXPECT_EQ(now.data[0], 2);
-    EXPECT_EQ(static_cast<i8>(now.data[1]), -127);
+    EXPECT_EQ(now.data[0], 3);
+    EXPECT_EQ(static_cast<i8>(now.data[3]), -127);
     taller.begin_file();
     ASSERT_TRUE(taller.write_some(100));
     proto::Reader whole(taller.file().data, taller.file().len), short_one(now.data, now.len);
-    for (proto::Reader* r : {&whole, &short_one}) r->u8v(), r->u8v();
+    for (proto::Reader* r : {&whole, &short_one}) r->be32();
     EXPECT_EQ(whole.varint(), short_one.varint());
     EXPECT_EQ(std::vector<u8>(whole.p, whole.end), std::vector<u8>(short_one.p, short_one.end));
     for (const base::ByteBuf* bytes : std::initializer_list<const base::ByteBuf*>{&now, &taller.file()}) {

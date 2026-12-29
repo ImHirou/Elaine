@@ -24,7 +24,9 @@ generator has a table for - it stops at the first that is not - or in `UNPORTED_
 would take; `world::block_transform` reads the table, `Game::transform_block` runs it. Where a data pack says something of `block_transformer/`,
 or changes a tag that the jar's name, all of them are trees (`packs::BlockTransformers`, `Library::transformers`) and the table is not asked: `transform_by_rows` and
 `transform_by_packs` each fill a `Transformed`, and what comes of that is one piece of code. What the trees of all clicks of a tick may ask together
-is `transform_left_` (some three milliseconds). A stack is used up, or worn, ahead of the block, as in vanilla: what the block sets off finds it so.
+is `transform_left_` (some three milliseconds). A stack is used up (`BlockTransform::consumes`: a transform says so unless it says otherwise, as those do that scrape copper), or worn, ahead of the block, as in
+vanilla: what the block sets off finds it so. **Honeycomb has a class and no such component**: a player waxes by `HoneycombItem.useOn` (`Game::use_honeycomb`); the entry `minecraft:honeycomb` is
+there for its `dispense_behavior`, which runs it with nobody's hand (`Game::transform_by_nobody`) - and for a stack that says it.
 
 A use that copies what a stack holds into something that keeps it - a block entity, a mob - asks `Game::may_use`
 before it does, and does nothing where that says no: a stack may be a megabyte, and a click is twenty bytes
@@ -56,6 +58,13 @@ second for each player, until the compass has seen it: a view that goes takes th
 **The debug stick** (`server/items/debug_stick.cpp`) sets a block to a state its neighbours were not asked about, through `Game::set_block` with
 vanilla's flags (18), and only a block that `/setblock` would set; what it has chosen of each block is its own component.
 
+**What a dispenser does with a stack** is the component `dispense_behavior`: the name of an entry of `minecraft:dispense_behavior`, or a list of behaviours that
+stands in the stack. `item/dispense_behavior.hpp` has the one codec for both, a pack's files too (`read_dispense_behaviors`), and what a stack says
+(`dispense_behavior_of`: an entry by its number, a list, nothing); what each behaviour does is the dispenser's (`server/redstone/`). It goes to a client as a tag.
+
+**Whether there may be such a stack** is `item::valid_stack` (`ItemStack.validateStrict`), asked where a line, a pack or a container makes one of what it was told: not
+damageable and stackable at once, no more than its stack takes, not worn down to its end - in vanilla's words, which a line answers with.
+
 ## What a stack says of itself
 
 What the server acts by - what is eaten, worn, mined and hit with - is a row of the generated tables for an item's own components, and
@@ -71,7 +80,8 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
 - **What an accessor hands out lies in the patch** where the patch says it: a sound's name (`item::Sound`), a list of effects
   (`item::ConsumeEffects`). Whoever acts by it holds a copy of the stack for as long, for what it does may be the end of the one in the hand.
 - **A sound may be nobody's**: `item::Sound` is an entry of the registry or a name that is written out, with a range of its own perhaps.
-  `Game::play_sound` takes either; a row's is `Sound::of`. It asks whose stack says it, for that player pays: a name may be 32 KB long and be heard
+  **Or there is none** (26.4: `consumable`, `equippable`, `block_transformer`, a dispensed projectile, whose sound may be left out): then it is false,
+  `play_sound` passes over it, and what would be drawn for its pitch is not drawn. `Game::play_sound` takes either; a row's is `Sound::of_row`, whose none is 0xFFFF. It asks whose stack says it, for that player pays: a name may be 32 KB long and be heard
   everywhere, a bite may end with sixty-four of them and be over in a tick. So they are counted (`count_loud`) in a tick too, and a name over
   `Tracker::kHeavyBytes` goes only if the purse has it (`pay_long_name`).
 - **What is done in a tick is paid for as what a packet does.** A heavy stack that is had over time is asked for as one that is had at once

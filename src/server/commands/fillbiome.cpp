@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// /fillbiome: FillBiomeCommand (26.3), LevelChunkSection.fillBiomesFromNoise, ChunkMap.resendBiomesForChunks.
+// /fillbiome: FillBiomeCommand (26.4), ChunkAccess.fillBiomes, ChunkMap.resendBiomesForChunks.
 //
-// A biome is a cell's of four blocks each way (QuartPos). The chunks the box lies in have all their cells set anew - those within
-// it to the biome that was asked for, if the filter lets them, the others to what they are -, and whoever has been sent one is
-// told its biomes: a client then draws its grass and its water anew. What goes by a biome here goes by the chunk's own, and by
+// A biome is a block's. The chunks the box lies in have theirs set anew - those within it to the biome that was asked for, if the
+// filter lets them, the others to what they are -, and whoever has been sent one is told its biomes: a client then draws its
+// grass and its water anew. What goes by a biome here goes by the chunk's own, and by
 // the new one from then on; what was found out about the chunk as it came is found out again.
 #include <algorithm>
 #include <vector>
@@ -24,9 +24,6 @@ namespace {
 
 Text tr(std::string_view key) { return Text::translatable(key); }
 
-// "QuartPos.toBlock(QuartPos.fromBlock(blockCoord))"
-i32 quantize(i32 v) { return v >> 2 << 2; }
-
 // What of it goes into one packet: no client takes more than two megabytes in one. (Vanilla sends all in one: under the limit it
 // begins with that is a tenth of this. What somebody makes of the limit with a rule is told in several.)
 constexpr usize kMostAPacket = 1u << 20;
@@ -42,8 +39,6 @@ i32 Game::Land::fillbiome(Invocation& in) {
     const u16 to_fill = static_cast<u16>(in.value("biome")->integer);
     const cmd::Value* const named = in.value("filter");
     const std::vector<u64> filter = named ? biomes_named(*named) : std::vector<u64>((world::biome_count() + 63) / 64, ~u64{0});
-    a = {quantize(a.x), quantize(a.y), quantize(a.z)};
-    b = {quantize(b.x), quantize(b.y), quantize(b.z)};
     const BlockPos lo{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)};
     const BlockPos hi{std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)};
     const i64 volume = (i64{hi.x} - lo.x + 1) * (i64{hi.y} - lo.y + 1) * (i64{hi.z} - lo.z + 1);
@@ -56,25 +51,27 @@ i32 Game::Land::fillbiome(Invocation& in) {
     for (i32 cz = lo.z >> 4; cz <= hi.z >> 4; ++cz)
         for (i32 cx = lo.x >> 4; cx <= hi.x >> 4; ++cx) {
             world::Chunk& c = *g.world_.find(cx, cz);
-            // makeResolver: "region.isInside(blockX, blockY, blockZ) && filter.test(currentBiome)"
-            const auto becomes = [&](i32 qx, i32 qy, i32 qz, u16 now) {
-                const i32 x = qx * 4, y = qy * 4, z = qz * 4;
-                if (x < lo.x || x > hi.x || y < lo.y || y > hi.y || z < lo.z || z > hi.z || !(filter[now >> 6] >> (now & 63) & 1))
-                    return now;
-                return to_fill;
+            // makeResolver: "if (region.isInside(blockX, blockY, blockZ) && filter.test(currentBiome)) { if
+            // (!currentBiome.is(toFill)) count.increment(); return toFill; }", and what it was otherwise.
+            const auto filled = [&](i32 x, i32 y, i32 z, u16 now) {
+                return x >= lo.x && x <= hi.x && y >= lo.y && y <= hi.y && z >= lo.z && z <= hi.z &&
+                       (filter[now >> 6] >> (now & 63) & 1);
             };
             i32 changed = 0;
-            const i32 x0 = std::max(lo.x >> 2, cx * 4), x1 = std::min(hi.x >> 2, cx * 4 + 3);
-            const i32 z0 = std::max(lo.z >> 2, cz * 4), z1 = std::min(hi.z >> 2, cz * 4 + 3);
-            for (i32 qy = lo.y >> 2; qy <= hi.y >> 2; ++qy)
-                for (i32 qz = z0; qz <= z1; ++qz)
-                    for (i32 qx = x0; qx <= x1; ++qx) {
-                        const u16 now = g.noise_biome_at(qx * 4, qy * 4, qz * 4);
-                        changed += now != to_fill && becomes(qx, qy, qz, now) == to_fill;
+            const i32 x0 = std::max(lo.x, cx * 16), x1 = std::min(hi.x, cx * 16 + 15);
+            const i32 z0 = std::max(lo.z, cz * 16), z1 = std::min(hi.z, cz * 16 + 15);
+            const i32 y0 = std::max(lo.y, g.world_.min_y()), y1 = std::min(hi.y, g.world_.max_y());
+            for (i32 y = y0; y <= y1; ++y)
+                for (i32 z = z0; z <= z1; ++z)
+                    for (i32 x = x0; x <= x1; ++x) {
+                        const u32 up = static_cast<u32>(y - g.world_.min_y());
+                        const u16 now =
+                            c.biome_at(up >> 4, (up & 15) << 8 | (static_cast<u32>(z) & 15) << 4 | (static_cast<u32>(x) & 15));
+                        changed += now != to_fill && filled(x, y, z, now);
                     }
             if (changed == 0) continue;  // (one that has them all is not told, and not written)
             count += changed;
-            g.world_.refill_biomes(c, becomes);
+            g.world_.refill_biomes(c, y0, y1, [&](i32 x, i32 y, i32 z, u16 now) { return filled(x, y, z, now) ? to_fill : now; });
             g.look_at_new_chunk(c);  // (is it cold somewhere now?)
             g.spawn_categories_ |= natural_categories(c);
             chunks.push_back(&c);

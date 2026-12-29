@@ -77,10 +77,23 @@ struct GenChunk {
     u8 sections_count = 0;
     u8 version = 0;          // how many passes of decoration it has been through
     bool decorated = false;  // its own features have run (ChunkStatus.FEATURES)
-    // The biome of every cell (4x4x4 blocks), by section, and in one by y << 4 | z << 2 | x - and
-    // which biomes there are among them.
-    u16* cells = own_cells_;
+    // The biomes of its blocks, as the finished chunk has them (Chunk::biome_of, Chunk::biomes; `several` lies in the arena, or
+    // is null). And those in the palettes of vanilla's sections, which is what features are looked for by: of each section what
+    // its blocks are and the first of its own cells (worldgen::ZoomedBiomes::first_of).
+    u16* biome = own_biome_;
+    BiomeSection* several = nullptr;
     base::Bits biomes_present;
+    // LevelChunkSection.getBiome, of a block by where it is: (y - min_y) << 8 | z << 4 | x.
+    ALWAYS_INLINE u16 biome_at(u32 at) const {
+        const u32 si = at >> 12;
+        return UNLIKELY(several != nullptr) && several[si].bits ? several[si].at(at & 4095) : biome[si];
+    }
+    // Every section is of one biome, the same.
+    void one_biome(u16 id) {
+        std::fill_n(biome, sections_count, id);
+        several = nullptr;
+        biomes_present.set(id);
+    }
     // The first free y of every column for each heightmap, counted from the bottom of the world;
     // by x + z * 16.
     i16 height[heightmap::kCount][256];
@@ -105,12 +118,12 @@ struct GenChunk {
   private:
     static void* room(usize bytes);
     static usize more_bytes(u32 sections) {
-        return sections <= kMaxSections ? 0 : (sections - kMaxSections) * sizeof(Section) + usize{sections} * 64 * sizeof(u16);
+        return sections <= kMaxSections ? 0 : (sections - kMaxSections) * sizeof(Section) + usize{sections} * sizeof(u16);
     }
-    u16 own_cells_[kMaxSections * 64];
+    u16 own_biome_[kMaxSections] = {};
 
   public:
-    SectionRow sections;  // (the last; a tall chunk's others are behind them, and its cells behind those)
+    SectionRow sections;  // (the last; a tall chunk's others are behind them, and the biomes of all behind those)
 };
 
 // The note of the piece `key` names, as the chunk at (cx, cz) finds it when the piece is placed
@@ -149,5 +162,7 @@ void put_note(Chunks&& chunks, i32 cx, i32 cz, const GenNote& note, i32 cx0, i32
 // it first ticks, its scheduled ticks. `out.chunk` has its place and its height (load_chunk); what follows
 // from the blocks is derive()'s, as for a chunk that was read.
 void finish_chunk(GenChunk& g, LoadedChunk& out);
+// Its block entities as ChunkParts::made_block_entities has them.
+std::span<const u8> made_block_entities(const GenChunk& g, ChunkArena& arena);
 
 }  // namespace world

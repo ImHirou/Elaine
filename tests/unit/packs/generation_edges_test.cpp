@@ -30,10 +30,7 @@ std::string of_one(const char* type, const std::string& input) {
 std::string clamped(const std::string& input, const char* min, const char* max) {
     return R"({"type":"clamp","input":)" + input + R"(,"min":)" + min + R"(,"max":)" + max + "}";
 }
-std::string cells(const std::string& input, i32 xz = 4, i32 y = 8) {
-    return R"({"type":"interpolated","cell_size_xz":)" + std::to_string(xz) + R"(,"cell_size_y":)" + std::to_string(y) +
-           R"(,"input":)" + input + "}";
-}
+std::string cells(const std::string& input, i32 xz = 4, i32 y = 8) { return in_cells(input, xz, y); }
 std::string choice(const std::string& input, const std::string& from, const std::string& to, const std::string& within,
                    const std::string& without) {
     return R"({"type":"range_choice","input":)" + input + R"(,"min_inclusive":)" + from + R"(,"max_exclusive":)" + to +
@@ -56,9 +53,11 @@ struct Settings {
     i32 sea = 63;
 
     std::string json() const {
-        return R"({"settings":{"noise":)" + noise + R"(,"default_block":"stone","default_fluid":"water","noise_router":{)" +
+        // (What no rule before it has made something of is stone: else it is air.)
+        const std::string all = R"({"type":"sequence","sequence":[)" + rule + "," + kStone + "]}";
+        return R"({"settings":{"noise":)" + noise + R"(,"default_fluid":"water","noise_router":{)" +
                R"("temperature":0,"vegetation":0,"continents":0,"erosion":0,"depth":0,"ridges":0,"chunk_surface_level":)" +
-               level + R"(,"final_density":)" + density + R"(},"material_rule":)" + rule + R"(,"spawn_target":[],"sea_level":)" +
+               level + R"(,"final_density":)" + density + R"(},"material_rule":)" + all + R"(,"spawn_target":[],"sea_level":)" +
                std::to_string(sea) + R"(,"disable_mob_generation":false,"legacy_random_source":false)" +
                (aquifers.empty() ? "" : R"(,"aquifers":)" + aquifers) + R"(},"biome_source":)" + source + "}";
     }
@@ -282,16 +281,16 @@ TEST_F(GenerationEdges, WhatRoundsIsLeftRoom) {
     hold(edges);
 }
 
-// A cell from the bottom of the world to its top: every block of it rounds the same way.
+// A cell from the bottom of the world to its top, as high as there are any: what its topmost blocks come to may round beyond the
+// corner over them.
 TEST_F(GenerationEdges, ACellMayBeAsHighAsTheWorld) {
-    const double rise = 384 * 1.5002 * 1.1920928955078125e-7;
+    const double rise = 64 * 1.5002 * 1.1920928955078125e-7;
     const std::string flat = of_two("add", slope(0, 9, 0, 0, "x"), slope(0, 9, 0, 0, "z"));
     Edge e{"one cell"};
-    e.its.noise = R"({"min_y":0,"height":384})";
-    e.its.density =
-        choice(cells(of_two("add", slope(0, 384, 1, 1 + rise), flat), 4, 384), "-1", number(1 + rise + 2.1e-5), "1", "-1");
+    e.its.noise = R"({"min_y":0,"height":64})";
+    e.its.density = choice(cells(of_two("add", slope(0, 64, 1, 1 + rise), flat), 4, 64), "-1", number(1 + rise), "1", "-1");
     e.chunks = 1;
-    hold({e}, 0, 384);
+    hold({e}, 0, 64);
 }
 
 // The cells of a world are as small as the smallest that a function of it is interpolated in, and a larger one's hold some of
@@ -418,7 +417,7 @@ double seconds_of(const worldgen::NoiseWorld& of) {
     const auto terrain = std::make_unique<worldgen::Terrain>();
     terrain->begin(of, 3, 4);
     worldgen::NoiseChunk chunk(of, sampler, 3, 4);
-    fill_from_noise(chunk, *terrain);
+    terrain_steps::noise_alone(of, chunk, *terrain, of.default_block());
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
 }
 
@@ -512,7 +511,6 @@ TEST_F(GenerationEdges, AWorldMayBeAsHighAsAny) {
     const auto terrain = std::make_unique<Terrain>();
     const auto grid = std::make_unique<BiomeGrid>();
     const auto mask = std::make_unique<CarvingMask>();
-    std::vector<u16> own(kSections * 64);
     for (const i32 cx : {3, -700}) {
         const std::unique_ptr<world::GenChunk> room(world::GenChunk::make(kSections));
         world::GenChunk& made = *room;
@@ -520,21 +518,23 @@ TEST_F(GenerationEdges, AWorldMayBeAsHighAsAny) {
         ASSERT_EQ(made.sections_count, kSections);
         sampler.reset(), climate.reset(), uncached.reset();
         terrain->begin(as_vanilla, cx, 5);
-        fill_biome_grid(climate, as_vanilla.generation(), cx, 5, kLowest, kSections, *grid, own.data());
+        fill_biome_grid(climate, as_vanilla.generation(), cx, 5, kLowest, kSections, *grid, nullptr);
         NoiseChunk chunk(as_vanilla, sampler, cx, 5);
-        fill_from_noise(chunk, *terrain);
-        build_surface(as_vanilla, chunk, *grid, *terrain);
-        CarverBiomes biomes{uncached, as_vanilla.generation()};
-        carve(as_vanilla, chunk, biomes, *mask, *terrain);
+        mark_carved(as_vanilla, uncached, cx, 5, *mask);
+        build_terrain(as_vanilla, chunk, *grid, mask.get(), *terrain);
+        const ZoomedBiomes biome_of(*grid, as_vanilla.zoom_seed());
         u32 stone = 0, filled = 0;
         for (u32 si = 0; si < kSections; ++si) {
-            u32 differ = 0;
+            u32 differ = 0, other_biome = 0;
             for (u32 i = 0; i < 4096; ++i) {
                 const u16 block = terrain->blocks[si * 4096 + i];
                 differ += made.sections[si].get(i) != block, stone += block == terrain->blocks[0], filled += block != world::kAir;
+                other_biome += made.biome_at(si * 4096 + i) != biome_of.at(cx * 16 + static_cast<i32>(i & 15),
+                                                                           kLowest + static_cast<i32>(si * 16 + (i >> 8)),
+                                                                           5 * 16 + static_cast<i32>(i >> 4 & 15));
             }
             ASSERT_EQ(differ, 0u) << "section " << si << " of chunk " << cx;
-            for (u32 i = 0; i < 64; ++i) ASSERT_EQ(made.cells[si * 64 + i], own[si * 64 + i]) << si;
+            ASSERT_EQ(other_biome, 0u) << "section " << si << " of chunk " << cx;
         }
         EXPECT_GT(stone, 50'000u);  // (as the lowest of all, and what lies on that)
         EXPECT_GT(filled, stone);

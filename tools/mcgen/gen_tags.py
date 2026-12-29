@@ -29,19 +29,21 @@ KINDS = {
     "block": ("Block", False), "item": ("Item", False), "entity_type": ("EntityType", False), "fluid": ("Fluid", False), "potion": ("Potion", False),
     "game_event": ("GameEvent", False), "point_of_interest_type": ("PoiType", False),
     "worldgen/biome": ("Biome", True), "worldgen/structure": ("Structure", True), "enchantment": ("Enchantment", True),
+    "block_sound_set": ("BlockSoundSet", True),
 }
 
 # What the C++ asks by itself (`tag::has(tag::block::kBanners, block)`), where no generator has a table that it would stand with.
 CODE = {
     "block": ("all_hanging_signs", "anvil", "banners", "beehives", "blocks_wind_charge_explosions", "candle_cakes", "campfires", "candles", "convertible_to_mud", "copper_chests", "copper_golem_statues", "coral_blocks", "cushion_uses_collision_shape",
-              "enchantment_power_provider", "enchantment_power_transmitter", "fences", "fire", "leaves", "lightning_rods", "nether_portal_frame", "nylium", "portals", "rails", "snow", "speleothems",
-              "supports_chorus_plant", "supports_frogspawn", "supports_melon_stem", "supports_melon_stem_fruit", "supports_pumpkin_stem", "supports_pumpkin_stem_fruit", "trapdoors",
+              "enchantment_power_provider", "enchantment_power_transmitter", "fences", "fire", "jukebox_containers", "leaves", "lightning_rods", "melts_icicle_above", "nether_portal_frame", "nylium", "portals", "rails", "snow", "speleothems",
+              "supports_chorus_plant", "supports_frogspawn", "supports_melon_stem", "supports_melon_stem_fruit", "supports_pumpkin_stem", "supports_pumpkin_stem_fruit",
               "wall_corals", "wall_hanging_signs", "wooden_shelves"),
     "item": ("arrows", "candles"),
-    "entity_type": ("beehive_inhabitors", "deflects_projectiles", "impact_projectiles", "not_affected_by_geysers", "redirectable_projectile"),
+    "entity_type": ("beehive_inhabitors", "deflects_projectiles", "does_not_break_brittle_ice", "impact_projectiles", "not_affected_by_geysers", "redirectable_projectile"),
     "fluid": ("axolotl_tries_to_find", "bubble_column_can_occupy", "dolphin_tries_to_find", "frog_tries_to_find_land_near", "supports_frogspawn", "supports_lily_pad", "water"),
     "worldgen/biome": ("produces_corals_from_bonemeal", "water_on_map_outlines"),
     "enchantment": ("curse",),
+    "block_sound_set": ("sounds_wooden",),
 }
 
 # Who else sees to a tag that a generator asks for: by the generator's function, for it is what makes a table of it.
@@ -60,6 +62,8 @@ ELSEWHERE: dict[str, str] = {
     r"^gen_mining\.py:\d+ (items|exclusive|emit)$": "server/packs/followed.cpp: which enchantments an item takes, by what it is mended",
     # Made of the tags as the server started with them, for as long as it runs: what is generated is a function of the seed (AGENTS.md, rule 12).
     r"^(gen_features|gen_structures|gen_worldgen)\.py:": "worldgen",
+    # (What a data pack says of `block_sound_set` is not read: which blocks sound of wood is the jar's.)
+    r"^gen_steps\.py:\d+ emit$": "gen::steps::kHorseWood",
 }
 
 # Tags that a class asks for and that the jar has no file of: nothing is in them until a data pack says so.

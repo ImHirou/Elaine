@@ -8,11 +8,13 @@
     refusal_probe.py diff <vanilla.json> <ours.json>
 
 A case is a connection of its own. It goes as far as the state the case is about, sends one packet - one that is cut
-short, goes on behind its end or holds what there is not, or an answer to what nobody asked - and, in play, a ping
-behind it. The record is what came of it: the words of the disconnect, "closed" without any, or "stays": the ping was
-answered. (Beside them stand packets that look as wrong and that vanilla skips, and the longest that it takes.)
+short, goes on behind its end or holds what there is not, or an answer to what nobody asked - and, in play, asks for
+its statistics behind it. The record is what came of it: the words of the disconnect, "closed" without any, or "stays":
+those were sent. (Beside them stand packets that look as wrong and that vanilla skips, and the longest that it takes.)
 
-Nothing here waits for a tick: vanilla decodes on its network's thread, and answers a ping there. Every case joins
+Nothing here waits for a time. Vanilla decodes on its network's thread and answers a ping there, but what a handler
+throws it finds out in the tick that handles the packet - which is the server's thread, and the one that sends the
+statistics, behind it. (With a ping for them, a player whom the next tick puts out had "stayed".) Every case joins
 under a name of its own, made of the first that compare.py hands over.
 
 Reading the diff:
@@ -46,8 +48,8 @@ PROTOCOL = mc.META["protocol"]
 SURVIVAL = "survival"   # play, as one who has no infinite materials
 
 
-def intention(protocol: int, intent: int) -> bytes:
-    return varint(protocol) + mc.mc_str("localhost") + struct.pack(">H", 25565) + varint(intent)
+def intention(protocol: int, intent: int, host: str = "localhost") -> bytes:
+    return varint(protocol) + mc.mc_str(host) + struct.pack(">H", 25565) + varint(intent)
 
 
 # (what, the state it is sent in, the packet - or an id -, its payload)
@@ -58,11 +60,19 @@ CASES = [
     ("handshake: one before that", "handshake", "intention", intention(753, 2)),
     ("handshake: a transfer", "handshake", "intention", intention(PROTOCOL, 3)),
     ("handshake: a transfer of an older client", "handshake", "intention", intention(753, 3)),
+    ("handshake: a host as long as it may be", "handshake", "intention", intention(753, 2, WIDE * 1024)),
+    ("handshake: a host too long", "handshake", "intention", intention(753, 2, "x" * 1025)),
+    ("handshake: an intent there is not", "handshake", "intention", intention(PROTOCOL, 4)),
     ("login: a name with a space in it", "login", "hello", mc.mc_str("has space") + bytes(16)),
     ("login: a name with a letter that is not ASCII", "login", "hello", mc.mc_str("Zo\u00eb") + bytes(16)),
     ("login: a name that is too long", "login", "hello", mc.mc_str("x" * 17) + bytes(16)),
     ("login: a hello cut short", "login", "hello", mc.mc_str("Short")),
-    ("login: a key", "login", "key", varint(1) + b"\x00" + varint(1) + b"\x00"),
+    ("login: a key", "login", "key", mc.key_body(mc.X25519_HEAD + b"\x09" + bytes(31), bytes(32))),
+    ("login: a key of nought", "login", "key", mc.key_body(mc.X25519_HEAD + bytes(32), bytes(32))),
+    ("login: a key of another curve", "login", "key", mc.key_body(bytes.fromhex("3042300506032b656f033900") + bytes(56), bytes(32))),
+    ("login: a key that is none", "login", "key", mc.key_body(b"\x00", bytes(32))),
+    ("login: a key cut short", "login", "key", mc.key_body(mc.X25519_HEAD + b"\x09" + bytes(31), bytes(31))),
+    ("login: options applied too soon", "login", "options_applied", b""),
     ("login: acknowledged too soon", "login", "login_acknowledged", b""),
     ("login: no such id", "login", NO_SUCH_ID, b""),
     ("login: a cookie", "login", "cookie_response", COOKIE),
@@ -72,6 +82,9 @@ CASES = [
     ("configuration: options cut short", "configuration", "client_information", mc.mc_str("en_us")),
     ("configuration: a code of conduct accepted", "configuration", "accept_code_of_conduct", b""),
     ("configuration: no such id", "configuration", NO_SUCH_ID, b""),
+    ("configuration: finished too soon", "configuration", "finish_configuration", b""),
+    ("configuration: a pack loaded that nobody sent", "configuration", "resource_pack", bytes(16) + varint(0)),
+    ("configuration: a pack accepted that nobody sent", "configuration", "resource_pack", bytes(16) + varint(3)),
     ("a keep-alive", "play", "keep_alive", bytes(8)),
     ("a keep-alive cut short", "play", "keep_alive", bytes(7)),
     ("a cookie", "play", "cookie_response", COOKIE),
@@ -83,7 +96,12 @@ CASES = [
     ("a slot and 100000 bytes", "play", "set_carried_item", struct.pack(">h", 1) + bytes(100000)),
     ("a payload too long", "play", "custom_payload", mc.mc_str("minecraft:x") + bytes(140000)),
     ("a payload as long as it may be", "play", "custom_payload", mc.mc_str("minecraft:register") + bytes(32767)),
-    ("the tenth of nine actions", "play", "player_action", varint(9) + BLOCK + b"\x00" + varint(0)),
+    ("the eleventh of ten actions", "play", "player_action", varint(10) + BLOCK + b"\x00" + varint(0)),
+    ("an action with a number below nought", "play", "player_action", varint(1) + BLOCK + b"\x00" + varint(0xFFFFFFFF)),
+    ("a brand said a second time", "play", "custom_payload", mc.mc_str("minecraft:brand") + mc.mc_str("vanilla")),
+    ("a brand cut short", "play", "custom_payload", mc.mc_str("minecraft:brand") + varint(9) + b"van"),
+    ("no mods at all", "play", "custom_payload", mc.mc_str("minecraft:mod_list") + varint(0)),
+    ("a mod with a name that is none", "play", "custom_payload", mc.mc_str("minecraft:mod_list") + varint(1) + mc.mc_str("A mod") + varint(0)),
     ("the eighth of seven commands", "play", "player_command", varint(0) + varint(7) + varint(0)),
     ("the fourth of three client commands", "play", "client_command", varint(3)),
     ("a subscription there is not", "play", "debug_subscription_request", varint(1) + varint(99)),
@@ -93,7 +111,7 @@ CASES = [
     ("a click with an item there is not", "play", "container_click",
      varint(0) + varint(0) + struct.pack(">hb", 9, 0) + varint(0) + varint(0) + b"\x01" + varint(99999) + varint(1) +
      varint(0) + varint(0)),
-    ("a number key pressed beside the slots", "play", "container_click",     # (throws in its handler, which is logged)
+    ("a number key pressed beside the slots", "play", "container_click",     # (throws in its handler)
      varint(0) + varint(0) + struct.pack(">hb", -999, 0) + varint(2) + varint(0) + b"\x00"),
     ("a click with 129 slots", "play", "container_click",
      varint(0) + varint(1) + struct.pack(">hb", 9, 0) + varint(0) + varint(129)),
@@ -149,7 +167,7 @@ def outcome(c: mc.Client) -> list:
             return ["told", json.loads(r.str())]
         if got == "disconnect":
             return ["told", r.nbt()]
-        if got == "pong_response":
+        if got == "award_stats":
             return ["stays"]
         if got == "keep_alive":
             c.send("keep_alive", r.take(8))
@@ -184,8 +202,10 @@ def record(port: int, out: str, name: str, console: str, only: list[str]) -> Non
         if state == "handshake":
             c.state = "login"      # (what is said to it is said in the state it asked for)
         if c.state == "play":
-            data += c.frame("ping_request", struct.pack(">q", i))
+            data += c.frame("client_command", varint(1))      # REQUEST_STATS
         c.send_raw(data)
+        if packet == "login_acknowledged":  # (what it would have switched on is, before it is asked whether it was its turn)
+            c.threshold = 256
         rows.append([what, outcome(c)])
         c.close()
     Path(out).write_text(json.dumps(rows, indent=1))

@@ -149,6 +149,12 @@ bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3]) 
         out[0] = about.x + 0.5, out[1] = about.y, out[2] = about.z + 0.5;
         return true;
     }
+    // "if (level.getServer().getWorldData().getGameType() == GameType.SPECTATOR) return completedFuture(atBottomCenterOf(
+    // spawnSuggestion))": who looks on from the start needs neither ground nor room.
+    if (default_mode_ == GameType::kSpectator) {
+        out[0] = about.x + 0.5, out[1] = about.y, out[2] = about.z + 0.5;
+        return true;
+    }
     if (default_mode_ != GameType::kAdventure) {
         if (!search.begun())
             search = SpawnSearch::begin(about, respawn_radius_, world_.border().distance(about.x, about.z),
@@ -298,6 +304,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       files_(workers, s.sync_chunk_writes, world.writes),
       rng_(base::now_ns() | 1) {
     DCHECK(owner_ < mail.owners() && there_.has(dimension));
+    generator_.seed_of_zoom = zoom_seed_;
     DCHECK(std::all_of(reactors_.begin(), reactors_.end(), [&](const auto& r) { return owner_ < r->owners(); }));
     ops_ = std::move(ops);
     access_ = shared.door().look()->access;
@@ -448,9 +455,10 @@ void Game::run() {
         // hub mailed (who arrives, what the console and the other games say), packets, then - if the
         // game is not frozen - the clocks; the level - its time, the
         // scheduled ticks of blocks and of fluids, the chunks' random ticks, block and light changes go out to
-        // whoever sees them (ServerChunkCache.broadcastChangedChunks), the entities are shown (ChunkMap.tick),
+        // whoever sees them (ServerChunkCache.broadcastChangedChunks), who sees which entity is looked at (ChunkMap.tick),
         // block events are sent, the entities tick (items, primed TNT; ServerPlayer.tick, which
-        // is the menu), then the block entities (furnaces) - then the per-connection tick (block
+        // is the menu), then the block entities (furnaces), and what all of that did to the entities is told
+        // (ChunkMap.sendEntityChanges) - then the per-connection tick (block
         // change acks, the player's own tick), the console, and one flush per player at the end.
         entities_ticked_ = false;
         tick_ms_ = t0 / base::kNsPerMs;
@@ -553,11 +561,9 @@ void Game::run() {
         over(Phase::kKeeping);
         const u64 t1 = base::now_ns();
         prepare_tracker();
-        update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
-        tracker_.tick(out_.data());
-        if (UNLIKELY(!tracker_.sightings().empty())) tell_seen();     // (whose bar goes with it)
-        if (UNLIKELY(!entity_sounds_.empty())) send_entity_sounds();  // (of what the tracker has just shown)
-        if (UNLIKELY(!new_entity_events_.empty())) send_new_entity_events();
+        update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, for who comes to see it
+        tracker_.look(out_.data());
+        tell_shown();
         track_ns += base::now_ns() - t1;
         over(Phase::kTracker);
         if (LIKELY(runs)) run_block_events();  // ...block events after the chunks and the tracker, before the entities
@@ -611,6 +617,16 @@ void Game::run() {
             if (UNLIKELY(!sign_editors_.open.empty())) tick_signs();
         }
         over(Phase::kBlockEntities);
+        // "entityTracking": what the tick did is told in the tick - in a game that stands too. (Whoever went meanwhile has moved
+        // the rows of others: who looks through whom is asked again.)
+        const u64 t_told = base::now_ns();
+        prepare_tracker();
+        update_dirty_effects();
+        tracker_.show_new(out_.data());
+        tell_shown();
+        tracker_.tell(out_.data());
+        track_ns += base::now_ns() - t_told;
+        over(Phase::kTracker);
         // LevelDebugSynchronizers.tick: behind the level's entities, in a game that stands too.
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
         if (UNLIKELY(portal_players_ != 0)) handle_portals(true);  // (a player's own tick, in a game that stands too)
@@ -742,6 +758,14 @@ void Game::run() {
         std::this_thread::yield();
         box_.flush();
     }
+}
+
+// Behind whatever the tracker has just shown: what somebody has to say of who sees it, and what was heard and said of it as it
+// was made, which is nothing to a client that has not been told of it.
+void Game::tell_shown() {
+    if (UNLIKELY(!tracker_.sightings().empty())) tell_seen();  // (whose bar goes with it)
+    if (UNLIKELY(!entity_sounds_.empty())) send_entity_sounds();
+    if (UNLIKELY(!new_entity_events_.empty())) send_new_entity_events();
 }
 
 // The hub's mail: read at the top of a loop, acted on where the loop has always done what it
@@ -1134,7 +1158,9 @@ Game::Found Game::place_traveller(Traveller& t) {
     // it.)
     const bool rides = t.arrival.rides, behind_it = rides || t.arrival.beside;
     Placed at;
-    Found found = find_place(t.arrival, coming(t.arrival, !behind_it, behind_it ? nullptr : &c.player.respawn), false, at);
+    Coming who = coming(t.arrival, !behind_it, behind_it ? nullptr : &c.player.respawn);
+    who.spectator = !behind_it && c.player.spectator();
+    Found found = find_place(t.arrival, who, false, at);
     if (found == Found::kWaits) return found;
     if (found == Found::kBounces) {  // (it has a place where it left: back it goes)
         at = {};
@@ -1179,13 +1205,14 @@ void Game::admit(Traveller& t) {
     const bool gone = t.closed || !t.kicks.empty() || routed_.gone(t.conn);
     JoinInfo info;
     const bool known = decode_join(t.join.data(), static_cast<u32>(t.join.size()), info);
-    // PlayerList.loadPlayerData. A file that cannot be read is not half taken: the player starts
-    // anew, and the file is replaced when it is next saved.
+    // PlayerList.loadPlayerData. A file that cannot be read is not half taken: the player starts anew, and the file is set aside
+    // before it is next saved (PlayerDataStorage.backup: "_corrupted_").
     PlayerData data;
     const bool has_data = t.has_file && known && !gone && read_player(t.file, data);
     if (t.has_file && known && !gone && !has_data) {
         LOG_WARN("what is kept of %s cannot be read: it joins as a new player", info.name.c_str());
         t.has_file = false;
+        box_.send_as(kHub, MailKind::kNotRead, Save{info.uuid.hi, info.uuid.lo});
         if ((t.waits = newcomer_waits(t))) return;  // (...and as one it waits for its place, among the arrivals)
     }
     Strays& kept = t.kept;
@@ -1416,6 +1443,7 @@ void Game::begin_at_spawn(PlayerData& d, const std::string& name, const Placed& 
 
 // `saved`: what is kept of this player from its last visit, null for a first one.
 void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
+    record::Unread unread;  // of its file
     const u32 ri = t.conn.reactor, seat = t.seat;
     Player made;
     if (UNLIKELY(!has_.advancements)) made.records.advancements = Advancements::none();
@@ -1457,6 +1485,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     Player& p = players_[pi];
     ents_.set_skin_parts(pi, j.skin_parts);  // ServerPlayer.updateOptions
     ents_.set_main_hand(pi, j.main_hand);
+    p.said = j.said;
     if (saved) {
         take_saved(pi, *saved, true);
         attributes_loaded(pi);
@@ -1492,6 +1521,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
             if (bytes.empty() || into.load(bytes)) return;
             LOG_ERROR("the %s of %s cannot be read: they begin anew", what, p.name.c_str());
             into = {};
+            unread.add(what);
         };
         // What the options leave out is not read, and kept for its next file (Records::Kept).
         if (LIKELY(has_.statistics)) keep(p.records.stats, saved->stats, "statistics");
@@ -1581,7 +1611,6 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.dimension = dim_.name;
     login.game_mode = static_cast<u8>(p.mode);
     login.previous_game_mode = p.prev_mode;
-    login.hashed_seed = static_cast<u64>(zoom_seed_);               // BiomeManager.obfuscateSeed
     login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
     login.is_flat =
         info_.is_flat();  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
@@ -1660,7 +1689,16 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     if (saved && UNLIKELY(!saved->vehicle.empty())) {
         Placed at;
         at.x = x, at.y = y, at.z = z, at.yaw = yaw, at.pitch = pitch;
+        unread_ = &unread;
         bring_vehicle(pi, saved->vehicle, saved->moved ? &at : nullptr, saved->ahead);
+        unread_ = nullptr;
+    }
+    // The file as it was is set aside, for the next one is without that. (Who comes from another dimension has none that a disk holds.)
+    if (UNLIKELY(unread.count && !t.session)) {
+        LOG_ERROR("not all of what is kept of %s can be read (%u: %s)", p.name.c_str(), unread.count, unread.first.c_str());
+        auto file = std::make_unique<Bytes>();
+        file->data = t.file;
+        box_.send_as(kHub, MailKind::kNotRead, Save{p.uuid.hi, p.uuid.lo}, {}, std::move(file));
     }
 }
 
@@ -1668,14 +1706,19 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
 // everybody else on it: its slot, and whom of them the player sat on. kNone: it is not made. `at`, `ahead`: read_group's.
 u32 Game::make_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 ahead, Uuid& attach) {
     Reader r(kept.data(), kept.size());
-    const u8 version = r.u8v();
+    record::Of of;
+    const bool known = record::read_of(r, record::kEntitiesVersion, of);
     attach = r.uuid();
-    if (!r.ok || version < 1 || version > record::kEntitiesVersion) {
+    if (!r.ok || !known) {
         LOG_ERROR("what %s rode is of a version this server does not read", players_[pi].name.c_str());
+        if (unread_) unread_->add("what it rode");
         return kNone;
     }
     u32 slot = kNone;
-    if (!read_group(r, version, at, slot, ahead)) LOG_ERROR("what %s rode ends too early", players_[pi].name.c_str());
+    if (!read_group(r, of, at, slot, ahead)) {
+        LOG_ERROR("what %s rode ends too early", players_[pi].name.c_str());
+        if (unread_) unread_->add("what it rode");
+    }
     return slot;
 }
 
@@ -1716,7 +1759,6 @@ void Game::fill_respawn(cb::Respawn& packet, const Player& p, u8 data_to_keep) c
     packet.portal_cooldown = static_cast<u32>(portal_cooldown(static_cast<u32>(&p - players_.data())));
     packet.dimension_type = dim_.type;
     packet.dimension = dim_.name;
-    packet.hashed_seed = static_cast<u64>(zoom_seed_);
     packet.game_mode = static_cast<u8>(p.mode);
     packet.previous_game_mode = p.prev_mode;
     packet.is_flat = info_.is_flat();
@@ -1821,6 +1863,7 @@ void Game::respawn(u32 pi) {
     mv.body = {};
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
     mv.chimed = 0, mv.chime = 0;
+    mv.hisses_from = std::numeric_limits<i32>::min();  // (its count of ticks begins anew)
     mv.born = entity_tick_;
     mv.order = static_cast<u32>(tick_order_.size());  // (a new entity's, behind all there are)
     mv.attr_update = 0;
@@ -1829,6 +1872,7 @@ void Game::respawn(u32 pi) {
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
     p.leg_count = 0, p.heard = 0, p.climbed = 0;
+    p.dusty = false;
     p.known[0] = p.known[1] = p.known[2] = 0;
     p.combat.clear();
     p.taking_damage = p.in_combat = false;
@@ -2109,7 +2153,8 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
         d.vehicle = leaves->vehicle;  // (it leaves the server in the loop that was to send it to another dimension, with this)
     if (const u32 root = ents_.riding.root(ents_.slot[pi]); pearls && UNLIKELY(on != kNone) && only_player_on(root) == pi) {
         player_scratch_.clear();
-        player_scratch_.commit(put_uuid(put_u8(player_scratch_.reserve(17), record::kEntitiesVersion), ents_.uuid[on]));
+        u8* const head = player_scratch_.reserve(record::kOfBytes + 16);
+        player_scratch_.commit(put_uuid(record::put_of(head, record::kEntitiesVersion), ents_.uuid[on]));
         write_group(root, player_scratch_);
         d.vehicle.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
     }
@@ -2849,6 +2894,12 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
                           c.id.ns.data(), static_cast<int>(c.id.path.size()), c.id.path.data());
             break;
         }
+        case sbid::kCustomPayload: {
+            const ClientSays::Took took = p.said.take(rd);
+            if (took == ClientSays::Took::kUnreadable) return kick_malformed(pi, id);
+            if (took == ClientSays::Took::kFails) return kick_failed(pi);
+            return;  // (of a channel that nobody knows the rest was not read)
+        }
         case sbid::kAttack: {
             const auto a = sb::Attack::decode(rd);
             if (rd.done()) on_attack(pi, a);  // (may kick: nothing of `p` after this)
@@ -2882,6 +2933,8 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
 void Game::kick_malformed(u32 pi, u32 id) {
     kick(pi, Text::translatable("disconnect.genericReason").arg(undecodable(ids::play::sb::kNames, id)));
 }
+
+void Game::kick_failed(u32 pi) { kick(pi, Text::translatable("disconnect.packetError")); }
 
 // ServerGamePacketListenerImpl.tick: who has done nothing for player-idle-timeout minutes is thrown out - unless it is
 // shown the credits (wonGame), which take longer than most.

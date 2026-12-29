@@ -2,7 +2,7 @@
 """A deliberately independent Minecraft protocol client for integration tests (stdlib only).
 
 Nothing here shares code with the server: wire primitives, framing, zlib, AES-CFB8 (libcrypto
-through ctypes) and RSA are re-implemented, and packets are addressed by *name* using the id
+through ctypes), X25519 and RSA are re-implemented, and packets are addressed by *name* using the id
 tables parsed from the generated header. If the server and this client agree, a framing, crypto
 or compression bug on either side would have to be mirrored exactly to go unnoticed.
 
@@ -11,9 +11,11 @@ vanilla jar when they are written (see the mc-reference skill).
 """
 from __future__ import annotations
 
+import base64
 import ctypes
 import ctypes.util
 import hashlib
+import hmac
 import itertools
 import math
 import os
@@ -193,6 +195,8 @@ EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effec
 VILLAGER_TYPE = _constants("static_ids.hpp", "villager_type")   # minecraft:villager_type ids: VILLAGER_TYPE["kDesert"]
 VILLAGER_PROFESSION = _constants("static_ids.hpp", "villager_profession")   # ...and minecraft:villager_profession's: ["kNitwit"]
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
+SUGGESTION = _constants("command_data.hpp", "suggestion")   # minecraft:command_suggestion_type: SUGGESTION["kAskServer"]
+CONTEXT_KEY_SETS = load_names("command_data.hpp", "kContextKeySets")    # what a loot table, a predicate, a provider is checked in, by its number
 ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:attribute ids: ATTRIBUTE["kGravity"]
 DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
 STEP = _constants("steps.hpp", "sound")                 # what a step or a stroke in water sounds like: STEP["kEntityCowStep"], STEP["kBlockGrassStep"]
@@ -309,13 +313,6 @@ class Reader:
     def byte_array(self) -> bytes: return self.take(self.varint())
     def long_array(self) -> list[int]: return [self.u64() for _ in range(self.varint())]
     def remaining(self) -> int: return len(self.d) - self.i
-
-    def nbt_text(self) -> str:
-        """A text component sent as a nameless TAG_String."""
-        tag = self.u8()
-        assert tag == 8, f"expected TAG_String, got tag {tag}"
-        n = struct.unpack(">H", self.take(2))[0]
-        return self.take(n).decode()
 
     def nbt(self):
         """One nameless tag (NbtIo.readAnyTag) as a Python value; None for TAG_End."""
@@ -502,9 +499,9 @@ _crypto.EVP_CipherUpdate.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.PO
 
 
 class Cfb8:
-    def __init__(self, key: bytes, encrypt: bool):
+    def __init__(self, key: bytes, iv: bytes, encrypt: bool):
         self.ctx = _crypto.EVP_CIPHER_CTX_new()
-        assert _crypto.EVP_CipherInit_ex(self.ctx, _crypto.EVP_aes_128_cfb8(), None, key, key, 1 if encrypt else 0) == 1
+        assert _crypto.EVP_CipherInit_ex(self.ctx, _crypto.EVP_aes_128_cfb8(), None, key, iv, 1 if encrypt else 0) == 1
 
     def update(self, data: bytes) -> bytes:
         if not data:
@@ -534,14 +531,6 @@ def rsa_public_from_der(spki: bytes) -> tuple[int, int]:
     _, n_raw, j = _der_tlv(key, 0)
     _, e_raw, _ = _der_tlv(key, j)
     return int.from_bytes(n_raw, "big"), int.from_bytes(e_raw, "big")
-
-
-def rsa_encrypt_pkcs1(spki: bytes, msg: bytes) -> bytes:
-    n, e = rsa_public_from_der(spki)
-    k = (n.bit_length() + 7) // 8
-    pad = bytes(b % 255 + 1 for b in os.urandom(k - 3 - len(msg)))
-    em = b"\x00\x02" + pad + b"\x00" + msg
-    return pow(int.from_bytes(em, "big"), e, n).to_bytes(k, "big")
 
 
 _crypto.EVP_PKEY_Q_keygen.restype = ctypes.c_void_p
@@ -592,6 +581,74 @@ def rsa_verify(spki: bytes, data: bytes, signature: bytes, digest: str) -> bool:
     size = (n.bit_length() + 7) // 8
     return len(signature) == size and \
         pow(int.from_bytes(signature, "big"), e, n).to_bytes(size, "big") == _pkcs1(data, digest, size)
+
+
+# ----------------------------------------------------------------------------- the keys of a login (net.minecraft.util.crypto)
+
+X25519_HEAD = bytes.fromhex("302a300506032b656e032100")         # X.509 SubjectPublicKeyInfo of an X25519 key; the key is behind it
+
+
+def x25519(k: bytes, u: bytes) -> bytes:
+    """The Montgomery ladder of RFC 7748, 5: `k` times the point at `u`."""
+    p = 2 ** 255 - 19
+    n = int.from_bytes(k, "little") & ~7 & (1 << 255) - 1 | 1 << 254
+    x1 = int.from_bytes(u, "little") & (1 << 255) - 1
+    x2, z2, x3, z3, swap = 1, 0, x1, 1, 0
+    for t in range(254, -1, -1):
+        bit = n >> t & 1
+        if swap ^ bit:
+            x2, x3, z2, z3 = x3, x2, z3, z2
+        swap = bit
+        a, b, c, d = x2 + z2, x2 - z2, x3 + z3, x3 - z3
+        aa, bb, da, cb = a * a % p, b * b % p, d * a % p, c * b % p
+        e = aa - bb
+        x3, z3 = (da + cb) ** 2 % p, x1 * (da - cb) ** 2 % p
+        x2, z2 = aa * bb % p, e * (aa + 121665 * e) % p
+    if swap:
+        x2, z2 = x3, z3
+    return (x2 * pow(z2, p - 2, p) % p).to_bytes(32, "little")
+
+
+def java_random_bytes(seed: int, n: int) -> bytes:
+    """new java.util.Random(seed).nextBytes, of whole ints"""
+    state, out = (seed ^ 0x5DEECE66D) & (1 << 48) - 1, b""
+    while len(out) < n:
+        state = (state * 0x5DEECE66D + 0xB) & (1 << 48) - 1
+        out += (state >> 16).to_bytes(4, "little")
+    return out
+
+
+def key_body(public: bytes, signature: bytes) -> bytes:
+    """ServerboundKeyPacket: a client's public key, and 32 bytes with no length in front."""
+    return varint(len(public)) + public + signature
+
+
+class SessionKeys:
+    """What a client makes of the server's `key` (SessionKeyExchange.createSessionKeys, with the server as A), from RFC 5869 and the
+    jar: a key and an IV for each direction, what it signs, and what it says to Mojang."""
+
+    def __init__(self, private: bytes, server_key: bytes, server: str, name: str, salt: int, protocol: int, authenticates: bool):
+        def mac(key: bytes, data: bytes) -> bytes:
+            return hmac.new(key, data, "sha256").digest()
+
+        def derived(what: str, of: str, size: int) -> bytes:     # (HKDF-Expand, of no more than one block)
+            return mac(extracted, f"{what};{of}".encode() + b"\x01")[:size]
+        assert server_key[:12] == X25519_HEAD and len(server_key) == 44, server_key.hex()
+        self.public = X25519_HEAD + x25519(private, b"\x09" + bytes(31))
+        salted = struct.pack(">qqqq", salt, 3195254534265565831, 8302438179253405948, 6794457759077931664)
+        extracted = mac(salted, x25519(private, server_key[12:]))
+        peers = f"a={server};b={name}"
+        self.to_client, self.to_server = (derived(way, f"{peers};protocol={protocol}", 16) for way in ("a_to_b", "b_to_a"))
+        said = mac(derived("authenticate", peers, 32), server_key + b"+" + self.public)[:25]
+        self.server_id = base64.b32encode(said).decode().translate(str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", "0123456789ABCDEFGHIJKLMNOPQRSTUV"))
+        self.signature = mac(derived("verify", peers, 32), b"+".join((
+            struct.pack(">i", protocol), struct.pack(">q", salt), b"\x01" if authenticates else b"\x02",
+            server.encode(), server_key, name.encode(), self.public)))
+        seed = 1
+        for b in self.signature:                                 # (Arrays.hashCode of signed bytes)
+            seed = seed * 31 + (b ^ 0x80) - 0x80
+        ivs = java_random_bytes((seed & 0xFFFFFFFF ^ 0x80000000) - 0x80000000, 32)
+        self.client_iv, self.server_iv = ivs[:16], ivs[16:]
 
 
 # ----------------------------------------------------------------------------- signed chat
@@ -703,11 +760,6 @@ class ChatModel:
         return self.key.sign(chat_payload(self.uuid, self.session, self.index - 1, content, stamp, salt, seen), "sha256")
 
 
-def server_hash(server_id: str, secret: bytes, spki: bytes) -> str:
-    digest = hashlib.sha1(server_id.encode() + secret + spki).digest()
-    return format(int.from_bytes(digest, "big", signed=True), "x")
-
-
 def offline_uuid(name: str) -> str:
     d = bytearray(hashlib.md5(("OfflinePlayer:" + name).encode()).digest())
     d[6] = (d[6] & 0x0F) | 0x30
@@ -716,6 +768,8 @@ def offline_uuid(name: str) -> str:
 
 
 # ----------------------------------------------------------------------------- connection
+
+ENCRYPTION, COMPRESSION = 1, 2          # ConnectionOptionsPacket: what `apply_options` and `login_finished` switch on
 
 # What says where a player is: a server cuts off whoever does it twice in one tick of its own
 # (ServerGamePacketListenerImpl.handleMovePlayer, receivedPositionThisTick).
@@ -840,6 +894,7 @@ class Client:
         self.buf = bytearray()
         self.threshold = -1
         self.enc = self.dec = None
+        self.keys: SessionKeys | None = None    # what answer_key() has made, until `apply_options` has them used
         self.state = "handshake"
         # What login() says that it connects to, and what it answers a custom_query with (the channel, what is asked -> the answer's
         # bytes; None: not understood, which is every client's answer). Others than these are a proxy's to say (scenarios/proxy.py).
@@ -1000,6 +1055,8 @@ class Client:
         # (hurt_animation); the message of its death screen while it is dead (player_combat_kill),
         # and how often its level was made anew (respawn: what the packet said, each time).
         self.own_velocity = None    # set_entity_motion about the player itself: what a hit made of its velocity
+        self.pushes: list[tuple] = []           # add_entity_motion: (whom - itself, or what it steers -, by what), in order
+        self._thrown = None         # ...the last about itself, until the explosion behind it comes
         self.health = self.food = self.saturation = None
         self.health_log: list[tuple] = []      # every set_health: (health, food, saturation)
         # The boss bars on its screen, in the order they came (BossHealthOverlay.events): by UUID {name, progress, color,
@@ -1114,12 +1171,12 @@ class Client:
         elif name in MOVES and len(payload) != MOVES[name] or name == "accept_teleportation" and len(payload) < 33:
             pass
         elif name in MOVES:
-            if payload[-1] & 1 and self.feet:
-                x, y, z = self.feet            # (as wide as it stands: 0.6f)
+            place = struct.unpack(">ddd", payload[:24]) if name in PLACES else self.feet
+            if payload[-1] & 1 and place and all(abs(v) < 3.2e7 for v in place):
+                x, y, z = place                # (26.4: the server has moved it before it looks - and as wide as it stands: 0.6f)
                 for px in (x - 0.30000001192092896, x + 0.30000001192092896):
                     for pz in (z - 0.30000001192092896, z + 0.30000001192092896):
                         self._under[(int(px // 1), int((y - 9.999999747378752e-06) // 1), int(pz // 1))] = self._pings
-            place = struct.unpack(">ddd", payload[:24]) if name in PLACES else self.feet
             too_far = self._too_far(place) if name in PLACES else ""
             assert not too_far, too_far
             self._moves += 1
@@ -1364,8 +1421,8 @@ class Client:
             # CommonPlayerSpawnInfo, then what is kept. The client makes a new level and a new
             # player: it holds no chunk and no entity any more, and none of its own data unless
             # the packet says so (KEEP_ENTITY_DATA 2, KEEP_ATTRIBUTE_MODIFIERS 1).
-            info = {"dimension_type": r.varint(), "dimension": r.str(), "seed": r.i64(), "game_mode": r.varint(),
-                    "previous_game_mode": r.varint() - 1, "debug": r.bool(), "flat": r.bool()}
+            info = {"dimension_type": r.varint(), "dimension": r.str(), "game_mode": r.varint(),
+                    "previous_game_mode": r.varint() - 1, "flat": r.bool()}
             info["died_at"] = (r.str(), unpack_block_pos(r.u64())) if r.bool() else None
             info["portal_cooldown"], info["sea_level"], info["kept"] = r.varint(), r.varint(), r.u8()
             # A level of another dimension is ticked by another game, which counts for itself: its game time is
@@ -1961,15 +2018,15 @@ class Client:
                   struct.pack(">H", port) + varint(intent))
         self.state = {1: "status", 2: "login", 3: "login"}[intent]
 
-    def answer_key(self, r: Reader) -> dict:
-        """The server's request for encryption answered: from here on both sides encrypt, and the server goes to ask the
-        session server about the player."""
-        server_id, spki, challenge, should_auth = r.str(), r.byte_array(), r.byte_array(), r.bool()
+    def answer_key(self, name: str, r: Reader) -> dict:
+        """The server's `key` answered (ClientHandshakePacketListenerImpl.handleKey): what this client has shown Mojang by then is its "hash".
+        Nothing is enciphered yet: the server goes to ask Mojang about the player, and then says so (`apply_options`)."""
+        salt, server, server_key, should_auth = r.i64(), r.str(), r.byte_array(), r.bool()
         r.done()
-        secret = os.urandom(16)
-        self.send("key", varint(128) + rsa_encrypt_pkcs1(spki, secret) + varint(128) + rsa_encrypt_pkcs1(spki, challenge))
-        self.enc, self.dec = Cfb8(secret, True), Cfb8(secret, False)
-        return {"encrypted": True, "should_authenticate": should_auth, "hash": server_hash(server_id, secret, spki)}
+        self.keys = SessionKeys(os.urandom(32), server_key, server, name, salt, META["protocol"], should_auth)
+        self.send("key", key_body(self.keys.public, self.keys.signature))
+        return {"encrypted": True, "should_authenticate": should_auth, "hash": self.keys.server_id, "server": server, "server_key": server_key,
+                "salt": salt}
 
     def login(self, name: str, online: bool = False) -> dict:
         """Run login up to and including login_acknowledged. Returns the profile the server sent."""
@@ -1982,12 +2039,19 @@ class Client:
             self.send("custom_query_answer", varint(number) + (b"\x00" if said is None else b"\x01" + said))
             got, r = self.recv()
         info: dict = {"encrypted": False}
-        if got == "hello":
+        if got == "key":
             assert online, "server asked for encryption in offline mode"
-            info.update(self.answer_key(r))
+            info.update(self.answer_key(name, r))
             got, r = self.recv()
-        if got == "login_compression":
-            self.threshold = r.varint()
+            if got == "apply_options":
+                options = r.u8()
+                r.done()
+                assert options == ENCRYPTION, options
+                self.apply_options(options, "options_applied")
+                got, r = self.recv()
+        threshold = None
+        if got == "setup_compression":      # (from which size on; nothing is deflated yet)
+            threshold = r.varint()
             r.done()
             got, r = self.recv()
         if got == "login_disconnect":
@@ -1999,14 +2063,29 @@ class Client:
             pname, value = r.str(), r.str()
             info["props"].append((pname, value, r.str() if r.bool() else None))
         info["session_id"] = r.uuid()
+        options = r.u8()
         r.done()
-        self.send("login_acknowledged")
+        assert options == (0 if threshold is None else COMPRESSION), (options, threshold)
+        self.apply_options(options, "login_acknowledged", threshold)
         self.state = "configuration"
         return info
 
-    def configure(self, view_distance: int = 10, known_packs: list | None = None, chat: int = 0) -> dict:
+    def apply_options(self, options: int, answer: str, threshold: int | None = None) -> None:
+        """What `apply_options` or `login_finished` has switched on (ClientHandshakePacketListenerImpl.applyConnectionOptions): of what is
+        read from behind that packet on, and of what is written from behind the answer to it on. Between the two the server says nothing."""
+        assert not self.buf, f"the server went on before it had its answer: {bytes(self.buf[:40])}"
+        keys, self.keys = self.keys, None if options & ENCRYPTION else self.keys
+        if options & ENCRYPTION:
+            self.dec = Cfb8(keys.to_client, keys.client_iv, False)
+        self.send(answer)
+        if options & ENCRYPTION:
+            self.enc = Cfb8(keys.to_server, keys.server_iv, True)
+        if options & COMPRESSION:
+            self.threshold = threshold
+
+    def configure(self, view_distance: int = 10, known_packs: list | None = None, chat: int = 0, introduced: bool = False) -> dict:
         """Run the configuration phase. Returns what the server sent. `chat`: ChatVisiblity - 0
-        everything, 1 system messages only, 2 nothing."""
+        everything, 1 system messages only, 2 nothing. `introduced`: this client has said already what it is and how it is set up."""
         cfg: dict = {"registries": {}, "values": {}, "tags": None}
         r = self.expect("custom_payload")
         assert r.str() == "minecraft:brand"
@@ -2019,9 +2098,12 @@ class Client:
         cfg["known_packs"] = [(r.str(), r.str(), r.str()) for _ in range(r.varint())]
         r.done()
 
-        self.send("client_information", mc_str("en_us") + struct.pack(">b", view_distance) + varint(chat) + b"\x01" +
-                  b"\x7f" + varint(1) + b"\x00\x01" + varint(0))
-        self.send("custom_payload", mc_str("minecraft:brand") + mc_str("vanilla"))
+        # (ClientHandshakePacketListenerImpl.handleLoginFinished: what it is, which mods it has - none -, how it is set up.)
+        if not introduced:
+            self.send("custom_payload", mc_str("minecraft:brand") + mc_str("vanilla"))
+            self.send("custom_payload", mc_str("minecraft:mod_list") + varint(0))
+            self.send("client_information", mc_str("en_us") + struct.pack(">b", view_distance) + varint(chat) + b"\x01" +
+                      b"\x7f" + varint(1) + b"\x00\x01" + varint(0))
         packs = cfg["known_packs"] if known_packs is None else known_packs
         self.send("select_known_packs", varint(len(packs)) + b"".join(mc_str(a) + mc_str(b) + mc_str(c) for a, b, c in packs))
 
@@ -2037,8 +2119,8 @@ class Client:
             elif got == "finish_configuration":
                 r.done()
                 break
-            elif got == "disconnect":
-                raise ConnectionRefusedError(r.nbt_text())
+            elif got == "disconnect":       # (words of the server's own are a string, a key of the language file is a compound)
+                raise ConnectionRefusedError(r.nbt())
             else:
                 raise AssertionError(f"unexpected configuration packet {got}")
         self.send("finish_configuration")
@@ -2421,7 +2503,7 @@ Client.apply_record_packet = _apply_record_packet
 # VecDeltaCodec, LpVec3) - not from the server's encoders.
 
 ENTITY_PACKETS = {"bundle_delimiter", "add_entity", "set_entity_link", "remove_entities", "set_entity_data", "update_attributes", "move_entity_pos",
-                  "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head", "set_entity_motion",
+                  "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head", "set_entity_motion", "add_entity_motion",
                   "set_equipment", "take_item_entity", "swing_animation", "entity_event", "teleport_entity",
                   "projectile_power", "set_passengers"}
 CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_with_light", "chunk_batch_finished",
@@ -2523,6 +2605,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
 # ItemCombinerMenu.
 WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 3, "kBlastFurnace": 3, "kCrafting": 10,
                 "kHopper": 5, "kGeneric3x3": 9, "kCrafter3x3": 9, "kShulkerBox": 27,
+                "kJukebox": 27,         # (JukeboxMenu, a chest over a jukebox: a ChestMenu with a number, the slot its list is at)
                 "kAnvil": 3,        # (ItemCombinerMenu: its two slots and the result)
                 # StonecutterMenu, LoomMenu, GrindstoneMenu, SmithingMenu, CartographyTableMenu: inputs and a result
                 "kStonecutter": 2, "kLoom": 4, "kGrindstone": 3, "kSmithing": 4, "kCartographyTable": 3,
@@ -2662,8 +2745,8 @@ COMPONENT_READERS = {
     "kOminousBottleAmplifier": Reader.varint, "kMapId": Reader.svarint, "kRarity": Reader.varint,
     "kVillagerFood": Reader.varint,         # (its nutrition)
     "kFood": lambda r: (r.varint(), r.f32(), r.bool()),       # nutrition, saturation, whether it can always be eaten
-    # seconds, ItemUseAnimation, sound, crumbs, what it gives
-    "kConsumable": lambda r: (r.f32(), r.varint(), _sound_event(r), r.bool(), _consume_effects(r)),
+    # seconds, ItemUseAnimation, its sound if it has one (26.4), crumbs, what it gives
+    "kConsumable": lambda r: (r.f32(), r.varint(), _optional(r, _sound_event), r.bool(), _consume_effects(r)),
     "kUseRemainder": _template,
     # the rules - blocks, a speed, whether they drop -, the speed of the rest, what a block wears it by, whether it breaks any in creative mode
     "kTool": lambda r: ([(_holder_set(r), _optional(r, Reader.f32), _optional(r, Reader.bool)) for _ in range(r.varint())], r.f32(), r.varint(), r.bool()),
@@ -2691,9 +2774,10 @@ COMPONENT_READERS = {
     "kBlockTransformer": lambda r: r.varint(),
     "kDamageResistant": _holder_set,
     "kUseCooldown": lambda r: (r.f32(), _optional(r, Reader.str)),      # the seconds, and the group it shares them with
-    # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off
-    "kEquippable": lambda r: (r.varint(), _sound_event(r), _optional(r, Reader.str), _optional(r, Reader.str), _optional(r, _holder_set),
-                              tuple(r.bool() for _ in range(5)), _sound_event(r)),
+    # the slot's id, how it sounds - if it does (26.4) -, how it looks, what is before one's eyes, whom it is made for; five yes or no; how it
+    # sounds shorn off, if it does
+    "kEquippable": lambda r: (r.varint(), _optional(r, _sound_event), _optional(r, Reader.str), _optional(r, Reader.str), _optional(r, _holder_set),
+                              tuple(r.bool() for _ in range(5)), _optional(r, _sound_event)),
     "kUnbreakable": _UNIT, "kGlider": _UNIT, "kWaxed": _UNIT,
     "kEnchantmentGlintOverride": Reader.bool, "kMinimumAttackCharge": Reader.f32, "kPotionDurationScale": Reader.f32,
     "kDyedColor": Reader.i32,
@@ -2702,7 +2786,8 @@ COMPONENT_READERS = {
     "kItemModel": Reader.str, "kTooltipStyle": Reader.str, "kNoteBlockSound": Reader.str,
     "kEnchantments": lambda r: {r.varint(): r.varint() for _ in range(r.varint())},
     "kStoredEnchantments": lambda r: {r.varint(): r.varint() for _ in range(r.varint())},
-    "kTooltipDisplay": lambda r: (r.bool(), [r.varint() for _ in range(r.varint())]),
+    # whether its lines are broken (26.4: split_lines), whether there is none at all, what is left out of it
+    "kTooltipDisplay": lambda r: (r.bool(), r.bool(), [r.varint() for _ in range(r.varint())]),
     "kPotionContents": _potion_contents,
     "kSuspiciousStewEffects": lambda r: [(r.varint(), r.svarint()) for _ in range(r.varint())],
     "kFireworkExplosion": _firework_explosion,
@@ -2745,7 +2830,7 @@ COMPONENT_READERS = {
     "kBreakSound": _sound_event, "kProfile": _profile, "kLock": Reader.nbt,
     # What has no StreamCodec travels as the tag its Codec writes.
     "kIntangibleProjectile": Reader.nbt, "kMapDecorations": Reader.nbt, "kDebugStickState": Reader.nbt,
-    "kRecipes": Reader.nbt, "kContainerLoot": Reader.nbt,
+    "kRecipes": Reader.nbt, "kContainerLoot": Reader.nbt, "kDispenseBehavior": Reader.nbt,
 }
 _COMPONENT_NAME = {v: k for k, v in COMPONENT.items() if k != "kCount"}
 
@@ -2811,6 +2896,23 @@ def _read_recipes(r: Reader) -> tuple[dict, list]:
         assert display == SLOT_DISPLAY_ITEM_STACK, f"slot display {display} is not known to the test client"
         cuts.append((ingredient, (r.varint(), r.varint(), _read_patch(r))))
     return sets, cuts
+
+
+def read_explosion(r: Reader) -> dict:
+    """ClientboundExplodePacket (26.4): the centre, the radius, how many blocks it took, its cloud and its sound - None for either there is
+    not -, and the particles of the blocks, (which, scaling, speed, weight) each. ParticleTypes.STREAM_CODEC has the options of a type behind
+    its id: `options`, where any has some. The sound: a holder, the id and one, or nought and the event written out."""
+    e = {"center": (r.f64(), r.f64(), r.f64()), "radius": r.f32(), "blocks": r.i32()}
+
+    def particle() -> int:
+        which = r.varint()
+        if PARTICLE_NAMES[which] in PARTICLE_OPTIONS:
+            e.setdefault("options", []).append((PARTICLE_NAMES[which], PARTICLE_OPTIONS[PARTICLE_NAMES[which]](r)))
+        return which
+    e["particle"] = particle() if r.bool() else None
+    e["sound"] = _optional(r, _sound_event)
+    e["block_particles"] = [(particle(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
+    return e
 
 
 def _read_sound(r: Reader):
@@ -2960,20 +3062,9 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         pos = unpack_block_pos(r.u64())
         self.transient_blocks.append((pos, r.varint()))
     elif name == "explode":
-        e = {"center": (r.f64(), r.f64(), r.f64()), "radius": r.f32(), "blocks": r.i32()}
-        e["knockback"] = (r.f64(), r.f64(), r.f64()) if r.bool() else None
-        # (ParticleTypes.STREAM_CODEC, with the options of its type behind the id: `options`, where it has any. The sound: a holder, the id
-        # and one, or nought and the event written out.)
-        def particle() -> int:
-            which = r.varint()
-            if PARTICLE_NAMES[which] in PARTICLE_OPTIONS:
-                e.setdefault("options", []).append((PARTICLE_NAMES[which], PARTICLE_OPTIONS[PARTICLE_NAMES[which]](r)))
-            return which
-        e["particle"] = particle()
-        holder = r.varint()
-        e["sound"] = holder - 1 if holder else (r.str(), r.f32() if r.bool() else None)
-        e["block_particles"] = [(particle(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
-        e["play_sound"] = r.bool()
+        # (What it throws the player by is an add_entity_motion in front of it since 26.4: listed here as `knockback`, None if there was none.)
+        e = read_explosion(r)
+        e["knockback"], self._thrown = self._thrown, None
         self.explosions.append(e)
     elif name == "debug/event":
         self.game_events.append(read_debug_event(r))
@@ -3049,23 +3140,33 @@ def java_round(v: float) -> int:
 
 
 def pack_degrees(angle: float) -> int:
-    """Mth.packDegrees as a signed byte. Float arithmetic, as the server must do it."""
+    """Mth.packDegrees as a signed byte. Float arithmetic, as the server must do it: what is beyond a float is infinite, what is
+    beyond an int its end, and of what is no number it is nought."""
     import math
-    f32 = lambda v: struct.unpack(">f", struct.pack(">f", v))[0]  # noqa: E731
-    b = math.floor(f32(f32(f32(angle) * 256.0) / 360.0)) & 0xFF
+
+    def f32(v: float) -> float:
+        try:
+            return struct.unpack(">f", struct.pack(">f", v))[0]
+        except OverflowError:
+            return math.copysign(math.inf, v)
+    turns = f32(f32(f32(angle) * 256.0) / 360.0)
+    b = (0 if math.isnan(turns) else math.floor(max(-2.0 ** 31, min(turns, 2.0 ** 31 - 1)))) & 0xFF
     return b - 256 if b >= 128 else b
 
 
 def direction_from_rotation(pitch: float, yaw: float) -> tuple[float, float, float]:
     """Vec3.directionFromRotation(xRot, yRot) - Entity.getForward - to the bit: in float arithmetic, off Mth's table of
-    65536 sines ("(float) Math.sin(i / 10430.378350470453)")."""
+    65536 sines ("(float) Math.sin(i / 10430.378350470453)", and 0, 1, 0, -1 at the quarters), the nearest one."""
     import math
     f32 = lambda v: struct.unpack(">f", struct.pack(">f", v))[0]  # noqa: E731
     steps = 10430.378350470453
-    sin = lambda v, on=0.0: f32(math.sin((int(v * steps + on) & 65535) / steps))  # noqa: E731    ((long) cuts, & 65535 wraps)
+    quarters = {0: 0.0, 16384: 1.0, 32768: 0.0, 49152: -1.0}
+    at = lambda i: quarters.get(i & 65535, f32(math.sin((i & 65535) / steps)))  # noqa: E731
+    sin = lambda v: (-1.0 if v < 0 else 1.0) * at(int(abs(v) * steps + 0.5))  # noqa: E731    (int() cuts, as (long) does)
+    cos = lambda v: at(int(abs(v) * steps + 16384.0 + 0.5))  # noqa: E731
     about, up = f32(f32(-f32(yaw) * f32(0.017453292)) - f32(3.1415927)), f32(-f32(pitch) * f32(0.017453292))
-    flat = -sin(up, 16384.0)    # (Mth.cos: the sine a quarter of the table further)
-    return f32(sin(about) * flat), sin(up), f32(sin(about, 16384.0) * flat)
+    flat = -cos(up)
+    return f32(sin(about) * flat), sin(up), f32(cos(about) * flat)
 
 
 def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
@@ -3190,6 +3291,7 @@ class Entity:
         self.data: dict[int, tuple] = {}
         self.bundled = False     # arrived between two bundle delimiters
         self.steps: list[int] = []   # tick counts of the path steps received, in order
+        self.at_once: bool | None = None        # ...and whether the last way was to be begun at once, whatever was left of the one before
         self.equipment: dict[int, tuple] = {}   # EquipmentSlot ordinal -> stack, for the slots that hold something
         self.attributes: dict[int, tuple] = {}  # attribute id -> (base, [(modifier id, amount, operation)]), as last told
         self.leash_holder = 0    # set_entity_link: the id of who holds its lead, 0 for nobody
@@ -3277,6 +3379,17 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
         r.done()
         log.append((name, eid, self.own_velocity))
         return
+    if name == "add_entity_motion":  # handleAddEntityMotion: "entity.lerpMotion(entity.getDeltaMovement().add(impulse))"
+        impulse = read_lp_vec3(r)
+        r.done()
+        assert eid == self.entity_id or eid in self.entities, f"add_entity_motion for unknown entity {eid}"
+        if eid == self.entity_id:
+            self._thrown = impulse
+        else:
+            self.entities[eid].velocity = tuple(a + b for a, b in zip(self.entities[eid].velocity, impulse))
+        self.pushes.append((eid, impulse))
+        log.append((name, eid, impulse))
+        return
     if name == "take_item_entity":   # handleTakeItemEntity
         collector, amount = r.varint(), r.varint()
         r.done()
@@ -3360,6 +3473,7 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
         props = r.varint()
         steps = props >> 1
         if steps:
+            e.at_once = r.bool()    # VecDelta.Stepped.startImmediately: in front of the steps
             for _ in range(steps):
                 e.steps.append(r.varint())
                 e.delta(r.i16(), r.i16(), r.i16())
@@ -3384,8 +3498,9 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
             for _ in range(count):
                 pos = (r.f64(), r.f64(), r.f64())
                 e.steps.append(r.varint())
+            e.at_once = r.bool()    # PositionPath.Stepped: behind them
         e.base = e.pos = pos
-        e.yaw, e.pitch = r.f32(), r.f32()
+        e.yaw, e.pitch, e.head = r.f32(), r.f32(), pack_degrees(r.f32())
         e.on_ground = r.bool()
         log.append((name, eid, (kind, pos)))
     elif name == "rotate_head":
@@ -3418,6 +3533,7 @@ Client.apply_entity_packet = _apply_entity_packet
 # ----------------------------------------------------------------------------- play-state parsers
 
 _ARGUMENT_NAME = {v: k for k, v in ARGUMENT.items()}
+_SUGGESTION_NAME = {v: k for k, v in SUGGESTION.items()}
 
 
 def parse_commands(r: Reader) -> dict:
@@ -3427,7 +3543,8 @@ def parse_commands(r: Reader) -> dict:
 
     Per node: a flags byte (bits 0-1 root / literal / argument, 4 executable, 8 redirects, 16 has
     suggestions, 32 restricted), the indices of its children, the index it redirects to, then
-    its name and - an argument - its parser by id with that parser's properties."""
+    its name and - an argument - its parser by id with that parser's properties (26.4: SerializableArgumentTypes), and who
+    completes it by the id of a command_suggestion_type: "suggestions" is ("literal", its words), or that type's name."""
     nodes = []
     for _ in range(r.varint()):
         flags = r.u8()
@@ -3442,27 +3559,34 @@ def parse_commands(r: Reader) -> dict:
             assert parser is not None, "a command argument type this client cannot read"
             node["parser"] = parser
             props = {}
-            if parser in ("kInteger", "kLong", "kFloat", "kDouble"):   # ArgumentUtils.createNumberFlags: 1 min, 2 max
+            if parser in ("kInteger", "kLong", "kFloat", "kDouble", "kTime"):   # MinMaxBounds.Bounds.createStreamCodec: 1 a least, 2 a most
                 bounds = r.u8()
-                read = {"kInteger": r.i32, "kLong": r.i64, "kFloat": r.f32, "kDouble": r.f64}[parser]
+                assert bounds < 4, bounds
+                read = {"kInteger": r.i32, "kLong": r.i64, "kFloat": r.f32, "kDouble": r.f64, "kTime": r.i32}[parser]
                 if bounds & 1:
                     props["min"] = read()
                 if bounds & 2:
                     props["max"] = read()
-            elif parser == "kString":
-                props["type"] = ("word", "phrase", "greedy")[r.varint()]
-            elif parser == "kEntity":   # bit 0: one at most, bit 1: players only
+            elif parser == "kEntity":   # EntityArgument.STREAM_CODEC: bit 0, one at most; bit 1, players only
                 mask = r.u8()
                 props = {"amount": "single" if mask & 1 else "multiple", "type": "players" if mask & 2 else "entities"}
-            elif parser in ("kResource", "kResourceKey", "kResourceSelector", "kResourceOrTag", "kResourceOrTagKey"):   # each names its registry
+            elif parser in ("kResource", "kResourceSelector", "kResourceOrTag"):   # ResourceKey.REGISTRY_STREAM_CODEC: each names its registry
                 props["registry"] = r.str()
-            elif parser == "kScoreHolder":   # ScoreHolderArgument.Info: bit 0, more than one
-                props["amount"] = "multiple" if r.u8() & 1 else "single"
-            elif parser == "kTime":     # TimeArgument.Info: the least number of ticks
-                props["min"] = r.i32()
+            elif parser == "kScoreHolder":   # ScoreHolderArgument: whether it may be more than one
+                props["amount"] = "multiple" if r.bool() else "single"
+            elif parser in ("kVec2", "kVec3"):  # whether a whole number is the middle of its block
+                props["center"] = r.bool()
+            elif parser in ("kLootTable", "kLootPredicate", "kLootModifier", "kSlotSource", "kContextIntProvider", "kContextFloatProvider"):
+                props["context"] = CONTEXT_KEY_SETS[r.varint()]     # ValidatableArgument.codecWithValidation: a registry id
+            elif parser == "kPattern":  # PatternStringArgument: the pattern, and what is said of who does not fit it (a component, or none)
+                props["pattern"] = r.str()
+                props["error"] = r.nbt() if r.bool() else None
             node["properties"] = props
             if flags & 16:
-                node["suggestions"] = r.str()
+                who = _SUGGESTION_NAME[r.varint()]
+                node["suggestions"] = ("literal", [r.str() for _ in range(r.varint())]) if who == "kLiteral" else \
+                    {"kAskServer": "minecraft:ask_server", "kAvailableSounds": "minecraft:available_sounds",
+                     "kSummonableEntities": "minecraft:summonable_entities", "kPostEffects": "minecraft:post_effects"}[who]
         nodes.append(node)
     root = nodes[r.varint()]
     r.done()
@@ -3478,8 +3602,8 @@ def parse_login(r: Reader) -> dict:
     p = {"entity_id": r.i32(), "hardcore": r.bool(), "dimensions": [r.str() for _ in range(r.varint())],
          "max_players": r.varint(), "view_distance": r.varint(), "simulation_distance": r.varint(),
          "reduced_debug": r.bool(), "respawn_screen": r.bool(), "limited_crafting": r.bool(),
-         "dimension_type": r.varint(), "dimension": r.str(), "seed": r.i64(), "game_mode": r.varint(),
-         "previous_game_mode": r.varint() - 1, "is_debug": r.bool(), "is_flat": r.bool()}
+         "dimension_type": r.varint(), "dimension": r.str(), "game_mode": r.varint(),
+         "previous_game_mode": r.varint() - 1, "is_flat": r.bool()}
     if r.bool():
         p["death"] = (r.str(), r.i64())
     p.update(portal_cooldown=r.varint(), sea_level=r.varint(), online_mode=r.bool(), secure_chat=r.bool())
@@ -3660,6 +3784,8 @@ PARTICLE_OPTIONS = {
     **{f"minecraft:{name}": _spell for name in ("dust", "effect", "instant_effect", "geyser_base", "geyser_poof")},
     "minecraft:dust_color_transition": lambda r: (r.i32(), r.i32(), r.f32()),
     "minecraft:dragon_breath": lambda r: (r.f32(),),
+    "minecraft:current_down": lambda r: (r.f32(),),             # 26.4 (WaterCurrentDownParticleOptions: a radius)
+    "minecraft:bubble_column_up": lambda r: (r.f32(),),         # 26.4 (BubbleColumnUpParticleOptions: how likely it bursts)
     "minecraft:sculk_charge": lambda r: (r.f32(),),
     "minecraft:shriek": lambda r: (r.varint(),),
     "minecraft:item": lambda r: _template(r),
@@ -3680,7 +3806,7 @@ def read_debug_entity_value(r: Reader) -> tuple:
     by the subscription's own codec. None: the entity has none any more. Read here:
       entity_paths    DebugPathInfo: the Path (Path.DEBUG_STREAM_CODEC: reached, nextNodeIndex as an int, the
                       target as a block position, the nodes, then Path.DebugData - the open set as the heap held
-                      it, the closed set, the targets), then maxNodeDistance
+                      it, the closed set, the targets), then maxNodeDistance and (26.4) stuckCountdown
       goal_selectors  DebugGoalInfo: a list of (priority, running, the goal class's simple name)
       brains          DebugBrainDump: name, profession, xp (an int), health and maxHealth (floats), inventory,
                       wantsGolem, angerLevel (an int), then four lists of strings - activities, behaviors,
@@ -3694,7 +3820,7 @@ def read_debug_entity_value(r: Reader) -> tuple:
         value = {"reached": r.bool(), "next": r.i32(), "target": unpack_block_pos(r.u64())}
         for part in ("nodes", "open", "closed", "targets"):
             value[part] = [_debug_node(r) for _ in range(r.varint())]
-        value["max_node_distance"] = r.f32()
+        value["max_node_distance"], value["stuck_countdown"] = r.f32(), r.varint()
         return eid, sub, value
     if sub == DEBUG_SUBSCRIPTION["kGoalSelectors"]:
         return eid, sub, [(r.varint(), r.bool(), r.str()) for _ in range(r.varint())]
@@ -3779,7 +3905,7 @@ def parse_chunk(r: Reader, sections: int = 24) -> dict:
     c["sections"] = []
     for _ in range(sections):
         c["sections"].append({"non_air": data.i16(), "fluids": data.i16(),
-                              "blocks": _paletted(data, 4096, 9), "biomes": _paletted(data, 64, 4)})
+                              "blocks": _paletted(data, 4096, 9), "biomes": _paletted(data, 4096, 9)})
     data.done()
     # BlockEntityInfo: packed x << 4 | z, y, type, and the update tag (TAG_End for none).
     c["block_entities"] = []

@@ -2,7 +2,7 @@
 // Entity physics against recordings of a vanilla server, and the collision code against itself.
 //
 // tests/unit/data/physics_vectors.bin is what tools/vanilla/physics_probe.py recorded on a vanilla
-// 26.3 server: some hundreds of scenarios - an item thrown at a wall, a primed TNT on slime, an
+// 26.4 server: some hundreds of scenarios - an item thrown at a wall, a primed TNT on slime, an
 // armor stand walking up a slab - each with the blocks it was built of and the state of its
 // entities after every tick, read with /data get under /tick step: position, velocity,
 // OnGround and fall_distance, as the eight bytes of each double. A scenario is replayed here on
@@ -264,7 +264,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                     l.following = ticking.has_bot && (l.following ? !(d2 > 64.0) : d2 < 64.0);
                     // "followingPlayer.getY() + (double) followingPlayer.getEyeHeight() / 2.0": a player on its feet
                     const double toward[3] = {ticking.bot[0], ticking.bot[1] + static_cast<double>(1.62f) / 2.0, ticking.bot[2]};
-                    fate = phys::orb_tick(world, l.m, l.b, l.following ? toward : nullptr, any_random, nullptr);
+                    fate = phys::orb_tick(world, l.m, l.b, l.following ? toward : nullptr, 0, any_random, nullptr);
                     l.b.needs_sync = l.b.sync_position = false;
                     break;
                 }
@@ -504,13 +504,29 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
 
 }  // namespace
 
-// Mth.sin(double): "SIN[(int) ((long) (d * 10430.378350470453) & 65535L)]" - of a way a tag turned something by as well, which
-// may be any float. (long) of what no long holds is the nearest that one does, and nought of what is no number.
+// Mth.sin(double): "SIN[(int) ((long) (i * 10430.378350470453 + 0.5) & 65535L)]" of what is not under nought, and "-SIN[...]" of
+// "-i" of what is: the nearest step of the table, the same on both sides - of a way a tag turned something by as well, which may
+// be any float. (long) of what no long holds is the nearest that one does, and nought of what is no number.
 TEST(Physics, TheSineOfAnyNumber) {
+    constexpr double kStep = 1.0 / 10430.378350470453;
     EXPECT_EQ(phys::mth_sin(0.0), 0.0f);
     EXPECT_EQ(phys::mth_cos(0.0), 1.0f);
+    for (const i32 i : {1, 5000, 16383, 20000, 40000}) {
+        const double at = static_cast<double>(i) * kStep;
+        EXPECT_EQ(phys::mth_sin(at + 0.49 * kStep), phys::sin_table()[i]) << i;
+        EXPECT_EQ(phys::mth_sin(at - 0.49 * kStep), phys::sin_table()[i]) << i;
+        EXPECT_EQ(phys::mth_sin(-at - 0.49 * kStep), -phys::sin_table()[i]) << i;
+        EXPECT_EQ(phys::mth_cos(at + 0.49 * kStep), phys::sin_table()[(i + 16384) & 65535]) << i;
+        EXPECT_EQ(phys::mth_cos(-at + 0.49 * kStep), phys::sin_table()[(i + 16384) & 65535]) << i;
+    }
+    // A quarter, a half, three quarters of a turn: what a sine is there, and no float beside it.
+    EXPECT_EQ(phys::mth_sin(1.5707963267948966), 1.0f);
+    EXPECT_EQ(phys::mth_sin(3.141592653589793), 0.0f);
+    EXPECT_EQ(phys::mth_cos(1.5707963267948966), 0.0f);
+    EXPECT_EQ(phys::mth_sin(4.71238898038469), -1.0f);
+    EXPECT_EQ(phys::mth_sin(-1.5707963267948966), -1.0f);
     EXPECT_EQ(phys::mth_sin(1e30), phys::sin_table()[65535]);  // of the largest long all the low bits are ones
-    EXPECT_EQ(phys::mth_sin(-1e30), phys::sin_table()[0]);     // ...of the least noughts
+    EXPECT_EQ(phys::mth_sin(-1e30), -phys::sin_table()[65535]);
     EXPECT_EQ(phys::mth_cos(1e30), phys::sin_table()[65535]);
     EXPECT_EQ(phys::mth_sin(std::numeric_limits<double>::quiet_NaN()), 0.0f);
     // 2^50 steps of the table: a long holds them, and they are whole turns.
@@ -2306,7 +2322,7 @@ TEST(Physics, AShulkerIsAWallToWhateverMoves) {
         phys::World w = world();
         phys::Motion orb{{8.5, -59.5, 8.5}, {0, 0, 0}};
         phys::Body orb_body;
-        phys::orb_tick(w, orb, orb_body, nullptr, a_quarter, nullptr);
+        phys::orb_tick(w, orb, orb_body, nullptr, 0, a_quarter, nullptr);
         EXPECT_EQ(orb_body.needs_sync, there);  // (shot out: moveTowardsClosestSpace)
         phys::Motion stuck{{7.97, -59.5, 8.5}, {0, 0, 0}};
         phys::Body arrow_body;
@@ -2348,7 +2364,8 @@ TEST(Physics, ADirectionIsMadeOfTwoAngles) {
 
 TEST(Physics, TheSineTableIsTheJvms) {
     // Mth.SIN: 65536 floats of (float) Math.sin(i / 10430.378350470453). The checksum (FNV-1a
-    // over the floats' bytes) is what a JVM computes - Java 25, Math.sin and StrictMath.sin alike.
+    // over the floats' bytes) is what a JVM computes - Java 25, Math.sin and StrictMath.sin alike. (Four of them are written over
+    // with what a sine is there.)
     u64 h = 0xcbf29ce484222325ull;
     for (u32 i = 0; i < 65536; ++i) {
         const u32 b = std::bit_cast<u32>(static_cast<float>(std::sin(static_cast<double>(i) / 10430.378350470453)));
@@ -2358,12 +2375,17 @@ TEST(Physics, TheSineTableIsTheJvms) {
         }
     }
     EXPECT_EQ(h, 0x115b15b6ad9d2006ull);
+    const float* const table = phys::sin_table();
+    constexpr float kQuarters[4] = {0.0f, 1.0f, 0.0f, -1.0f};
+    for (u32 i = 0; i < 65536; ++i) {
+        const float sine = static_cast<float>(std::sin(static_cast<double>(i) / 10430.378350470453));
+        ASSERT_EQ(table[i], i % 16384 ? sine : kQuarters[i / 16384]) << i;
+    }
 }
 
-TEST(Physics, WhatIsWaterToABodyIsATagsToSay) {
-    // Entity.isInWater: fluidInteraction.isInFluid(FluidTags.WATER) - and not what the fluid is. With #water of a pack's that
-    // lava is of and water is not a body swims in the one and falls through the other; how each runs is its own
-    // (FlowingFluid.isSame).
+TEST(Physics, WhatIsWaterToABodyIsTheFluid) {
+    // Entity.isInWater: "fluidInteraction.isInFluid(FluidIds.WATER)", isInLava likewise - the fluid itself, whatever a pack puts
+    // into #water. What vanilla asks by a tag (getFluidHeight, isEyeInFluid of a FluidTags) is that tag's to say.
     FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
     Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
     dim.ticking(0, 0);
@@ -2373,29 +2395,238 @@ TEST(Physics, WhatIsWaterToABodyIsATagsToSay) {
     dim.end_tick();
     phys::Scratch scratch;
     struct Is {
-        bool water, lava;
+        bool water, lava, of_water, of_lava, eyes_of_water, swims;
         bool operator==(const Is&) const = default;
     };
     const auto in = [&](double at) {
         phys::World world{dim, scratch};
         phys::Motion m{{at, -60.0, at}, {0, 0, 0}};
         phys::Body b;
-        phys::shot_base_tick(world, phys::kRocket, m, b);
-        return Is{b.in_water, b.lava_height > 0};
+        phys::shot_base_tick(world, phys::kOrb, m, b);
+        return Is{b.in_water,
+                  phys::is_in_lava(b),
+                  phys::fluid_height_of(b, fluid::kInWater) > 0.5,
+                  phys::fluid_height_of(b, fluid::kInLava) > 0.5,
+                  phys::eyes_in_fluid(b, fluid::kInWater),
+                  phys::fluid_height_of(b, fluid::kSwimmable) > 0};
     };
-    EXPECT_EQ(in(4.5), (Is{true, false}));
-    EXPECT_EQ(in(12.5), (Is{false, true}));
+    EXPECT_EQ(in(4.5), (Is{true, false, true, false, true, true}));
+    EXPECT_EQ(in(12.5), (Is{false, true, false, true, false, false}));
+    EXPECT_EQ(in(8.5), Is{});
     base::LiveRows rows;
-    for (u32 f = 1; f < fluid::kStateCount; ++f) {
+    for (u32 f = 1; f < fluid::kStateCount; ++f) {  // (lava is #water and #swimmable, and water nothing)
         const bool lava = fluid_family(static_cast<FluidState>(f)) == fluid::kLavaFamily;
-        const u8 other = static_cast<u8>((fluid::kFlags[f] & ~(fluid::kInWater | fluid::kInLava)) | (lava ? fluid::kInWater : 0));
+        const u8 other = static_cast<u8>((fluid::kFlags[f] & ~(fluid::kInWater | fluid::kInLava | fluid::kSwimmable)) |
+                                         (lava ? fluid::kInWater | fluid::kSwimmable : 0));
         rows.set(fluid::kFlags[f], other);
     }
     {
         base::LiveTables tables;
         tables.apply(rows.patches());
-        EXPECT_EQ(in(4.5), (Is{false, false}));
-        EXPECT_EQ(in(12.5), (Is{true, false}));
+        EXPECT_EQ(in(4.5), (Is{true, false, false, false, false, false}));
+        EXPECT_EQ(in(12.5), (Is{false, true, true, false, true, true}));
     }
-    EXPECT_EQ(in(4.5), (Is{true, false}));
+    EXPECT_EQ(in(4.5), (Is{true, false, true, false, true, true}));
+}
+
+namespace {
+
+// A flat world - grass at y = -61 - whose blocks a test sets, and a tick of whoever is in it.
+struct Ground {
+    FlatGenerator gen{-64, 24, FlatGenerator::default_layers(), 39};
+    Dimension dim{proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression};
+    phys::Scratch scratch;
+
+    Ground() { dim.ticking(0, 0); }
+    void fill(i32 y, std::string_view block) {  // (as deep all about: no current)
+        for (i32 x = 4; x < 13; ++x)
+            for (i32 z = 4; z < 13; ++z) dim.set_block(x, y, z, state_of(block));
+    }
+    phys::World world() { return {dim, scratch}; }
+    void tick(const phys::Kind& kind, phys::Motion& m, phys::Body& b, phys::Steer& steer) {
+        phys::World w = world();
+        EXPECT_EQ(phys::living_begin(w, kind, m, b), phys::Fate::kStays);
+        phys::living_move(w, kind, m, b, steer, 0.0f);
+    }
+};
+
+}  // namespace
+
+TEST(Physics, AFallIsCountedBehindTheBlocksAndByTheFluids) {
+    // Entity.updateFallDistanceAndCheckFallDamage: "if (movementY < 0.0) fallDistance -= movementY; fallDistance *=
+    // fluidInteraction.getFallDistanceMultiplier()" - no more in floats -, at the end of applyEffectsFromBlocks.
+    Ground g;
+    const phys::Kind& pig = phys::living_kind(entity_type::kPig);
+    const auto falls = [&](std::string_view block, double from, double by, double x = 8.5) {
+        g.dim.set_block(8, -44, 8, state_of(block));
+        phys::Motion m{{x, from, 8.5}, {0, by, 0}};
+        phys::Body b;
+        b.first_tick = false, b.fall_distance = 20.0;
+        phys::World w = g.world();
+        phys::living_tick(w, pig, m, b);
+        g.dim.set_block(8, -44, 8, kAir);
+        return b.fall_distance;
+    };
+    EXPECT_EQ(falls("minecraft:air", -43.3, -0.3), 20.0 + (-43.3 - (-43.3 - 0.3)));
+    // A ladder ends what it fell before, where the middle of its feet goes through it - and this tick's way counts behind that.
+    EXPECT_EQ(falls("minecraft:ladder", -43.5, -0.75), 0.75);
+    EXPECT_EQ(falls("minecraft:ladder", -43.5, -0.75, 9.2), 20.75) << "only its side is in it";
+    EXPECT_EQ(falls("minecraft:ladder", -40.0, -0.75), 20.75);
+    // Water that its way led through leaves nothing, though it was in none as its tick began; lava, by what that found.
+    EXPECT_EQ(falls("minecraft:water", -42.5, -1.0), 0.0);
+    EXPECT_EQ(falls("minecraft:lava", -42.5, -1.0), 21.0);
+    EXPECT_EQ(falls("minecraft:lava", -43.5, 0.0), 10.0);
+}
+
+TEST(Physics, AClientsFallIsCountedWhereAllIsThere) {
+    // updateFallDistanceAndCheckFallDamageForClientControlledEntity: "if (touchingUnloadedChunk()) return" - of its box, and a
+    // block about it.
+    Ground g;
+    i32 beyond = 1;
+    while (g.dim.find(beyond, 0)) ++beyond;
+    const double edge = beyond * 16.0;  // from here on there is nothing
+    const phys::Kind& player = phys::living_kind(entity_type::kPlayer);
+    const auto falls = [&](double x) {
+        phys::Body b;
+        phys::OwnWay own;
+        phys::Movement leg;
+        phys::Checked check;
+        phys::Motion m{{x, -46.0, 8.5}, {0, 0, 0}};
+        const double from[3] = {x, -43.0, 8.5};
+        phys::World w = g.world();
+        phys::player_moved(w, player, m, b, own, from, false, 0.0f, leg, check);
+        return b.fall_distance;
+    };
+    EXPECT_EQ(falls(8.5), 3.0);
+    EXPECT_EQ(falls(edge - 2.5), 3.0);
+    EXPECT_EQ(falls(edge - 1.2), 0.0) << "a tenth of a block of what is about it is in a chunk that is not there";
+    EXPECT_EQ(falls(edge - 1.5), 0.0) << "(its far side is rounded up: Mth.ceil)";
+    EXPECT_EQ(falls(edge + 4.5), 0.0);
+}
+
+TEST(Physics, WhatFliesFallsAndNoGroundEndsIt) {
+    // Ghast.checkFallDamage: nothing - but how far it fell is Entity's to count, and that is final.
+    Ground g;
+    phys::Body b;
+    const auto tick = [&](u32 type, double from) {
+        phys::Motion m{{8.5, from, 8.5}, {0, -0.5, 0}};
+        b.on_ground = false;
+        phys::World w = g.world();
+        phys::living_tick(w, phys::living_kind(type), m, b);
+    };
+    tick(entity_type::kGhast, -40.0);
+    EXPECT_EQ(b.fall_distance, 0.5);
+    b.fall_distance = 7.0;
+    tick(entity_type::kGhast, -60.0);
+    EXPECT_TRUE(b.on_ground);
+    EXPECT_EQ(b.fall_distance, 7.0);
+    EXPECT_FALSE(b.landed);
+    tick(entity_type::kPig, -60.0);  // ...and a pig there comes down
+    EXPECT_EQ(b.fall_distance, 0.0);
+    EXPECT_TRUE(b.landed);
+    EXPECT_EQ(b.landed_distance, 7.0);
+}
+
+TEST(Physics, WhatFellFarIsStoppedByPowderSnow) {
+    // PowderSnowBlock.getCollisionShape, of a look for a shot: nothing, but nine tenths of the block to what has fallen more than
+    // two and a half blocks - which an arrow has, for its way counts as anybody's (Entity.applyEffectsFromBlocks).
+    Ground g;
+    g.dim.set_block(8, -50, 8, state_of("minecraft:powder_snow"));
+    const auto shot = [&](double from) {
+        phys::Motion m{{8.5, from, 8.5}, {0, -1.0, 0}};
+        phys::Body b;
+        phys::Arrow a;
+        float rot[2] = {0, 0};
+        for (u32 i = 0; i < 30 && !a.in_ground; ++i) {
+            phys::World w = g.world();
+            EXPECT_EQ(phys::arrow_tick(w, m, b, a, rot, a_quarter, nullptr), phys::Fate::kStays);
+        }
+        EXPECT_TRUE(a.in_ground);
+        return m.pos[1];
+    };
+    EXPECT_NEAR(shot(-44.5), -50.0 + 0.8999999761581421 + 0.05000000074505806, 1.0e-9);
+    EXPECT_NEAR(shot(-48.5), -60.0 + 0.05000000074505806, 1.0e-9) << "it had not fallen so far as it came to the snow";
+}
+
+TEST(Physics, OnlyWhoWantsOutIsLiftedOutAtAWall) {
+    // LivingEntity.jumpOutOfFluid: "if (isJumping() || isSwimming() || hasControllingPassenger())", at a wall with room over it:
+    // 0.3 up.
+    Ground g;
+    for (const i32 y : {-60, -59}) g.fill(y, "minecraft:water");
+    for (const i32 y : {-60, -59})
+        for (i32 z = 4; z < 13; ++z) g.dim.set_block(9, y, z, state_of("minecraft:stone"));
+    const auto goes_up = [&](bool jumps, bool swims, bool driven) {
+        phys::Kind cow = phys::living_kind(entity_type::kCow);
+        cow.driven = driven;
+        phys::Motion m{{8.55, -58.5, 8.5}, {0.2, 0, 0}};  // (a third of a block deep, its top over the wall's)
+        phys::Body b;
+        b.first_tick = false;
+        phys::Steer steer;
+        steer.floats = true, steer.jumping = jumps;
+        phys::World w = g.world();
+        phys::living_begin(w, cow, m, b);
+        EXPECT_TRUE(b.in_water);
+        b.swimming = swims;
+        phys::living_move(w, cow, m, b, steer, 0.0f);
+        EXPECT_TRUE(b.horizontal_collision);
+        return m.vel[1] == 0.30000001192092896;
+    };
+    EXPECT_FALSE(goes_up(false, false, false));
+    EXPECT_TRUE(goes_up(true, false, false));
+    EXPECT_TRUE(goes_up(false, true, false));
+    EXPECT_TRUE(goes_up(false, false, true));
+}
+
+TEST(Physics, WhatFliesIsSlowedByTheFluidItIsIn) {
+    // LivingEntity.travelFlying: "scale(fluidDrag.orElse(0.9100000262260437))" - of two that of the thicker (getDrag: the least).
+    Ground g;
+    const phys::Kind& ghast = phys::living_kind(entity_type::kGhast);
+    const auto keeps = [&](bool water, bool lava) {
+        phys::Motion m{{8.5, -30.0, 8.5}, {0.5, 0, 0}};
+        phys::Body b;
+        b.in_water = water, b.water_height = water ? 1.0 : 0.0, b.lava_height = lava ? 1.0 : 0.0;
+        phys::Steer still;
+        phys::World w = g.world();
+        phys::living_move(w, ghast, m, b, still, 0.0f);
+        return m.vel[0] / 0.5;
+    };
+    EXPECT_EQ(keeps(false, false), 0.9100000262260437);
+    EXPECT_EQ(keeps(true, false), 0.800000011920929);
+    EXPECT_EQ(keeps(false, true), 0.5);
+    EXPECT_EQ(keeps(true, true), 0.5);
+}
+
+TEST(Physics, WhatIsOnFireDoesNotFreeze) {
+    // Entity.canFreeze: "!isOnFire()" - asked in each step before powder snow puts the fire out (InsideBlockEffectType: FREEZE is
+    // the first of them, EXTINGUISH the last).
+    Ground g;
+    g.fill(-60, "minecraft:powder_snow");
+    const auto frozen = [&](i32 fire) {
+        phys::Motion m{{8.5, -60.0, 8.5}, {0, 0, 0}};
+        phys::Body b;
+        b.first_tick = false, b.fire_ticks = fire;
+        phys::World w = g.world();
+        phys::living_stay(w, phys::living_kind(entity_type::kCow), m, b);
+        EXPECT_EQ(b.fire_ticks, 0);
+        EXPECT_TRUE(b.in_powder_snow);
+        return b.freezes;
+    };
+    EXPECT_EQ(frozen(0), 1);
+    EXPECT_EQ(frozen(100), 0);
+}
+
+TEST(Physics, LavaThrowsAnOrbByWhatItsClientsDrawToo) {
+    // ExperienceOrb.tick: "setSynchronizedRandomSeed(synchronizedRandom)" - a java.util.Random of that seed - and four floats of
+    // it; "needsSync = true". (Of the seed 42 the first four nextFloat() are 0.7275637, 0.05466521, 0.6832234, 0.0479393.)
+    Ground g;
+    g.fill(-60, "minecraft:lava");
+    phys::Motion m{{8.5, -59.8, 8.5}, {0, 0, 0}};
+    phys::Body b;
+    b.fire_immune = true;
+    phys::World w = g.world();
+    phys::orb_tick(w, m, b, nullptr, 42, any_random, nullptr);
+    EXPECT_NEAR(m.pos[0] - 8.5, (0.7275636792182922 - 0.054665207862854004) * 0.2, 1.0e-7);
+    EXPECT_NEAR(m.pos[1] - -59.8, 0.2, 1.0e-7);
+    EXPECT_NEAR(m.pos[2] - 8.5, (0.6832234263420105 - 0.047939300537109375) * 0.2, 1.0e-7);
+    EXPECT_TRUE(b.needs_sync);
 }

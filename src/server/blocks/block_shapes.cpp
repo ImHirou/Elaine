@@ -94,7 +94,7 @@ BlockState Game::shaped_for_placement(u32 pi, const sb::UseItemOn& u, const Bloc
             if (world::block_of(replaced) == world::block_of(block.first_state)) return slab_block(block, kSlabDouble, false);
             return slab_block(block, top ? kSlabTop : kSlabBottom, wet);
         case block_flag::kPlaceStairs: {  // the way the player looks, the half that was clicked
-            const u32 facing = horizontal_direction(ents_.yaw[pi]);
+            const u32 facing = placer_looks(pi);
             return static_cast<BlockState>(block.first_state + (facing - world::kNorth) * props::stairs::kFacingStride +
                                            (top ? 0 : props::stairs::kHalfStride) +
                                            stairs_shape(facing, top, at) * props::stairs::kShapeStride + dry);
@@ -115,13 +115,12 @@ BlockState Game::shaped_for_placement(u32 pi, const sb::UseItemOn& u, const Bloc
             if (world::block_of(replaced) == world::block_of(block.first_state))
                 return static_cast<BlockState>(replaced +
                                                ((replaced - block.first_state) % props::flower_bed::kFacingStride < 3 ? 1 : 0));
-            const u32 facing = world::opposite(horizontal_direction(ents_.yaw[pi]));
+            const u32 facing = world::opposite(placer_looks(pi));
             return static_cast<BlockState>(block.first_state + (facing - world::kNorth) * props::flower_bed::kFacingStride);
         }
         case block_flag::kPlaceHorizontal:  // GlazedTerracottaBlock: facing the one who places it
-            return static_cast<BlockState>(block.first_state +
-                                           (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *
-                                               props::horizontal::kFacingStride);
+            return static_cast<BlockState>(block.first_state + (world::opposite(placer_looks(pi)) - world::kNorth) *
+                                                                   props::horizontal::kFacingStride);
         case block_flag::kPlaceChain: {  // RotatedPillarBlock's axis: x, y, z
             static constexpr u32 kAxis[6] = {1, 1, 2, 2, 0, 0};
             return static_cast<BlockState>(block.first_state + kAxis[u.direction] * props::chain::kAxisStride + dry);

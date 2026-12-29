@@ -46,11 +46,15 @@ closed, a status ping too, and so is every one of anybody else.
 - **What was forwarded is bounded as a client reads it** (`ByteBufCodecs.GAME_PROFILE_PROPERTIES`: sixteen properties, a name of 64 letters, a
   value of 32767, a signature of 1024): one too many would close the connection of everybody who sees the player. A UUID of nought is
   refused: here it means nobody, and the console.
-- **A handshake may be 98 KB only where BungeeCord writes into it** (`ReactorConfig::most_handshake`); elsewhere it is a kilobyte, its address 255
-  letters. Velocity's answer has the login state's 64 KiB.
+- **A handshake may be 98 KB only where BungeeCord writes into it** (`ReactorConfig::most_handshake`); elsewhere it is three kilobytes, its
+  address 1024 letters (`ClientIntentionPacket.MAX_HOST_LENGTH`). Velocity's answer has the login state's 64 KiB.
+- **What the client itself said of its way** (`allowed-connection-ids`, `access.md`) stands in front of the first NUL of a handshake that
+  BungeeCord has written into. Whether a proxy passes a client's `?_id=` on at all is not known: behind one, that is tried before it is relied on.
 - **The words** a player is told that is refused are `{"text": ...}`, JSON as all of the login state is: a client's language file has no key
   for them. What the log says beside them is why (`Denial::why`), and never what was wrong in a secret.
-- What the server says of itself in a status, compression, `/transfer` and cookies are as ever.
+- A proxy's connection is not enciphered, so of the options of a login (`access.md`, "How a login goes") it has compression alone: from
+  `login_acknowledged` on, as with any client. A proxy that deflates from `setup_compression` on, as up to 26.3, does not get through.
+- What the server says of itself in a status, `/transfer` and cookies are as ever.
 
 ## What does not start
 
@@ -91,7 +95,7 @@ Unit suite `Proxy` (vectors of RFC 4231 and of Python's hmac; both payloads cut 
 plays the proxy. **No real proxy has been run against it**: that is the user's to do.
 
 1. *Velocity.* `velocity.toml`: `player-info-forwarding-mode = "modern"`, the server under `[servers]`; here `online-mode=false`, `proxy.mode`
-   `velocity`, `proxy.secret_file` the path of its `forwarding.secret`. Join through it with a client of 26.3: the log says the player's own
+   `velocity`, `proxy.secret_file` the path of its `forwarding.secret`. Join through it with a client of 26.4: the log says the player's own
    address and Mojang's UUID (`usercache.json`), the skin is there for a second player, faces are in the list of players. Join past it, at the
    server's own port: "This server requires you to connect with Velocity." Change a letter of the secret: "Unable to verify player details".
 2. *BungeeCord.* `config.yml`: `ip_forward: true`, `online_mode: true`; here `proxy.mode` `bungeecord`. The same three; past it the words are

@@ -61,6 +61,8 @@ class NoiseGenerator final : public world::ChunkGenerator {
     // (Of the starts about it, which are a function of the seed - only those of the structures that have boxes to keep are
     // looked for -, and a hut's by where its floor is.)
     bool find_structure_boxes(const world::Chunk& c, std::vector<world::StructureBox>& out) override;
+    void upscale_cells(const u16* cells, i32 min_y, const world::CellsAround* kept, world::Chunk& c,
+                       world::ChunkArena& arena) override;
     // ChunkGenerator.findNearestMapStructure, a step of it (worldgen/locate.hpp): until `search.done`.
     // A function of the seed and the search, like everything here: any worker may take any step.
     void locate(Search& search);
@@ -110,6 +112,8 @@ class NoiseGenerator final : public world::ChunkGenerator {
 
 // DebugLevelSource.getBlockStateFor: from (1, 1) on, every other block, to the south and then to the east.
 u16 every_state_at(i32 x, i32 z);
+// DebugLevelSource.getEntityTypeFor: the other way, from (-8, -8) on. kNoId: nobody.
+u32 every_entity_at(i32 x, i32 z);
 
 // PlayerSpawnFinder.getLevelRespawnPos: where one could stand in a column - on top of the first block, from the ground
 // down, whose upper face is whole, if that ground is no water's bed. `block(x, y, z)`: the blocks, by the same x and z;

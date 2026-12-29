@@ -120,7 +120,7 @@ u32 Generators::written_out(Record& its) {
         if (out.height % 16 != 0) noise.no("height has to be a multiple of 16");
         if (out.min_y % 16 != 0) noise.no("min_y has to be a multiple of 16");
     });
-    out.default_block = read_block_state(its, "default_block"), out.default_fluid = read_block_state(its, "default_fluid");
+    out.default_fluid = read_block_state(its, "default_fluid");
     within("noise_router", [&](Record& router) {
         static constexpr std::string_view kNames[] = {"temperature", "vegetation", "continents",          "erosion",
                                                       "depth",       "ridges",     "chunk_surface_level", "final_density"};
@@ -182,9 +182,10 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
     // WorldGenerationContext: "Math.max(heightAccessor.getMinY(), generator.getMinY())", "Math.min(heightAccessor.getHeight(),
     // generator.getGenDepth())" - which is not what clampToHeightAccessor says where the noise begins above the level's bottom.
     out.gen_depth = std::min(its.height, level_height);
-    out.sea_level = its.sea_level, out.default_block = its.default_block, out.default_fluid = its.default_fluid;
+    out.sea_level = its.sea_level, out.default_fluid = its.default_fluid;
     out.legacy_random = its.legacy_random, out.aquifers = its.aquifers, out.mob_generation = its.mob_generation;
-    worldgen::Compiler compiler(functions_, noises_.ranges, program_);
+    out.corner_nodes = static_cast<u32>(corner_nodes_.size());
+    worldgen::Compiler compiler(functions_, noises_.ranges, {out.min_y, out.gen_depth, its.sea_level}, program_);
     const auto sampler = [&](u32 function, u16& to, std::string_view what) {
         const u32 node = compiler.sampler(function, why);
         if (node == worldgen::Compiler::kNone) return why += " (" + std::string(what) + ")", false;
@@ -213,9 +214,15 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
             spawn_parameters_.push_back({node, p.min, p.max});
         }
     }
+    for (const u32 function : corners_) {
+        u16 node;
+        if (!sampler(function, node, "corner_constraint")) return false;
+        corner_nodes_.push_back({node, 0});
+    }
     RuleReader::World world{{out.min_y, out.gen_depth, its.sea_level}, compiler, material_};
     out.first_vein = static_cast<u16>(material_.veins.size());
     if (!rules_.compile(its.rule, world, out.material_root, why)) return why += " (material_rule)", false;
+    out.default_block = material_.given_always(out.material_root);
     out.veins = static_cast<u16>(material_.veins.size() - out.first_vein);
     out.caches = static_cast<u16>(compiler.caches());
     constexpr u32 kSet = wg::kBlendedMinLimit + wg::kBlendedMaxLimit + wg::kBlendedMain;
@@ -228,7 +235,7 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
     return affordable(out, why);
 }
 
-bool Generators::affordable(wg::Preset& p, std::string& why) const {
+bool Generators::affordable(wg::Preset& p, std::string& why) {
     const worldgen::Program program{program_.nodes, program_.select, program_.coordinates, program_.splines, program_.points};
     // What each noise comes to at the most, and what it is made of.
     std::vector<float> most, blended, amplitudes;
@@ -254,6 +261,10 @@ bool Generators::affordable(wg::Preset& p, std::string& why) const {
     worldgen::Budget its;
     if (!worldgen::reckon(p, rows, costs, its, why)) return false;
     p.reckoned = its.chunk();
+    for (usize i = p.corner_nodes; i < corner_nodes_.size(); ++i) {
+        if (!costs.at(corner_nodes_[i].node, 0, p.min_y, 0, why)) return why += " (corner_constraint)", false;
+        corner_nodes_[i].cost = static_cast<u32>(costs.last());
+    }
     return true;
 }
 
@@ -278,7 +289,21 @@ void Generators::put(base::LiveRows& rows) {
     rows.take(wg::kRandomNameText, std::vector<std::string_view>(names.begin(), names.end()));
     rows.take(wg::kSpawnPoints, std::move(spawn_points_));
     rows.take(wg::kSpawnParameters, std::move(spawn_parameters_));
+    if (!corner_nodes_.empty()) rows.take(wg::kCornerNodes, std::move(corner_nodes_));
     rows.take(wg::kPresets, std::move(presets));
+}
+
+u16 Generators::corner(Record& in, std::string_view key) {
+    const u32 function = function_files_.function(in, key);
+    if (!in.good()) return 0;
+    const auto at = std::ranges::find(corners_, function);
+    if (at == corners_.end()) {
+        if (corners_.size() >= 0xFFFF || !r_.files.may().keep(sizeof(u32) + sizeof(wg::CornerNode)))
+            return in.no("There are too many functions in corner_constraints"), u16{0};
+        corners_.push_back(function);
+        return static_cast<u16>(corners_.size() - 1);
+    }
+    return static_cast<u16>(at - corners_.begin());
 }
 
 bool Generators::in_another_level(u32 at, i32 min_y, i32 height, std::string& why) {
@@ -289,7 +314,8 @@ bool Generators::in_another_level(u32 at, i32 min_y, i32 height, std::string& wh
 
 void read_generation(const Reading& r, Once& out) {
     // (Behind a `/reload` the worlds are what they were: nothing is generated otherwise in the middle of one.)
-    if (out.again || !Generators::wanted(r)) return;
+    // (A pool of a pack's may ask functions, of worlds that are the jar's in all else.)
+    if (out.again || (!Generators::wanted(r) && !(out.generators && out.generators->has_corners()))) return;
     Generators& made = Generators::of(r, out);
     const Numbers::Of& entries = r.numbers.of(kSettings);
     for (usize i = 0; i < std::size(kOfTheJar) && !r.files.may().over(); ++i) {

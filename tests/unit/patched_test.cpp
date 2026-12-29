@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The components a stack goes by - what is eaten, worn, mined with - as a patch says them: the bytes of their StreamCodecs and
-// the tags of their Codecs, written by hand from the classes of the 26.3 jar, and what a stack that has them answers.
+// the tags of their Codecs, written by hand from the classes of the 26.4 jar, and what a stack that has them answers.
 #include <gtest/gtest.h>
 
 #include <cfloat>
@@ -41,11 +41,12 @@ constexpr float kNaN = std::numeric_limits<float>::quiet_NaN(), kInf = std::nume
 
 // ---------------------------------------------------------------------------- food, consumable, use_remainder
 
-// Consumable.STREAM_CODEC: seconds, ItemUseAnimation, Holder<SoundEvent>, crumbs, a list of ConsumeEffects.
+// Consumable.STREAM_CODEC: seconds, ItemUseAnimation, Holder<SoundEvent> or none (a bool ahead of it), crumbs, a list of
+// ConsumeEffects.
 Bytes consumable(float seconds, u32 animation, const Bytes& heard, u8 crumbs, const Bytes& effects) {
     return f32(seconds) + vi(animation) + heard + Bytes{crumbs} + effects;
 }
-const Bytes kEatSound = vi(sound::kEntityGenericEat + 1);
+const Bytes kEatSound = Bytes{1} + vi(sound::kEntityGenericEat + 1), kSilent = {0};
 // MobEffectInstance.STREAM_CODEC: the effect, amplifier, duration, ambient, particles, icon - and one hidden under it, or none.
 Bytes effect(u32 id, u32 amplifier, u32 duration, const Bytes& hidden = {0}) {
     return vi(id) + vi(amplifier) + vi(duration) + Bytes{0, 1, 1} + hidden;
@@ -64,9 +65,13 @@ TEST(PatchedConsumable, AClientsBytes) {
     // An animation outside of the enum is its first (ByIdMap ... ZERO).
     expect_kept(comp::kConsumable, consumable(1.0f, 12, kEatSound, 7, vi(0)), consumable(1.0f, 0, kEatSound, 1, vi(0)));
     // A sound that is written out, with a range and without; one that there is not.
-    const Bytes named = consumable(1.0f, 1, vi(0) + str("my:gulp") + Bytes{1} + f32(8.0f), 1, vi(0));
+    const Bytes named = consumable(1.0f, 1, Bytes{1} + vi(0) + str("my:gulp") + Bytes{1} + f32(8.0f), 1, vi(0));
     expect_kept(comp::kConsumable, named, named);
-    EXPECT_EQ(kept(comp::kConsumable, consumable(1.0f, 1, vi(sound::kCount + 1), 1, vi(0))).verdict, Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kConsumable, consumable(1.0f, 1, Bytes{1} + vi(sound::kCount + 1), 1, vi(0))).verdict,
+              Verdict::kMalformed);
+    // None: it is eaten in silence.
+    const Bytes silent = consumable(1.6f, 1, kSilent, 1, vi(0));
+    expect_kept(comp::kConsumable, silent, silent);
     // The five effects.
     const Bytes given = vi(0) + vi(2) + effect(fx::kSpeed, 1, 100) + effect(fx::kPoison, 0, 0xFFFFFFFF) + f32(0.25f),
                 taken = vi(1) + vi(3) + vi(fx::kPoison) + vi(fx::kSpeed), cleared = vi(2), leaps = vi(3) + f32(4.0f) + Bytes{0},
@@ -147,7 +152,7 @@ TEST(PatchedConsumable, AsTags) {
         through(
             comp::kConsumable,
             "{consume_seconds:1.6f,animation:eat,sound:\"entity.generic.eat\",has_consume_particles:1b,on_consume_effects:[]}"),
-        "{}");
+        "{sound:\"minecraft:entity.generic.eat\"}");  // (a sound that is not said is none)
     EXPECT_EQ(
         through(comp::kConsumable, "{consume_seconds:2,animation:bow,sound:{sound_id:gulp,range:8},has_consume_particles:0b}"),
         "{animation:\"bow\",consume_seconds:2.0f,has_consume_particles:0b,sound:{range:8.0f,sound_id:\"minecraft:gulp\"}}");
@@ -186,6 +191,7 @@ TEST(PatchedConsumable, AsTags) {
     // The hashes of a click: mcproto.py's hash_ops of what the Codec encodes.
     EXPECT_EQ(hash_of(comp::kFood, "{nutrition:4,saturation:2.5f,can_always_eat:1b}"), 0x5822ca6cu);
     EXPECT_EQ(hash_of(comp::kConsumable, "{}"), 0xc574b4c8u);
+    EXPECT_EQ(hash_of(comp::kConsumable, "{sound:\"entity.generic.eat\"}"), 0xa4579321u);
     EXPECT_EQ(hash_of(comp::kConsumable,
                       "{consume_seconds:0.5f,animation:drink,sound:{sound_id:\"my:gulp\",range:8f},has_consume_particles:0b,"
                       "on_consume_effects:[{type:apply_effects,effects:[{id:speed,amplifier:1b,duration:100}],probability:0.25f},"
@@ -201,7 +207,10 @@ TEST(PatchedConsumable, WhatAStackSaysOfItself) {
     item::Edible e = item::edible_of(stone);
     EXPECT_TRUE(e.consumed() && !e.food && !e.drink && !e.potion && e.effects.empty());
     EXPECT_EQ(e.ticks, 32);
-    EXPECT_EQ(e.sound.id, sound::kEntityGenericEat);
+    EXPECT_FALSE(e.sound);
+    EXPECT_EQ(item::edible_of(stack("{id:stone,components:{consumable:{sound:\"entity.pig.ambient\"}}}")).sound.id,
+              sound::kEntityPigAmbient);
+    EXPECT_EQ(item::edible_of(ItemStack(it::kApple, 1)).sound.id, sound::kEntityGenericEat);
     // consumeTicks: "(int) (consumeSeconds * 20.0f)", which saturates.
     EXPECT_EQ(item::edible_of(stack("{id:stone,components:{consumable:{consume_seconds:0.04f}}}")).ticks, 0);
     EXPECT_EQ(item::edible_of(stack("{id:stone,components:{consumable:{consume_seconds:3.4e38f}}}")).ticks, INT32_MAX);
@@ -351,15 +360,19 @@ Bytes equippable(u32 slot, const Bytes& heard, const Bytes& look, const Bytes& e
                  const Bytes& shorn) {
     return vi(slot) + heard + look + eyes + whom + five + shorn;
 }
-const Bytes kNone = {0}, kGeneric = vi(sound::kItemArmorEquipGeneric + 1), kSnip = vi(sound::kItemShearsSnip + 1);
+// Both sounds are optional: a bool ahead of each.
+const Bytes kNone = {0}, kGeneric = Bytes{1} + vi(sound::kItemArmorEquipGeneric + 1),
+            kSnip = Bytes{1} + vi(sound::kItemShearsSnip + 1);
 
 TEST(PatchedEquippable, AClientsBytes) {
     const Bytes plain = equippable(4, kGeneric, kNone, kNone, kNone, {1, 1, 1, 0, 0}, kSnip);
     expect_kept(comp::kEquippable, plain, plain);
-    const Bytes all =
-        equippable(6, vi(0) + str("my:clink") + Bytes{0}, Bytes{1} + str("my:look"), Bytes{1} + str("my:eyes"),
-                   Bytes{1} + vi(3) + vi(et::kPig) + vi(et::kPlayer), {0, 0, 0, 1, 1}, vi(0) + str("a:b") + Bytes{1} + f32(2.0f));
+    const Bytes all = equippable(6, Bytes{1} + vi(0) + str("my:clink") + Bytes{0}, Bytes{1} + str("my:look"),
+                                 Bytes{1} + str("my:eyes"), Bytes{1} + vi(3) + vi(et::kPig) + vi(et::kPlayer), {0, 0, 0, 1, 1},
+                                 Bytes{1} + vi(0) + str("a:b") + Bytes{1} + f32(2.0f));
     expect_kept(comp::kEquippable, all, all);
+    const Bytes silent = equippable(4, kNone, kNone, kNone, kNone, {1, 1, 1, 0, 0}, kNone);
+    expect_kept(comp::kEquippable, silent, silent);
     const Bytes tagged =
         equippable(7, kGeneric, kNone, kNone, Bytes{1} + vi(0) + str("minecraft:can_equip_saddle"), {1, 1, 1, 0, 0}, kSnip);
     expect_kept(comp::kEquippable, tagged, tagged);
@@ -383,10 +396,11 @@ TEST(PatchedEquippable, AClientsBytes) {
 
 TEST(PatchedEquippable, AsTags) {
     EXPECT_EQ(through(comp::kEquippable, "{slot:head}"), "{slot:\"head\"}");
-    EXPECT_EQ(through(comp::kEquippable,
-                      "{slot:offhand,equip_sound:\"item.armor.equip_generic\",dispensable:1b,swappable:1b,damage_on_hurt:1b,"
-                      "equip_on_interact:0b,can_be_sheared:0b,shearing_sound:\"item.shears.snip\"}"),
-              "{slot:\"offhand\"}");
+    EXPECT_EQ(
+        through(comp::kEquippable,
+                "{slot:offhand,equip_sound:\"item.armor.equip_generic\",dispensable:1b,swappable:1b,damage_on_hurt:1b,"
+                "equip_on_interact:0b,can_be_sheared:0b,shearing_sound:\"item.shears.snip\"}"),
+        "{equip_sound:\"minecraft:item.armor.equip_generic\",shearing_sound:\"minecraft:item.shears.snip\",slot:\"offhand\"}");
     EXPECT_EQ(through(comp::kEquippable,
                       "{slot:body,equip_sound:{sound_id:x},asset_id:look,camera_overlay:\"a:eyes\",allowed_entities:pig,"
                       "dispensable:0b,swappable:0b,damage_on_hurt:0b,equip_on_interact:1b,can_be_sheared:1b,"
@@ -419,8 +433,7 @@ TEST(PatchedEquippable, WhereAStackIsWornAndByWhom) {
         // As it is where it says nothing else.
         EXPECT_TRUE(item::swappable(worn) && item::wears_when_hurt(worn) && item::dispensable(worn) && worn.players_may_wear());
         EXPECT_FALSE(item::put_on_others(worn) || item::shorn_off(worn));
-        EXPECT_EQ(item::equip_sound(worn).id, sound::kItemArmorEquipGeneric);
-        EXPECT_EQ(item::shearing_sound(worn).id, sound::kItemShearsSnip);
+        EXPECT_FALSE(item::equip_sound(worn) || item::shearing_sound(worn));  // (what says none is put on in silence)
         EXPECT_TRUE(fits(worn, et::kPlayer) && fits(worn, et::kCow));
     }
     const ItemStack odd = stack(
@@ -1236,17 +1249,22 @@ TEST(PatchedAdventure, WhichBlocks) {
 
 TEST(PatchedTransformer, ByItsNumberAndItsName) {
     namespace bt = proto::reg::block_transformer;
-    for (const u32 which : {bt::kAxe, bt::kHoe, bt::kShovel}) expect_kept(comp::kBlockTransformer, vi(which), vi(which));
+    for (const u32 which : {bt::kAxe, bt::kHoe, bt::kHoneycomb, bt::kShovel})
+        expect_kept(comp::kBlockTransformer, vi(which), vi(which));
     EXPECT_EQ(kept(comp::kBlockTransformer, vi(bt::kCount)).verdict, Verdict::kMalformed);
     EXPECT_EQ(kept(comp::kBlockTransformer, {}).verdict, Verdict::kMalformed);
     EXPECT_EQ(through(comp::kBlockTransformer, "hoe"), "\"minecraft:hoe\"");
     for (const char* wrong : {"sword", "3", "[]", "{}"}) EXPECT_EQ(through(comp::kBlockTransformer, wrong), "malformed") << wrong;
     EXPECT_EQ(hash_of(comp::kBlockTransformer, "axe"), 0x73a63d13u);
+    EXPECT_EQ(hash_of(comp::kBlockTransformer, "honeycomb"), 0x8d11b655u);
     // The rows of block_tables.hpp stand in the order of the registry: a stack's own says the same as an item's.
     const auto of = [](const char* snbt) { return item::transformer_of(stack(snbt)); };
     EXPECT_EQ(of("{id:stick,components:{block_transformer:axe}}"), item::transformer_of(ItemStack(it::kIronAxe, 1)));
     EXPECT_EQ(of("{id:stick,components:{block_transformer:hoe}}"), item::transformer_of(ItemStack(it::kIronHoe, 1)));
     EXPECT_EQ(of("{id:stick,components:{block_transformer:shovel}}"), item::transformer_of(ItemStack(it::kIronShovel, 1)));
+    // (Honeycomb has none of its own: a player waxes by HoneycombItem.useOn, and the file is there for what a dispenser does.)
+    EXPECT_EQ(of("{id:stick,components:{block_transformer:honeycomb}}"), bt::kHoneycomb + 1);
+    EXPECT_EQ(item::transformer_of(ItemStack(it::kHoneycomb, 1)), 0u);
     EXPECT_NE(item::transformer_of(ItemStack(it::kIronAxe, 1)), item::transformer_of(ItemStack(it::kIronHoe, 1)));
     EXPECT_EQ(of("{id:iron_axe,components:{damage:1}}"), item::transformer_of(ItemStack(it::kIronAxe, 1)));
     EXPECT_EQ(of("{id:iron_axe,components:{\"!block_transformer\":{}}}"), 0u);
@@ -1307,7 +1325,7 @@ TEST(PatchedNoCodec, IsSteppedOverOnTheWayIntoATag) {
 // What is gone through with every bite, and hashed with a click, has a bound where it is read.
 TEST(PatchedConsumable, AListOfEffectsHasAnEnd) {
     const auto eats = [](u32 n, const Bytes& each) {
-        Bytes b = be32(0.05f) + vi(1) + vi(0) + str("a:b") + Bytes{0, 1} + vi(n);
+        Bytes b = be32(0.05f) + vi(1) + Bytes{1} + vi(0) + str("a:b") + Bytes{0, 1} + vi(n);
         for (u32 i = 0; i < n; ++i) b = std::move(b) + each;
         return b;
     };

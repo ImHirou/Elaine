@@ -5,12 +5,11 @@
 // touches it, and whether it blows up (SulfurCubeArchetype: gen::mobs::sulfur_cube, made by tools/mcgen/mobs/sulfur_cube.py of
 // the registry that clients are sent). Shears take the block out again.
 //
-// The rules are vanilla's, read from the 26.3 jar; each function names what it is of:
+// The rules are vanilla's, read from the 26.4 jar; each function names what it is of:
 //   net.minecraft.world.entity.monster.cubemob.SulfurCube, and its SulfurCubeMobMoveControl, SulfurCubeLookControl,
 //     SulfurCubeTemptGoal (TemptGoal.ForNonPathfinders, TemptGoal), SulfurCubeSearchForItemsGoal
 //   net.minecraft.world.entity.SulfurCubeArchetype, with its ExplosionData, ContactDamage, KnockbackModifiers, SoundSettings
-//   net.minecraft.core.dispenser.SulfurCubeBlockDispenseItemBehavior,
-//   FlintAndSteelDispenseItemBehavior.tryIgniteExplosiveEntities
+//   net.minecraft.core.dispenser.EquipSulfurCubeDispenseBehavior, IgniteDispenseBehavior.tryIgniteExplosiveEntities
 // and elsewhere: what it has of every cube (mob_cubes.cpp: how it hops, its size, what it splits into), how it is kicked and
 // pushed (sulfur_cube.hpp: `ball`), how a fluid bears it (phys: Kind::buoyant, by `body` below), its bucket
 // (server/items/mob_buckets.cpp), that a lead holds one with a block in it alone (gen_leashes.py: kCanWithBody), its steps
@@ -21,6 +20,7 @@
 #include "server/mobs/sulfur_cube.hpp"
 
 #include "ai/control.hpp"
+#include "server/entities/enchantment_effects.hpp"
 #include "server/mobs/cubes.hpp"
 #include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
@@ -101,17 +101,17 @@ bool SulfurCubeCode::young(const Game& g, u32 row) { return g.age_of(row) < 0; }
 
 // "spawnAtLocation(level, itemStack, getAttachments().getAverage(EntityAttachment.PASSENGER))": on top of it. (Its type names no
 // place for one: its height, as large as it is.)
-void SulfurCubeCode::drop_block(Game& g, u32 row, ItemStack block) {
+bool SulfurCubeCode::drop_block(Game& g, u32 row, ItemStack block) {
     const double up =
         static_cast<double>(entity_type::kInfo[entity_type::kSulfurCube].height) * static_cast<double>(CubeCode::size(g, row));
-    g.spawn_item(std::move(block), g.ents_.x[row], g.ents_.y[row] + up, g.ents_.z[row], 10);
+    return g.spawn_at_location(std::move(block), g.ents_.x[row], g.ents_.y[row] + up, g.ents_.z[row]) != kNone;
 }
 
 // equipItem: a grown one takes one of `stack` in - what was in it lies on top of it - unless it holds one of the same item
-// already. It is left whoever kills it (setItemSlotAndDropWhenKilled). What the block makes of it comes with its next tick - or,
-// where it had another, now.
+// already, or is lit. It is left whoever kills it (setItemSlotAndDropWhenKilled). What the block makes of it comes with its next
+// tick - or, where it had another, now.
 bool SulfurCubeCode::swallows(Game& g, u32 row, const ItemStack& stack) {
-    if (young(g, row)) return false;
+    if (young(g, row) || primed(g, row)) return false;
     const u32 slot = g.ents_.slot[row];
     const ItemStack had = g.equipment(row, eq::kBody);
     if (!had.empty()) {
@@ -128,19 +128,26 @@ bool SulfurCubeCode::swallows(Game& g, u32 row, const ItemStack& stack) {
         last[eq::kBody] = had, now[eq::kBody] = g.equipment(row, eq::kBody);
         equipped(g, row, last, now);
         if (ai::Mind* m = g.mind_of(slot)) its(*m).archetype = its(*m).next;
+        // (...all of which it finds once more with its next tick, which knows of no change yet: `changed` stays.)
+        if (Game::Enchants::of_cubes(g)) Game::Enchants::block_out(g, row);
+        acts(g, row, true, archetype_of(had));
+        if ((row = g.ents_.by_slot(slot)) == kNone) return true;
     }
     g.mob_play_sound(row, snd::kEntitySulfurCubeAbsorb, 1.0f, 1.0f);
     return true;
 }
 
-// shear: "setItemSlot(EquipmentSlot.BODY, ItemStack.EMPTY); spawnAtLocation(level, itemStackToShear, equipmentSpawnOffset);
-// playSound(getEjectSound()); pickupTimer = 100" - in which it does not swallow it again.
+// readyForShearing: "hasBodyItem() && !isPrimed()"
+bool SulfurCubeCode::shears_ready(const Game& g, u32 row) { return has_block(g, row) && !primed(g, row); }
+
+// shear: "setItemSlot(EquipmentSlot.BODY, ItemStack.EMPTY); if (spawnAtLocation(level, itemStackToShear, equipmentSpawnOffset)
+// != null) { playSound(getEjectSound()); pickupTimer = 100; }" - in which it does not swallow it again.
 void SulfurCubeCode::shear(Game& g, u32 row) {
     const u32 slot = g.ents_.slot[row];
     ItemStack block = g.equipment(row, eq::kBody);
     g.equip_in_world(row, eq::kBody, {});
-    drop_block(g, row, std::move(block));
-    if ((row = g.ents_.by_slot(slot)) == kNone) return;
+    const bool lies = drop_block(g, row, std::move(block));
+    if ((row = g.ents_.by_slot(slot)) == kNone || !lies) return;
     g.mob_play_sound(row, snd::kEntitySulfurCubeEject, 1.0f, 1.0f);
     if (ai::Mind* m = g.mind_of(slot)) its(*m).pickup_timer = kPickupTimer;
 }
@@ -156,15 +163,14 @@ bool SulfurCubeCode::feed(Game& g, BlockPos at, const ItemStack& stack) {
 }
 
 // "entities = level.getEntitiesOfClass(SulfurCube.class, new AABB(pos), SulfurCube::canExplode); if (entities.isEmpty()) return
-// false; entities.getFirst().primeTime(false); return true" - of which it is lit where the rule tnt_explodes lets it be.
+// false; return entities.getFirst().primeTime(false)" - which it is where the rule tnt_explodes lets it be.
 bool SulfurCubeCode::light(Game& g, BlockPos at) {
     std::vector<u32> there;
     g.living_in_block(at, there);
     for (const u32 slot : there) {
         const u32 row = g.ents_.by_slot(slot);
         if (row == kNone || g.ents_.type[row] != entity_type::kSulfurCube || !can_explode(g, row)) continue;
-        prime(g, row, false);
-        return true;
+        return prime(g, row, false);
     }
     return false;
 }
@@ -205,8 +211,58 @@ void SulfurCubeCode::equipped(Game& g, u32 row, const ItemStack* before, const I
     o.next = static_cast<u16>(archetype_of(is));
     // (As what is worn does it, and under the same bound: what one entity has of them.)
     g.change_worn_modifiers(row, gifts(archetype_of(was)), gifts(o.next));
+    // (What the block does where it lies in the cube, and that the one before it does nothing any more: with its next tick, which
+    // is when vanilla sees that it wears something else - whoever changed it may hold on to what a new block moves.)
+    if (!o.changed) o.changed = true, o.had = static_cast<u16>(archetype_of(was));
     g.wake(slot);
 }
+
+// ---------------------------------------------------------------------------- what the block in it does where it goes
+
+// onChangedBlock and, `put_in`, the end of collectEquipmentChanges: "for (effect : archetype.locationBasedEffects()) ...
+// effect.effect().onChangedBlock(level, 1, itemInUse, this, position(), !active)" - of each archetype of what is in it now, and
+// of what has just been put in only of those that the block before it (`had`, a row) was not of. Its row may be another behind
+// it, or none: ice takes the place of water.
+void SulfurCubeCode::acts(Game& g, u32 row, bool put_in, u32 had) {
+    const auto places_of = [](u32 archetype) {
+        const Archetype& a = tables::kArchetypes[archetype];
+        return std::span(tables::kPlaces.data() + a.place, a.place_count);
+    };
+    const std::span<const tables::Place> places = places_of(archetype_of(g.equipment(row, eq::kBody)));
+    if (LIKELY(places.empty())) return;
+    const entity::Handle self = g.ents_.handle(row);
+    const std::span<const tables::Place> before = put_in ? places_of(had) : std::span<const tables::Place>{};
+    for (const tables::Place& p : places) {
+        if (std::ranges::find(before, p.archetype, &tables::Place::archetype) != before.end()) continue;
+        if (UNLIKELY(Game::Enchants::of_cubes(g))) {
+            Game::Enchants::of_the_block(g, row, p.archetype, put_in);
+        } else if (p.disk && g.stands_on_ground(row) && !(g.ents_.mounted(row) && g.is_passenger(row))) {
+            g.lay_disk(row, java_int(static_cast<double>(p.radius)), p.offset, static_cast<world::BlockState>(p.state), p.event);
+        }
+        if ((row = g.ents_.resolve(self)) == kNone) return;
+    }
+}
+
+// LivingEntity.baseTick's "if (isAlive() && ... && !Objects.equal(lastPos, pos)) { lastPos = pos; onChangedBlock(level, pos); }",
+// and what detectEquipmentUpdates finds behind it. False: it is gone.
+bool SulfurCubeCode::goes(Game& g, u32& row, ai::Mind& m) {
+    const entity::Handle self = g.ents_.handle(row);
+    SulfurCubeOwn& o = its(m);
+    const i32 at[3] = {floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
+    if (UNLIKELY(!o.placed || !std::ranges::equal(o.at, at)) && !g.dead_or_dying(row)) {
+        o.placed = true;
+        std::ranges::copy(at, o.at);
+        acts(g, row, false, 0);
+        if ((row = g.ents_.resolve(self)) == kNone) return false;
+    }
+    if (LIKELY(!o.changed)) return true;
+    o.changed = false;
+    if (Game::Enchants::of_cubes(g)) Game::Enchants::block_out(g, row);
+    acts(g, row, true, o.had);
+    return (row = g.ents_.resolve(self)) != kNone;
+}
+
+void SulfurCubeCode::lands(Game& g, u32 row) { acts(g, row, false, 0); }
 
 // ---------------------------------------------------------------------------- what it takes up
 
@@ -285,7 +341,7 @@ bool SulfurCubeCode::before(Game& g, u32 slot, u32& row, ai::Mind& m) {
         }
     }
     o.archetype = o.next;
-    return true;
+    return goes(g, row, m);
 }
 
 // tickFuse's end: "dropLeash(); dead = true; if (getGameRules().get(TNT_EXPLODES)) level.explode(this, Explosion
@@ -390,13 +446,14 @@ void SulfurCubeCode::touched(Game& g, u32 row, u32 pi) {
     double add[3];
     if (!ball::shoved(shove, add)) return;
     g.ents_.flags[row] |= entity::flag::kNeedsSync;
-    // "if (pushVelocity.lengthSqr() > (double) (threshold * threshold) && pushSoundCooldown <= 0) { pushSoundCooldown = (int)
-    // (soundSettings.pushSoundCooldown() * 20.0f); playSound(soundSettings.pushSound().value()); }"
+    // "soundSettings.pushSound().ifPresent(pushSound -> { if (pushVelocity.lengthSqr() > (double) (threshold * threshold) &&
+    // pushSoundCooldown <= 0) { pushSoundCooldown = (int) (soundSettings.pushSoundCooldown() * 20.0f);
+    // playSound(pushSound.value()); } })"
     const Archetype& a = made_of(g, row);
     const double hard = add[0] * add[0] + add[1] * add[1] + add[2] * add[2];
     ai::Mind* const m = g.mind_of(slot);
-    if (m && hard > static_cast<double>(a.push_sound_impulse_threshold * a.push_sound_impulse_threshold) &&
-        its(*m).push_sound_cooldown <= 0) {
+    if (m && a.push_sound != mobs::kNoSound && its(*m).push_sound_cooldown <= 0 &&
+        hard > static_cast<double>(a.push_sound_impulse_threshold * a.push_sound_impulse_threshold)) {
         its(*m).push_sound_cooldown = java_int(static_cast<double>(a.push_sound_cooldown * 20.0f));
         g.mob_play_sound(row, a.push_sound, 1.0f, 1.0f);
     }
@@ -653,17 +710,22 @@ bool SulfurCubeCode::interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& us
             return true;
         }
         prime(g, row, false);
-        if (item == it::kFlintAndSteel)
-            g.hurt_and_break(pi, hand, 1);
-        else
+        // "FlintAndSteelItem.playSound(level(), blockPosition(), player.getSoundSource())", "FireChargeItem.playSound(level(),
+        // blockPosition())"
+        const BlockPos at{floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
+        const bool charge = item == it::kFireCharge;
+        g.lighter_sound(at, charge, charge ? cb::Sound::kSourceBlocks : cb::Sound::kSourcePlayers);
+        if (charge)
             g.consume(pi, hand);
+        else
+            g.hurt_and_break(pi, hand, 1);
         // "player.awardStat(Stats.ITEM_USED.get(heldItem.getItem()))", of the stack as that has left it: of the last charge, and
         // of flint and steel that broke, it is air that was used.
         g.award_stat(pi, stat::used((hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand]).item()));
         used = Game::Used::kSuccessServer;
         return true;
     }
-    if (item == it::kShears && has_block(g, row)) {  // readyForShearing
+    if (item == it::kShears && shears_ready(g, row)) {
         const ItemStack taken = g.equipment(row, eq::kBody);
         shear(g, row);
         g.mob_sheared(slot, pi);

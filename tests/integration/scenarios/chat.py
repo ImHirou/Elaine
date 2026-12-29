@@ -774,11 +774,19 @@ def chat_without_mojangs_keys():
         c = srv.client()
         c.handshake(2)
         c.send("hello", mc.mc_str("Early") + bytes(16))
-        c.answer_key(c.expect("hello"))
+        c.answer_key("Early", c.expect("key"))
         deadline = time.time() + 20
         while not mock.requests:
             assert time.time() < deadline, "the session server was not asked"
             time.sleep(0.01)
+        # (The door is behind the answer to `apply_options`; a status that is asked for after that shows that it was read.)
+        assert c.expect("apply_options").u8() == mc.ENCRYPTION
+        c.apply_options(mc.ENCRYPTION, "options_applied")
+        other = srv.client()
+        other.handshake(1)
+        other.send("status_request")
+        other.expect("status_response")
+        assert not c.buf and not mc.select.select([c.sock], [], [], 0)[0], "somebody was let in before Mojang's keys were asked for"
     finally:
         code = srv.stop()
         go.set()

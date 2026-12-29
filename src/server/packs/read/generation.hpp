@@ -51,6 +51,11 @@ class Generators {
     // with `why`: vanilla ends in an exception as the world is made or with its first chunk, or it is more than is done.
     bool preset(u32 settings, i32 level_min_y, i32 level_height, proto::gen::worldgen::Preset& out, std::string& why);
 
+    // DensityFunction.REFERENCE_CODEC, of a field of a CornerConstraint (pools.cpp): the function's place among those that any
+    // preset is to have for them. To be asked ahead of the first preset. 0, and `in` has what is wrong.
+    u16 corner(Record& in, std::string_view key);
+    bool has_corners() const { return !corners_.empty(); }
+
     // One of the three once more, as it is in a level of other heights - of which a pack's dimension type says that. False, with
     // `why`, as above.
     bool in_another_level(u32 at, i32 min_y, i32 height, std::string& why);
@@ -71,7 +76,7 @@ class Generators {
     };
     struct Settings {
         i32 min_y = 0, height = 0, sea_level = 0;
-        u16 default_block = 0, default_fluid = 0;
+        u16 default_fluid = 0;
         bool legacy_random = false, mob_generation = true, aquifers = false;
         u32 router[8] = {};   // in the order of NoiseRouter
         u32 aquifer[6] = {};  // in that of proto::gen::worldgen::Aquifers
@@ -81,7 +86,7 @@ class Generators {
     u32 written_out(Record& its);
     // Whether a server can ask for all that a preset asks for, as often as it does: a world that costs too much is refused
     // (worldgen/budget.hpp). What a chunk of it takes is said in the preset.
-    bool affordable(proto::gen::worldgen::Preset& preset, std::string& why) const;
+    bool affordable(proto::gen::worldgen::Preset& preset, std::string& why);
 
     const Reading& r_;
     NoiseRows noises_;
@@ -95,6 +100,8 @@ class Generators {
     MaterialRows material_;
     std::vector<u16> spawn_points_;
     std::vector<proto::gen::worldgen::SpawnParameter> spawn_parameters_;
+    std::vector<u32> corners_;  // the functions of the constraints
+    std::vector<proto::gen::worldgen::CornerNode> corner_nodes_;
 };
 
 // Climate.Parameter.CODEC, of a field: a number from -2 to 2, two of them or {min, max}, each as the climate counts

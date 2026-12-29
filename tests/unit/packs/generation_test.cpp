@@ -324,8 +324,11 @@ TEST(PackGeneration, OfTheSameFilesInAPackTheSameProgramIsMade) {
 // preset that has no order of its biomes would be a world without a tree in it, and nothing would tell of it.
 TEST_F(PackNumbers, AWorldHasTheFeaturesOfItsBiomesWhicheverSourceTheyComeFrom) {
     namespace biome = reg::worldgen_biome;
-    constexpr char kPoint[] = R"("parameters":{"temperature":0,"humidity":0,"continentalness":0,"erosion":0,"depth":0,)"
-                              R"("weirdness":0,"offset":0})";
+    // (No two biomes at one place: Climate.ParameterList.validate.)
+    const auto point = [](const char* temperature) {
+        return std::string(R"("parameters":{"temperature":)") + temperature +
+               R"(,"humidity":0,"continentalness":0,"erosion":0,"depth":0,"weirdness":0,"offset":0})";
+    };
     const std::vector<u16> nether(wg::jar::kPresetBiomes + wg::jar::kPresets[wg::preset::kNether].first_biome,
                                   wg::jar::kPresetBiomes + wg::jar::kPresets[wg::preset::kNether].first_biome +
                                       wg::jar::kPresets[wg::preset::kNether].biome_count);
@@ -338,8 +341,8 @@ TEST_F(PackNumbers, AWorldHasTheFeaturesOfItsBiomesWhicheverSourceTheyComeFrom) 
          {biome::kTaiga, biome::kDesert, biome::kPlains}},
         {R"({"type":"the_end"})",
          {biome::kTheEnd, biome::kEndHighlands, biome::kEndMidlands, biome::kSmallEndIslands, biome::kEndBarrens}},
-        {std::string(R"({"type":"multi_noise","biomes":[{"biome":"savanna",)") + kPoint + R"(},{"biome":"plains",)" + kPoint +
-             R"(},{"biome":"savanna",)" + kPoint + R"(},{"biome":"desert",)" + kPoint + "}]}",
+        {std::string(R"({"type":"multi_noise","biomes":[{"biome":"savanna",)") + point("0.1") + R"(},{"biome":"plains",)" +
+             point("0.2") + R"(},{"biome":"savanna",)" + point("[0,0.15]") + R"(},{"biome":"desert",)" + point("0.3") + "}]}",
          {biome::kSavanna, biome::kPlains, biome::kDesert}},
         {R"({"type":"multi_noise","preset":"nether"})", nether},
     };
@@ -416,15 +419,16 @@ TEST_F(PackNumbers, TheNearestOfAnyBoxesIsTheTrees) {
             const auto number = [&](i32 v) { return std::to_string(v / round * round * 1e-4); };
             if (box.empty() || between(0, 7) != 0) {  // (else the last one once more, of another biome)
                 const i32 depth = between(0, depths - 1) * 400 - 15000;
-                box = "\"parameters\":{\"depth\":[" + number(depth) + "," + number(depth + 9000) +
-                      "],\"offset\":" + number(between(0, 3) == 0 ? between(0, 5000) : 0);
+                box = "\"parameters\":{\"depth\":[" + number(depth) + "," + number(depth + 9000) + "]";
                 for (const char* const name : {"temperature", "humidity", "continentalness", "erosion", "weirdness"}) {
                     const i32 from = between(-19000, 9000);
                     box += std::string(",\"") + name + "\":[" + number(from) + "," + number(from + between(1, 9000)) + "]";
                 }
-                box += "}";
             }
-            text += std::string(i ? "," : "") + R"({"biome":")" + kBiomes[i % 5] + "\"," + box + "}";
+            // (Two biomes may lie over one another where they have no offset in common: each has its own.)
+            const i32 offset = (between(0, 3) == 0 ? between(0, 1000) : 0) * 5 + i % 5;
+            text += std::string(i ? "," : "") + R"({"biome":")" + kBiomes[i % 5] + "\"," + box +
+                    ",\"offset\":" + std::to_string((offset + 0.5) * 1e-4) + "}}";
         }
         return R"({"biome_source":{"type":"multi_noise","biomes":[)" + text + "]}}";
     };

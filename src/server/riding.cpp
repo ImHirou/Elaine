@@ -939,7 +939,7 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
     p.moved_this_tick = true;
     if (went[0] * went[0] + went[1] * went[1] + went[2] * went[2] > 9.999999747378752E-6) acted(pi);
     p.vehicle_good = {to[0], to[1], to[2]};
-    // setOnGroundWithMovement(packet.onGround(), ...), doCheckFallDamage
+    // setOnGroundWithMovement(packet.onGround(), ...), updateFallDistanceAndCheckFallDamageForClientControlledEntity
     const bool on_ground = m.on_ground;
     {
         phys::World w = phys_world(slot);
@@ -955,7 +955,7 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
         const phys::World w = phys_world(slot);
         p.aloft.vehicle_floats = phys::nothing_around(w, kind, to);
     }
-    if (entity::is_boat(type)) return boat_moved(row, went[1], on_ground);
+    if (entity::is_boat(type)) return boat_moved(row);
     if (UNLIKELY(body.landed)) {  // Block.fallOn
         body.landed = false;
         body.fall_distance = body.landed_distance;
@@ -968,6 +968,7 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
             run_boots(row);
             if (ents_.resolve(self) == kNone) return;
         }
+        raise_dust(ents_.resolve(self), on, at, fell);
         fall_on(ents_.resolve(self), on, at, fell, false);
         if (ents_.resolve(self) != kNone)
             movers_[slot].body.fall_distance = 0;  // (a hit may drop things: the Movers may have moved)

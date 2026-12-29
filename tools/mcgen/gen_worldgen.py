@@ -14,7 +14,7 @@ difference stops the run: the port relies on how the two fit together.
              select and the roots - the functions a generator asks for by name (worldgen/density.cpp).
   climate    the tree the overworld's biomes are searched in by climate, as vanilla built it
              (worldgen/climate.cpp).
-  settings   the overworld's noise settings: its height, its sea, its stone and its water.
+  settings   the overworld's noise settings: its height, its sea and its water.
   material   the overworld's material rule - bedrock, ore veins, the surface of each biome,
              deepslate - with every named rule and condition compiled where it is named
              (worldgen/material.cpp).
@@ -270,8 +270,13 @@ SAMPLERS = {
     "NoiseFunction$ShiftedXyzSampler": ("kShiftedXyzNoise", {"shiftX": "a", "shiftZ": "b", "shiftY": "c", "noise": "noise",
                                                              "xzScale": "d0", "yScale": "d1"}),
     "ShiftNoiseFunction$ShiftB$1": ("kShiftB", {"val$noise": "noise"}),
-    "InterpolatedFunction$Sampler": ("kInterpolated", {"input": "a", "cellSizeXz": "i0", "cellSizeY": "i1",
-                                                       "cellSizeXzInv": "f0", "cellSizeYInv": "f1"}),
+    # (An upscaler is what an axis' mode and cell size make of it, whichever sampler has it: Upscaler$Cache.)
+    "UpscaleFunction$Sampler": ("kUpscale", {"input": "a", "x": "upscale 0", "y": "upscale 1", "z": "upscale 2", "valueUpscaler": "Upscaler",
+                                             "upscalerCache": "Upscaler$Cache"}),
+    "UpscaleFunction$NearestNeighborSampler": ("kUpscaleNearest", {"input": "a", "cellSizeX": "i0", "cellSizeY": "i1", "cellSizeZ": "i2"}),
+    "DomainWarpFunction$Sampler": ("kDomainWarp", {"input": "a", "offsetX": "b", "offsetY": "c", "offsetZ": "fourth"}),
+    "DomainWarpFunction$FlatXzSampler": ("kDomainWarpFlat", {"input": "a", "offsetX": "b", "offsetZ": "c"}),
+    "DomainWarpFunction$ConstOffsetSampler": ("kDomainWarpConst", {"input": "a", "offsetX": "i0", "offsetY": "i1", "offsetZ": "i2"}),
     "FindTopSurfaceFunction$Sampler": ("kFindTopSurface", {"density": "a", "upperBound": "b", "lowerBound": "i0", "cellHeight": "i1"}),
     "BlendDensityFunction$Sampler": ("kBlendDensity", {"input": "a"}),
     "CachingDensitySampler": ("kCache", {"input": "a", "id": "i0"}),
@@ -279,7 +284,7 @@ SAMPLERS = {
     "IntervalSelectFunction$Sampler": ("kIntervalSelect", {"input": "a", "thresholds": "thresholds", "samplers": "samplers"}),
     "IntervalSelectFunction$SingleThresholdSampler": ("kIntervalSelect", {"input": "a", "threshold": "threshold", "ifBelow": "either",
                                                                           "ifAbove": "either"}),
-    "SplineFunction$Sampler": ("kSpline", {"sampler": "spline", "coordinateCount": "count"}),
+    "SplineFunction$Sampler": ("kSpline", {"spline": "spline", "coordinateCount": "count"}),
     "DistanceToPointFunction$Sampler": ("kDistanceToPoint", {"x": "i0", "y": "i1", "z": "i2", "metric": "metric"}),
     "EndIslandFunction$Sampler": ("kEndIslands", {"islandNoise": "simplex"}),
 }
@@ -288,6 +293,8 @@ CONTEXT_KEYS = {"minecraft:blender/alpha": 0, "minecraft:blender/offset": 1, "mi
 AXES = {"X": 0, "Y": 1, "Z": 2}
 # (Function::Round and Function::Metric of worldgen/functions.hpp, which are the ordinals of vanilla's enums.)
 ROUNDINGS = {"FLOOR": 0, "ROUND": 1, "CEIL": 2, "TRUNCATE": 3}
+# (UpscaleFunction.Mode; Function::Upscale)
+UPSCALES = {"NEAREST_NEIGHBOR": 0, "INTERPOLATE_LINEAR": 1, "INTERPOLATE_COSINE": 2, "INTERPOLATE_CUBIC": 3, "B_SPLINE_CUBIC": 4}
 METRICS = {"EUCLIDEAN": 0, "EUCLIDEAN_SQUARED": 1, "MANHATTAN": 2, "CHEBYSHEV": 3}
 
 
@@ -365,16 +372,24 @@ class ProgramTables:
             elif slot == "round":
                 out["axis"] = ROUNDINGS[v]
             elif slot == "spline":
-                # CubicSpline.asSampler: an anonymous class around the spline's top.
-                top = self.p.need(self.p.node(v), "CubicSpline$1", "val$multipoint")
                 coordinates: dict[int, int] = {}
-                root = self.spline(top["val$multipoint"], coordinates)
+                root = self.spline(v, coordinates)
                 if sorted(coordinates) != list(range(node["coordinateCount"])):
                     die("gen_worldgen: a spline's coordinates are not numbered 0..n-1")
                 out["i0"], out["list"] = len(self.coordinates), root
                 self.coordinates += [coordinates[i] for i in range(len(coordinates))]
             elif slot == "count":
                 out["count"] = v
+            elif slot.startswith("upscale "):
+                axis = int(slot[-1])
+                of = self.p.need(self.p.node(v), "UpscaleFunction$Axis", "mode", "cellSize")
+                out[f"i{axis}"] = of["cellSize"]
+                out["list"] = out.get("list", 0) | UPSCALES[of["mode"]] << 3 * axis
+            elif slot in ("Upscaler", "Upscaler$Cache"):
+                if v != {"opaque": slot}:
+                    die(f"gen_worldgen: {cls}.{field} is no {slot}, which says nothing that the axes do not")
+            elif slot == "fourth":
+                out["list"] = self.sampler(v)
             elif slot == "metric":
                 out["axis"] = METRICS[v]
             elif slot == "simplex":
@@ -426,7 +441,8 @@ struct Node {
     u8 axis;          // a gradient's: 0 x, 1 y, 2 z; a rounding's kind, a distance's metric (Function::Round, Function::Metric)
     u16 a, b, c;      // the samplers it reads
     u16 noise;        // kNoises[noise], or - from kBlendedNoise on - old_blended_noise's min limit, max limit, main
-    u16 list, count;  // an interval select's samplers (kSelect) and thresholds; a spline's top (kSplines), its coordinates
+    u16 list, count;  // an interval select's samplers (kSelect) and thresholds; a spline's top (kSplines), its coordinates; how an
+                      // upscale fills its cells (Function::Upscale: x | y << 3 | z << 6); a fourth sampler (a domain warp's offset z)
     i32 i0, i1, i2;
     float f0, f1, f2, f3;
     double d0, d1;
@@ -666,10 +682,11 @@ struct Preset {
     std::string_view name;       // "nether": noise_settings/nether.json
     std::string_view dimension;  // "minecraft:the_nether": the dimension the world preset gives it
     i32 min_y, height;           // NoiseSettings.clampToHeightAccessor: where its noise is, as far as it lies in the dimension
-    i32 gen_depth;               // WorldGenerationContext.getGenDepth, from min_y up: what is carved, and heights are counted from
+    i32 gen_depth;               // VerticalAnchor.Context.height, from min_y up: what is carved, and heights are counted from
     i32 level_min_y, level_height;  // DimensionType: the chunk's own, which features and structures go by
     i32 sea_level;
-    u16 default_block, default_fluid;
+    u16 default_block;  // what its material rule makes of a solid block that nothing else in it has a word for; air: such a block is left out
+    u16 default_fluid;
     bool legacy_random;   // RandomState's source is LegacyRandomSource: the noises and every named random are seeded its way
     bool aquifers;        // Aquifer.create; else Aquifer.createDisabled - the sea, and lava under y -54
     bool mob_generation;  // !disable_mob_generation: NoiseBasedChunkGenerator.spawnOriginalMobs
@@ -697,7 +714,14 @@ struct Preset {
     // Nanoseconds that a chunk of it may take, but for what the carvers of its biomes dig: of one that a data pack makes
     // (worldgen/budget.hpp). Of the jar's nobody reckons it.
     u64 reckoned = 0;
+    // What a data pack's CornerConstraints ask, compiled for this preset: kCornerNodes[corner_nodes + CornerCheck::function].
+    u32 corner_nodes = 0;
 };
+struct CornerNode {
+    u16 node;
+    u32 cost;  // nanoseconds, about, at a place
+};
+inline constexpr CornerNode kCornerNodes[1] = {};
 namespace preset {
 """]
     for i, name in enumerate(PRESETS):
@@ -714,7 +738,7 @@ namespace preset {
         noise = st["noise"]
         if set(noise) != {"min_y", "height"}:
             die(f"gen_worldgen: noise settings of {sorted(noise)}: the generator knows min_y and height")
-        known = {"aquifers", "debug_functions", "default_block", "default_fluid", "disable_mob_generation", "legacy_random_source",
+        known = {"aquifers", "debug_functions", "default_fluid", "disable_mob_generation", "legacy_random_source",
                  "material_rule", "noise", "noise_router", "sea_level", "spawn_target"}
         if set(st) - known:
             die(f"gen_worldgen: noise settings {name} have {sorted(set(st) - known)}: read NoiseGeneratorSettings again")
@@ -736,7 +760,7 @@ namespace preset {
         bits = sum(1 << biome_ids[biome] for biome in set(biomes[name]))
         r = row["router"]
         out.append(f'    {{"{name}", "{dimension[0]}", {noise["min_y"]}, {noise["height"]}, {noise["height"]}, {kind["min_y"]}, {kind["height"]}, {st["sea_level"]},\n'
-                   f'     {blocks.state(st["default_block"])}, {blocks.state(st["default_fluid"])},  // {st["default_block"]}, {st["default_fluid"]}\n'
+                   f'     {row["solid"]}, {blocks.state(st["default_fluid"])},  // {st["default_fluid"]}\n'
                    f'     {str(bool(st["legacy_random_source"])).lower()}, {str("aquifers" in st).lower()}, {str(not st["disable_mob_generation"]).lower()}, '
                    f'BiomeSource::{biome_source}, {row["climate_root"] or 0},\n'
                    f'     {r["temperature"]}, {r["vegetation"]}, {r["continents"]}, {r["erosion"]}, {r["depth"]}, {r["ridges"]}, {r["chunkSurfaceLevel"]}, {r["finalDensity"]},\n'
@@ -975,6 +999,7 @@ class MaterialTables:
         self.conditions: list[dict] = []
         self.biomes: list[int] = []         # the biomes of the biome conditions
         self.veins: list[tuple] = []
+        self.solid_of: list[int] = []       # of each preset, what its rule gives where no condition holds
         self.veins_of: list[tuple[int, int]] = []  # of each preset, where its veins begin and how many they are
         self.randoms: list[str] = []        # the names vertical gradients draw by
 
@@ -985,7 +1010,16 @@ class MaterialTables:
         first = len(self.veins)
         root = self.rule(settings["material_rule"])
         self.veins_of.append((first, len(self.veins) - first))
+        self.solid_of.append(self.solid(root))
         return root
+
+    def solid(self, at: int) -> int:
+        """What a rule gives whatever its conditions say - a block, or air where it may give nothing: a solid block of the noise has no
+        state of its own (NoiseColumn.SOLID), and what no rule names is not placed (ChunkTerrainBuilder.fillColumn)."""
+        op, a, b = self.rules[at]
+        if op == "kBlock":
+            return a
+        return self.solid(self.children[a + b - 1]) if op == "kSequence" else 0
 
     def load(self, kind: str, name: str):
         path = f"data/minecraft/worldgen/{kind}/{name.split(':', 1)[1]}.json"
@@ -1150,7 +1184,7 @@ struct OreVein {
     for i, name in enumerate(names):
         out.append(f"inline constexpr u32 {ident(name)} = {i};\n")
     out.append(f"inline constexpr u32 kCount = {len(names)};\n}}  // namespace random_name\n")
-    out.append("\n// Blocks and biomes the surface is made of by name in vanilla's code (MaterialSystem).\nnamespace surface {\n")
+    out.append("\n// Blocks and biomes the surface is made of by name in vanilla's code (MaterialSystem, SurfaceExtensions).\nnamespace surface {\n")
     for const, name in (("kTerracotta", "minecraft:terracotta"), ("kWhiteTerracotta", "minecraft:white_terracotta"),
                         ("kOrangeTerracotta", "minecraft:orange_terracotta"), ("kYellowTerracotta", "minecraft:yellow_terracotta"),
                         ("kBrownTerracotta", "minecraft:brown_terracotta"), ("kRedTerracotta", "minecraft:red_terracotta"),
@@ -1303,7 +1337,7 @@ inline constexpr BlendedLayer kBlendedLayers[{sum(len(v) for v in blended.values
         router = {key.removeprefix("router/"): node for key, node in roots[name] if key.startswith("router/")}
         rows[name] = {"router": router, "material_root": material_roots[name],
                       "climate_root": climate_roots.get(name), "blended_layers": blended_first[name], "caches": tables.caches[name],
-                      "veins": material.veins_of[i], "spawn": spawns[name], "nether_noises": int(name == "nether"),
+                      "veins": material.veins_of[i], "spawn": spawns[name], "solid": material.solid_of[i], "nether_noises": int(name == "nether"),
                       "aquifer": [dict(roots[name]).get(f"aquifer/{f}", 0) for f in AQUIFER]}
     features = gen_features.emit(hdr, version, vanilla, blocks, list(PRESETS), gen_structures.needs(version), carvers.drawn())
     out.append(emit_carvers(carvers, vanilla, features["_drawn"]))

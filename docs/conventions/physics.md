@@ -5,7 +5,9 @@ vanilla's expressions as they are written (`v + 0.0`, two multiplications where 
 has float); a shortcut must give the same answer as the long way and is tested against it (`world::slow::`, the
 lockstep test of what is at rest). New behaviour - a block that acts on entities, a fluid, another kind of mover -
 gets scenarios in `physics_probe.py`, a new recording (`record`, then `emit` into `tests/unit/data/`), and passes
-`Physics.ReplaysWhatAVanillaServerRecorded` before it is called done. Whatever changes what an entity at rest would
+`Physics.ReplaysWhatAVanillaServerRecorded` before it is called done. **A lot is recorded by itself**: the plots stand fourteen
+blocks one over another in the order of the list, a giant is twelve tall, and what is recorded together with another lot has
+other neighbours - hurt, shoved and wetted by them. Whatever changes what an entity at rest would
 read wakes it (`Game::wake`, `wake_near`, `wake_touching`): a tick that is skipped must be one that changes nothing.
 A changed block does so by itself; what no block tells of has to be thought of: a count that runs out in a block entity (an
 end gateway's cooldown), a game rule that a body asks (`max_entity_cramming`), and a draw that every tick makes, which is no
@@ -51,6 +53,32 @@ did to an entity's fire and what lava and fire took of it (`Body::burned`, `lava
 was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's
 business (`Game::took_fire`: an item's).
 
+## A fall, and the fluids a body is in
+
+What a body knows of the fluids is its last look at them (`update_fluids`: `Entity.updateFluidInteraction`) - one a tick, in its base tick; an item looks again
+at the end of its own, a cart and TNT at the end alone, a falling block never. Nothing looks inside a move: who comes into water knows it a tick later, and
+splashes then.
+
+- **How deep, and its eyes**: `Body::water_height`, `lava_height`, `eyes_in_water`, `eyes_in_lava` - each of the fluid itself, whatever tags it has. So ask
+  isInWater, isInLava, isUnderWater (`in_water`, `is_in_lava`, `under_water`), in its first tick too. What vanilla asks by a tag - `getFluidHeight(FluidTags.X)`,
+  `isFluidDeepEnoughToSwim`, `isEyeInFluid(FluidTags.WATER)` for its breath, swimming (`#swimmable`) - asks `fluid_height_of`, `eyes_in_fluid` with the
+  tag's bit in `fluid::kFlags`, which a pack may set.
+- **The currents** of all it is in are one push (`applyCurrentsTo`), and it is that sum of which no less than 0.0045 comes on who would lie nearly still.
+- **It jumps** in a fluid that is deeper than its threshold if it stands, in any at all if it does not. **A wall lifts it out** (`jump_out_of_fluid`) only if it
+  wants out: it jumps, swims, or is steered by a mob (`Kind::driven`).
+- **What flies** is slowed by the thicker of the two it is in (`travel_flying`: `getDrag`).
+
+**How far it fell** is counted in one place, `count_fall` (`Entity.updateFallDistanceAndCheckFallDamage`): at the end of `apply_effects`, over the way that the
+blocks were asked for - so behind what they did, and behind the bounce. Water leaves nothing of it, if it is in some or came through some on that way
+(`Body::touched_water`), lava half. That is no end of the fall: `resetFallDistance` is (`end_fall`, which tells a player's keeper: `Body::fall_over`), and is asked
+for on the ground, by a block of `#fall_damage_resetting` that the middle of its feet went through (`breaks_falls`), by bubbles, honey, a cobweb. Of a player, and
+of what a player steers, no tick counts it but each packet (`player_moved`, `steered_moved`), and a player's looks back over its way first for what breaks a fall
+(`broken_on_the_way`), its portals among that. A cart counts twice: no way in its effects, and its way behind them - so it comes down twice, from as high as it
+fell before and from as high as that tick took it (`Body::landed_before`). What a lid moved is counted by its own tick (`Body::went_before`); what a piston did, by
+that push itself (`apply_effects_over`), and nothing of that way is left for its tick (`Entity.removeLatestMovementRecording`: `Game::move_entity`). Of what a client moves
+nothing is counted where a chunk about it is not there (`count_client_fall`: `touchingUnloadedChunk`). An item that is not moved in a tick counts its last way again. What flies counts too: an arrow that
+came down 2.5 blocks lands on powder snow.
+
 ## What flies
 
 An allay, a bat, a bee, a ghast, a happy ghast, a parrot, a phantom, a vex and a wither move in ways of their own, and those are
@@ -62,7 +90,7 @@ nothing in `gen_physics`. What a row says is a number of `phys::Kind`, or a rule
 |---|---|---|
 | allay, ghast, happy ghast, phantom | `travelFlying` in the place of all of `travel`: no gravity, no levitation, no ladder; 0.91 of the velocity left a tick, 0.8 in water, 0.5 in lava. An allay goes at what its mind walks at, a ghast at 0.02, a phantom at 0.2, a happy ghast at `FLYING_SPEED` x 5 / 3 | `Kind::air_travel`, `air_speed` |
 | bee, parrot | `omnidirectionalAirMover`: the air slows them up and down as it does sideways (0.91, not 0.98). They fall as anybody does, unless the control took their gravity | `Kind::all_ways` |
-| all but the vex and the wither | `checkFallDamage` is empty: no fall is counted | `Kind::lands` (`gen_steps.NEVER_LAND`) |
+| all but the vex and the wither | `checkFallDamage` is empty: what they go down counts, and no ground ends it | `Kind::lands` (`gen_steps.NEVER_LAND`) |
 | bee | `jumpInLiquid` adds 0.01 | `Kind::liquid_jump` |
 | parrot | a chicken's fall and wings; its wings are heard; it pushes no player | `fall_kept`, `pushes` |
 | bat | 0.6 of its velocity up and down is left behind every tick; hanging, it is under the block over it and still. Nobody pushes it, and it pushes nobody | `Kind::tick_keeps`, `Body::hangs` |
@@ -172,11 +200,11 @@ Every so far an entity goes, a step is heard, and in water a stroke (`Entity.app
   a body takes it: `tick_health`, where the tick did anything to its health, else `tick_living` itself, and `move_entity` for
   what a piston pushed (sideways that is a stroke or a climb alone: such a move ends off the ground).
 
-**Where it falls in a tick** is vanilla's: what the base tick does to it (fire, the void, a wall, its breath, poison), then its
-move - the fall that ended in it, then the step -, then the blocks it is in, and behind them the hiss of a fire they put out
-(`Game::hiss`: everybody near hears it, and whoever burned; that of a freeze which a block ended is left out). One thing is
-not in its place: the splash of who meets water inside its move, which vanilla has between the base tick and the fall.
-`took_fire` plays it before either.
+**Where it falls in a tick** is vanilla's: what the base tick does to it (fire, the void, a wall, its breath, poison), then the
+step its move ended with, then the blocks it is in, then the fall that its way ended, and behind that the hiss of a fire they put
+out (`Game::hiss`: everybody near hears it, and whoever burned; that of a freeze which a block ended is left out). The game
+event of a landing (`HIT_GROUND`) is posted ahead of the step's, which is not vanilla's order. A hiss is heard once in twenty ticks of its own, and not of
+who is silent (`Mover::hisses_from`).
 
 **Who hears it** is asked of the players near its chunk (`Game::play_sound_near`), not of all there are: most steps are out of
 everybody's hearing. The list is `Game::players_near`'s - whoever is in the 5 x 5 chunks around it, which is everybody within
@@ -203,7 +231,7 @@ What is heard is `Game::play_player_step`'s: the block's own step at 0.15 of its
 and the block under it muffled (0.05 of its volume, 0.8 of its pitch); of petals, leaves or a lily pad they alone
 (`gen::steps::kInsideStep`, `kCombinationStep`); in water a stroke as loud as the server's velocity of it, and on the bottom the
 block muffled besides. Who sneaks on the ground, flies or watches takes no step. The splash is `Game::splash`, for whatever
-splashes; amethyst rings in `Game::chime`. `moveDist`, `nextStep`, the chime and `wasTouchingWater` cross a dimension with the
+splashes; amethyst rings in `Game::chime`. `moveDist`, `nextStep`, the chime and whether it is in water cross a dimension with the
 player, and a new life begins without them. Compared by `entity_probe.py -k steps`.
 
 **One player is heard eight times in a tick of the server at the most** (`Game::may_be_heard`: steps, strokes and splashes) -
@@ -373,7 +401,7 @@ Where this differs from vanilla - each takes a hostile client, a game rule or a 
 - a way of more than 1024 cells takes no step up, and one of more than 231 blocks is not looked at but for where it ends (vanilla reads every block of
   the box between);
 - an answer to a teleport that comes in the same loop as the question names no place (vanilla holds each to its blocks: 256 looks in a tick for one client);
-- `Entity.doCheckFallDamage` returns where it touches a chunk that is not loaded; here it is not asked, and such a chunk is air. Who hangs there is
+- `Entity.updateFallDistanceAndCheckFallDamageForClientControlledEntity` returns where it touches a chunk that is not loaded; here it is not asked, and such a chunk is air. Who hangs there is
   not counted as floating (vanilla loads the chunk to look);
 - of a vehicle that is put back vanilla forgets the last way it *recorded*, which may be the packet before's; here it is this one's;
 - the pitch that a client is put back with is a pitch (vanilla sends what was said, and keeps what it clamps);

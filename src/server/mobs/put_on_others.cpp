@@ -62,19 +62,22 @@ Game::Used Game::equip_on_target(u32 pi, u32 row, u32 hand) {
 }
 
 // Entity.interact of a Mob: "if (heldItem.is(Items.SHEARS) && target.canShearEquipment(player) &&
-// !player.isSecondaryUseActive() && target.attemptToShearEquipment(player, hand, heldItem)) return SUCCESS". Of all it has on -
-// in its hands too -, in the order of the slots, the first that shears take off, unless it is cursed to stay
-// (PREVENT_ARMOR_CHANGE: the curse of binding) and the player no creative one; one a click.
+// !player.isSecondaryUseActive() && target.attemptToShearEquipment(player, hand, heldItem)) return SUCCESS". Of all it has on
+// where that is worn ("equippable.slot() != slot": what it holds in a hand stays there), in the order of the slots, the first
+// that shears take off, unless it is cursed to stay (PREVENT_ARMOR_CHANGE: the curse of binding) and the player no creative one;
+// one a click.
 Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
     Player& p = players_[pi];
     if (LIKELY(in_hand(p.menu.inv, hand).item() != gen::item::kShears) || in_hand(p.menu.inv, hand).empty()) return Used::kPass;
     const u32 type = ents_.type[row];
-    // Mob.canShearEquipment: "!isVehicle()"; Wolf's: "isOwnedBy(player)"
-    if (p.shift || (type == entity_type::kWolf ? !owned_by(row, pi) : is_vehicle(row))) return Used::kPass;
+    // Mob.canShearEquipment: "!isVehicle()"; Wolf's: "isOwnedBy(player)"; AbstractVillager's: "false"
+    if (p.shift || type == entity_type::kVillager || type == entity_type::kWanderingTrader ||
+        (type == entity_type::kWolf ? !owned_by(row, pi) : is_vehicle(row)))
+        return Used::kPass;
     u32 where = 0;
     for (; where < eq::kCount; ++where) {
         const ItemStack& worn = equipment(row, where);
-        if (!item::shorn_off(worn)) continue;
+        if (!item::shorn_off(worn) || worn.equip_slot() != where) continue;
         if (!item::enchantments_do(worn, gen::combat::kDoesPreventArmorChange) || p.instabuild()) break;
     }
     if (where == eq::kCount) return Used::kPass;
@@ -96,10 +99,13 @@ Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
     }
     equip_in_world(row, where, ItemStack());
     game_event_of(events::kShear, row, pi);
-    spawn_item(taken, ents_.x[row] + at[0], ents_.y[row] + at[1], ents_.z[row] + at[2], 10);
-    if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;
-    Criteria::player_sheared_equipment(*this, pi, taken, row);
-    if (const entity::Cold* c = ents_.cold(row); !(c && (c->bits & entity::cold::kSilent)))
+    // ("if (spawnAtLocation(..) != null)": of what is as worn as it can be nothing is left, and no advancement hears of it.)
+    if (!item::broken(taken)) {
+        spawn_item(taken, ents_.x[row] + at[0], ents_.y[row] + at[1], ents_.z[row] + at[2], 10);
+        if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;
+        Criteria::player_sheared_equipment(*this, pi, taken, row);
+    }
+    if (sound && !silent(row))  // "equippable.shearingSound().ifPresent(this::playSound)"
         play_sound(sound, row, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     return Used::kSuccess;
 }

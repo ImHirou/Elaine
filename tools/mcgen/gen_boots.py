@@ -33,9 +33,27 @@ ON_FOOT = {"type": "minecraft:inverted", "term": this({"minecraft:vehicle": {}})
 ICED = {"type": "minecraft:all_of", "predicates": [
     {"type": "minecraft:matching_block_tag", "offset": [0, 1, 0], "tag": "minecraft:air"},
     {"type": "minecraft:matching_blocks", "blocks": "minecraft:water"},
-    {"type": "minecraft:matching_fluids", "fluids": "minecraft:water"},
+    {"type": "minecraft:matching_fluids", "fluids": "minecraft:water", "state": {"source": "true"}},
     {"type": "minecraft:unobstructed"}]}
 ACTIVE = "minecraft:enchantment_active_check"
+
+
+def ice_disk(effect: dict, where: str, blocks: dict, game_events) -> tuple:
+    """Of an effect that is a disk of ice under whoever stands on the ground and rides nothing, all but how wide it is: where from its
+    feet, the block's state, the game event. Anything else has no code here (Game::lay_disk). `game_events`: numbers by name."""
+    what, state = effect["effect"], effect["effect"].get("block_state", {})
+    if set(effect) != {"effect", "requirements"} or set(what) != {
+            "type", "block_state", "height", "offset", "predicate", "radius", "trigger_game_event"} or what["height"] != 1.0 or what[
+            "predicate"] != ICED or effect["requirements"] != all_of(this(flags(is_on_ground=True)), ON_FOOT) or set(state) != {
+            "id", "properties"} or state["id"] not in blocks:
+        die(f"{where}: a disk the table has no columns for: {effect}")
+    block = blocks[state["id"]]
+    if {p["name"] for p in block["properties"]} != set(state["properties"]):
+        die(f"{where}: {state} does not name every property")
+    number = block["first_state"] + sum(p["values"].index(state["properties"][p["name"]]) * p["stride"] for p in block["properties"])
+    if what["trigger_game_event"] not in game_events:
+        die(f"{where}: the game event {what['trigger_game_event']}")
+    return tuple(map(int, what["offset"])), number, game_events[what["trigger_game_event"]]
 
 
 def rows(enchantments: list, effects_of, tags_of: dict, ids: dict, game: dict) -> dict:
@@ -81,21 +99,11 @@ def rows(enchantments: list, effects_of, tags_of: dict, ids: dict, game: dict) -
             what, req = effect["effect"], effect["requirements"]
             if what["type"] == "minecraft:replace_disk":
                 radius = what.get("radius", {})
-                state = what.get("block_state", {})
-                if set(what) != {"type", "block_state", "height", "offset", "predicate", "radius", "trigger_game_event"} or what[
-                        "height"] != 1.0 or what["predicate"] != ICED or radius.get("type") != "minecraft:clamped" or set(radius) != {
-                        "type", "min", "max", "value"} or req != all_of(this(flags(is_on_ground=True)), ON_FOOT) or set(state) != {
-                        "id", "properties"} or state["id"] not in game["blocks"]:
+                if not isinstance(radius, dict) or radius.get("type") != "minecraft:clamped" or set(radius) != {"type", "min", "max", "value"}:
                     die(f"{where}: a disk the table has no columns for: {effect}")
-                block = game["blocks"][state["id"]]
-                if {p["name"] for p in block["properties"]} != set(state["properties"]):
-                    die(f"{where}: {state} does not name every property")
-                number = block["first_state"] + sum(p["values"].index(state["properties"][p["name"]]) * p["stride"]
-                                                    for p in block["properties"])
-                if what["trigger_game_event"] not in ids["game_event"]:
-                    die(f"{where}: the game event {what['trigger_game_event']}")
+                offset, number, event = ice_disk(effect, where, game["blocks"], ids["game_event"])
                 out["disks"].append((eid, level_value(radius["value"], where), float(radius["min"]), float(radius["max"]),
-                                     tuple(map(int, what["offset"])), number, ids["game_event"][what["trigger_game_event"]], name))
+                                     offset, number, event, name))
             elif what["type"] == "minecraft:all_of":
                 on = soul(tag_in(req, where), where)
                 wanted = all_of(ON_FOOT, {"type": "minecraft:any_of", "terms": [

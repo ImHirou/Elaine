@@ -9,16 +9,23 @@ NOISE_TERRAIN = {"level_type": "minecraft:normal", "level_seed": 20261123, "gene
 NOISE_AT_ALL = {"temperature": 0, "vegetation": 0, "continents": 0, "erosion": 0, "depth": 0, "ridges": 0, "chunk_surface_level": 0}
 
 
-def _noise_settings(density, rule, **more) -> dict:
-    """Settings of a world whose ground is where this function is above nothing."""
-    return {"noise": {"min_y": -64, "height": 384}, "default_block": "stone", "default_fluid": "water",
-            "noise_router": {**NOISE_AT_ALL, "final_density": density}, "material_rule": rule, "spawn_target": [], "sea_level": 63,
+def _noise_settings(density, rule, ground: str = "stone", **more) -> dict:
+    """Settings of a world whose ground is where this function is above nothing: of this block, where the rule says nothing of it."""
+    return {"noise": {"min_y": -64, "height": 384}, "default_fluid": "water",
+            "noise_router": {**NOISE_AT_ALL, "final_density": density},
+            "material_rule": {"type": "sequence", "sequence": [rule, _noise_block(ground)]}, "spawn_target": [], "sea_level": 63,
             "disable_mob_generation": False, "legacy_random_source": False, **more}
 
 
 def _noise_slope(top: int) -> dict:
     """Above nothing up to y `top`, and not from there on; a hundredth a block."""
     return {"type": "gradient", "axis": "y", "from_coordinate": top - 1000, "to_coordinate": top + 1000, "from_value": 10, "to_value": -10}
+
+
+def _noise_cells(xz: int, y: int) -> dict:
+    """What is between the corners of cells so wide and so high, along straight lines. (`input`: of what.)"""
+    line = lambda size: {"mode": "interpolate_linear", "cell_size": size}
+    return {"type": "upscale", "x": line(xz), "y": line(y), "z": line(xz)}
 
 
 def _noise_block(name: str) -> dict:
@@ -79,7 +86,7 @@ def noise_the_ground_is_what_a_pack_says():
     hills = {"type": "add", "left": _noise_slope(80), "right": {"type": "noise", "noise": "x:hills", "xz_scale": 1.0, "y_scale": 0.0}}
     rule = {"type": "sequence", "sequence": [_noise_if(NOISE_LOWEST, _noise_block("bedrock")), "x:top"]}
     files = {**NOISE_WHOLE, "minecraft/worldgen/noise_settings/overworld.json":
-                 _noise_settings(hills, rule, default_block="tuff", default_fluid="lava", sea_level=78),
+                 _noise_settings(hills, rule, "tuff", default_fluid="lava", sea_level=78),
              "x/worldgen/noise/hills.json": {"base_octave": -5, "octave_count": 2, "base_amplitude": 0.08},
              "x/worldgen/material_rule/top.json": _noise_if("x:on_top", _noise_block("gold_block")),
              "x/worldgen/material_condition/on_top.json": NOISE_ON_TOP}
@@ -105,9 +112,9 @@ def noise_a_chunk_is_the_same_whoever_makes_it():
     """A world of the pack's own functions - cells of a size that the jar has none of, a choice between them, a cache, caves cut out of it, rules by
     noise -: made by one worker or by four it is the same, block for block, and so it is on another day: a chunk is a function of the seed and its
     place, with a pack as without one."""
-    bumpy = {"type": "interpolated", "cell_size_xz": 8, "cell_size_y": 4, "input": {
+    bumpy = {**_noise_cells(8, 4), "input": {
         "type": "add", "left": {"type": "cache", "input": _noise_slope(70)}, "right": {"type": "noise", "noise": "x:big", "xz_scale": 1, "y_scale": 1}}}
-    odd = {"type": "interpolated", "cell_size_xz": 3, "cell_size_y": 5, "input": {
+    odd = {**_noise_cells(3, 5), "input": {
         "type": "sub", "left": _noise_slope(90), "right": {"type": "square", "input": {"type": "noise", "noise": "x:big", "xz_scale": 2, "y_scale": 2}}}}
     density = {"type": "range_choice", "input": {"type": "noise", "noise": "x:big", "xz_scale": 0.5, "y_scale": 0}, "min_inclusive": -10,
                "max_exclusive": 0, "when_in_range": bumpy, "when_out_of_range": odd}

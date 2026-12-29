@@ -295,7 +295,7 @@ struct ClassHooks {
     bool (*use_item)(Game& g, u32 row, u32 pi, u32 hand) = nullptr;
     // applyImplicitComponents, of what the stack it is made of says of its class (Game::take_stack_components)
     void (*components)(Game& g, u32 row, const item::ItemStack& stack) = nullptr;
-    // Consumable.OverrideConsumeSound.getConsumeSound: what is heard of it as it eats or drinks this in its hand
+    // LivingEntity.getConsumeSoundOverride: what is heard of it as it eats or drinks this in its hand
     u32 (*consumes)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // setCustomName, of one that was named by a tag of a player's or by the stack of its egg
     void (*named)(Game& g, u32 row) = nullptr;
@@ -327,8 +327,8 @@ struct ClassHooks {
     // ---- what it wears (docs/conventions/riding.md, "What it wears")
     // canUseSlot. "super.", behind kSuper: any slot.
     Answer (*can_use_slot)(const Game& g, u32 row, u32 slot) = nullptr;
-    // getEquipSound, of what is put into the slot it is made for: `sound` is "equippable.equipSound()".
-    item::Sound (*equip_sound)(const Game& g, u32 row, u32 slot, const item::Sound& sound) = nullptr;
+    // Saddleable.getSaddleEquipSound: a sound event.
+    u32 (*saddle_sound)(const Game& g, u32 row) = nullptr;
     // collectEquipmentChanges, ahead of LivingEntity's: what it holds and wears was `before` (null: nothing yet, it has just
     // come) and is `now`, by EquipmentSlot. It sets no equipment, makes and removes nobody.
     void (*equipped)(Game& g, u32 row, const item::ItemStack* before, const item::ItemStack* now) = nullptr;

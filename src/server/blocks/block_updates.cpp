@@ -273,11 +273,9 @@ bool Game::break_block(BlockPos pos, bool drop, i32 limit, u32 by) {
 }
 
 // Block.spawnDestroyParticles(level, pos, state): whoever is near sees and hears a block break
-// that breaks by itself - by the event of its class (StrawBedBlock has its own).
+// that breaks by itself - by the event of its class (StrawBedBlock has its own) -, a fire too.
 void Game::spawn_destroy_particles(BlockPos pos, BlockState state) {
     const world::BlockInfo& info = world::block_info_of(state);
-    // (BaseFireBlock.spawnDestroyByEntityParticles is empty: a fire that goes is not seen to break.)
-    if (info.kind == block_kind::kFire || info.kind == block_kind::kSoulFire) return;
     level_event(info.kind == block_kind::kBed ? info.alt[2] : kLevelEventDestroyBlock, pos, static_cast<i32>(state));
 }
 
@@ -511,6 +509,9 @@ void Game::neighbor_changed(BlockState state, BlockPos pos, u32 source_block) {
         case block_kind::kBigDripleaf:  // BigDripleafBlock: a signal brings it up again
             if (has_neighbour_signal(pos)) dripleaf_reset_tilt(state, pos);
             break;
+        case block_kind::kJukebox:  // JukeboxBlock: "if (updated != state) level.setBlock(pos, updated, 2)"
+            if (const BlockState now = jukebox_with_mode(state, pos); now != state) set_block(pos, now, kUpdateClients);
+            break;
         default:
             redstone_neighbor_changed(state, world::block_info_of(state), pos, source_block);
             break;  // server/redstone/redstone.cpp
@@ -572,6 +573,7 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
             return world::opposite(dir) == sign_facing(state) && !can_survive(state, pos) ? world::kAir : state;
         case block_kind::kHangingSign: return dir == world::kUp && !can_survive(state, pos) ? world::kAir : state;
         case block_kind::kAmethystCluster:
+        case block_kind::kIceCrystal:  // (AbstractCrystalClusterBlock.updateShape, of both)
             return dir == world::opposite(cluster_facing(state, info)) && !can_survive(state, pos) ? world::kAir : state;
         case block_kind::kBigDripleaf:
         case block_kind::kBigDripleafStem:
@@ -654,6 +656,7 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kBanner:
         case block_kind::kWallBanner: return decor_update(state, info, pos, dir);           // server/blocks/heads.cpp
         case block_kind::kFrogspawn: return can_survive(state, pos) ? state : world::kAir;  // FrogspawnBlock.updateShape
+        case block_kind::kJukebox: return jukebox_with_mode(state, pos);                    // server/blocks/jukeboxes.cpp
         case block_kind::kSpeleothem: return speleothem_update(state, info, pos, dir);      // server/blocks/speleothems.cpp
         case block_kind::kPotentSulfur: return potent_sulfur_update(state, pos);            // server/blocks/geysers.cpp
         case block_kind::kBell: return bell_update(state, info, pos, dir);                  // server/blocks/bells.cpp
@@ -817,7 +820,9 @@ void Game::tick_block(BlockState state, BlockPos pos) {
             break;
         case block_kind::kBubbleColumn: update_bubble_column(pos, state, state_for_client({pos.x, pos.y - 1, pos.z})); break;
         case block_kind::kFrostedIce: tick_frosted_ice(state, pos); break;  // server/blocks/ice.cpp
-        case block_kind::kDragonEgg:                                        // DragonEggBlock: a FallingBlock
+        case block_kind::kBrittleIce:
+            break;                    // (BrittleIceBlock has no tick: that one was asked for says when it may crack again)
+        case block_kind::kDragonEgg:  // DragonEggBlock: a FallingBlock
             if ((st::kHooks[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kFallThrough) && pos.y >= world_.min_y())
                 fall(pos, state);
             break;

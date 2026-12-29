@@ -17,7 +17,7 @@ import struct
 import zipfile
 from collections import Counter
 
-from mcgen import die, jar_for, vdir
+from mcgen import DEFAULT_VERSION, die, jar_for, vdir
 
 INF = float("inf")
 SLOTS = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"]         # EquipmentSlot
@@ -416,6 +416,6 @@ if __name__ == "__main__":
     import sys
     from pathlib import Path
     lock = max((Path(__file__).resolve().parents[2] / "src/proto/gen").glob("v*.sha256"), key=lambda p: int(p.stem[1:]))
-    made, of = lock.with_suffix(""), sys.argv[1] if len(sys.argv) > 1 else "26.3"
+    made, of = lock.with_suffix(""), sys.argv[1] if len(sys.argv) > 1 else DEFAULT_VERSION
     check(of, (made / "criteria.hpp").read_text(), (made / "damage.hpp").read_text())
     print("criteria.hpp says what the jar's advancements say")

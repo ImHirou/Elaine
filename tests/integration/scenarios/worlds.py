@@ -32,7 +32,7 @@ def _worlds_biomes(c: Client, joined: dict, chunk: tuple, sections: int = 24) ->
     """The biomes of a chunk the client holds, by their names."""
     names = joined["config"]["registries"]["minecraft:worldgen/biome"]
     parsed = mc.parse_chunk(mc.Reader(c.chunks.raw(chunk)), sections=sections)
-    return {names[mc.paletted_get(s["biomes"], i)] for s in parsed["sections"] for i in range(64)}
+    return {names[mc.paletted_get(s["biomes"], i)] for s in parsed["sections"] for i in range(0, 4096, 61)}
 
 
 def _worlds_waits(c: Client, done, what: str) -> list:
@@ -109,8 +109,8 @@ def worlds_a_packs_dimensions_are_there():
 
         told = _worlds_goes(a, "x:arena", 8.5, -60.0, 8.5)
         types = joined["config"]["registries"]["minecraft:dimension_type"]
-        assert (told["dimension"], types[told["dimension_type"]], told["sea_level"], told["flat"], told["debug"]) == \
-            ("x:arena", "minecraft:overworld", -63 & 0xFFFFFFFF, True, False), told
+        assert (told["dimension"], types[told["dimension_type"]], told["sea_level"], told["flat"]) == \
+            ("x:arena", "minecraft:overworld", -63 & 0xFFFFFFFF, True), told
         assert [a.block_at((8, y, 8)) for y in range(-64, -58)] == [B["kBedrock"], *[B["kSandstone"]] * 3, AIR, AIR]
         assert _worlds_biomes(a, joined, (0, 0)) == {"minecraft:desert"}
         assert run_command(a, "setblock 3 -60 3 diamond_block")["blocks"] == {(3, -60, 3): B["kDiamondBlock"]}
@@ -124,8 +124,9 @@ def worlds_a_packs_dimensions_are_there():
         assert said_one(a, "execute in x:nothing run setblock 0 70 0 stone") == tr("commands.setblock.success", 0, 70, 0)
 
         told = _worlds_goes(a, "x:every", 4.5, 72.0, 4.5)
-        assert (told["dimension"], told["sea_level"], told["debug"]) == ("x:every", 63, False), told
-        assert [a.block_at((x, 70, z)) for x, z in ((1, 1), (1, 3), (3, 1), (2, 3), (-1, 3))] == [AIR, B["kStone"], 190, AIR, AIR]
+        assert (told["dimension"], told["sea_level"]) == ("x:every", 63), told
+        # (Of 37840 states: the next row begins with the 195th - "ceil(sqrt(ALL_BLOCKS.size()))".)
+        assert [a.block_at((x, 70, z)) for x, z in ((1, 1), (1, 3), (3, 1), (2, 3), (-1, 3))] == [AIR, B["kStone"], 195, AIR, AIR]
         assert a.block_at((-20, 60, 7)) == B["kBarrier"] and a.block_at((-20, 61, 7)) == AIR
         _worlds_goes(a, "x:nothing", 0.5, 71.0, 0.5)
         assert a.block_at((0, 70, 0)) == B["kStone"] and {a.block_at((9, y, 9)) for y in range(-64, 320)} == {AIR}

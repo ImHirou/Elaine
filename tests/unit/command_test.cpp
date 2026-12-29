@@ -28,6 +28,7 @@ using cmd::Registry;
 using text::Color;
 using text::Text;
 namespace argument = proto::gen::command::argument;
+namespace suggestion = proto::gen::command::suggestion;
 
 i32 nothing(cmd::Invocation&) { return 1; }
 i32 other(cmd::Invocation&) { return 2; }
@@ -687,8 +688,8 @@ TEST(CommandArguments, SwingAnimations) {
     EXPECT_EQ(animation("swing @s mainhand none"), static_cast<i32>(sa::kNone));
     EXPECT_EQ(read(r, "swing"), "ok");
     EXPECT_EQ(read(r, "swing @e mainhand"), "ok");
-    EXPECT_EQ(read(r, "swing @s offhand Stab"), "Unknown swing animation type: Stab @21");
-    EXPECT_EQ(read(r, "swing @s offhand \"stab\""), "Unknown swing animation type:  @17");
+    EXPECT_EQ(read(r, "swing @s offhand Stab"), "Unknown swing animation type 'Stab' @21");
+    EXPECT_EQ(read(r, "swing @s offhand \"stab\""), "Unknown swing animation type '' @17");
     EXPECT_EQ(read(r, "swing @s mainhand whack 0"), "The tick count must not be less than 1: found 0 @25");
     EXPECT_EQ(read(r, "swing @s bothhands"), "Incorrect argument for command @9");
 
@@ -760,16 +761,15 @@ TEST(CommandTree, CommandsPacketLayout) {
     node(kArgument | kRuns | kSuggests, {13});  // 9
     EXPECT_EQ(rd.str(99), "sound");
     EXPECT_EQ(rd.varint(), argument::kResourceLocation);
-    EXPECT_EQ(rd.str(99), "minecraft:available_sounds");
+    EXPECT_EQ(rd.varint(), suggestion::kAvailableSounds);
     node(kArgument | kRuns | kSuggests, {14});  // 10
     EXPECT_EQ(rd.str(99), "entity");
     EXPECT_EQ(rd.varint(), argument::kResource);
     EXPECT_EQ(rd.str(99), "minecraft:entity_type");
-    EXPECT_EQ(rd.str(99), "minecraft:summonable_entities");
+    EXPECT_EQ(rd.varint(), suggestion::kSummonableEntities);
     node(kArgument, {15});  // 11
     EXPECT_EQ(rd.str(99), "name");
-    EXPECT_EQ(rd.varint(), argument::kString);
-    EXPECT_EQ(rd.varint(), 0u);     // a single word
+    EXPECT_EQ(rd.varint(), argument::kWord);
     node(kArgument | kRuns, {16});  // 12
     EXPECT_EQ(rd.str(99), "item");
     EXPECT_EQ(rd.varint(), argument::kItemStack);
@@ -782,10 +782,10 @@ TEST(CommandTree, CommandsPacketLayout) {
     node(kArgument | kRuns, {});  // 14
     EXPECT_EQ(rd.str(99), "at");
     EXPECT_EQ(rd.varint(), argument::kVec3);
+    EXPECT_TRUE(rd.boolean());    // a whole number is the middle of its block
     node(kArgument | kRuns, {});  // 15
     EXPECT_EQ(rd.str(99), "text");
-    EXPECT_EQ(rd.varint(), argument::kString);
-    EXPECT_EQ(rd.varint(), 2u);   // greedy
+    EXPECT_EQ(rd.varint(), argument::kGreedyString);
     node(kArgument | kRuns, {});  // 16
     EXPECT_EQ(rd.str(99), "count");
     EXPECT_EQ(rd.varint(), argument::kInteger);
@@ -802,20 +802,101 @@ TEST(CommandTree, CommandsPacketLayout) {
     EXPECT_EQ(few.varint(), 6u);
 }
 
-// A key of a registry, or a tag of it: ResourceOrTagKeyArgument (and ResourceOrTagArgument, which a
-// client reads the same). The node names its registry; nothing says who suggests - a client asks
-// for what it has no registry of.
+// What each type says of itself behind its number (SerializableArgumentTypes.STREAM_CODEC), and who completes a node
+// (SerializableSuggestionTypes.STREAM_CODEC): written out by hand, from the jar of 26.4.
+TEST(CommandTree, WhatAnArgumentSaysOfItself) {
+    const auto told = [](std::string_view line) {
+        Registry r;
+        r.add("x " + std::string(line), cmd::kAll, &nothing);
+        base::ByteBuf out;
+        r.encode_tree(cmd::kOwners, out);
+        // The packet's id, three nodes, the root (flags, one child, its number), "x" (the same, and its name), then the node:
+        // its flags, no child, its name "a" - and the root's number last.
+        proto::Reader rd(out.data, out.len);
+        rd.varint();
+        EXPECT_EQ(rd.varint(), 3u);
+        rd.bytes(3), rd.bytes(3), rd.str(9);
+        const u8 flags = rd.u8v();
+        EXPECT_EQ(rd.varint(), 0u);
+        EXPECT_EQ(rd.str(9), "a");
+        const std::span<const u8> rest = rd.bytes(rd.remaining() - 1);
+        EXPECT_EQ(rd.varint(), 0u);
+        Bytes b{flags};
+        b.insert(b.end(), rest.begin(), rest.end());
+        return b;
+    };
+    constexpr u8 kPlain = 2 | 4, kAsks = 2 | 4 | 16;
+    const auto type = [](u32 id) { return static_cast<u8>(id); };
+    const auto named = [](std::string_view s) {
+        Bytes b{static_cast<u8>(s.size())};
+        b.insert(b.end(), s.begin(), s.end());
+        return b;
+    };
+    const auto with = [](Bytes b, const Bytes& more) {
+        b.insert(b.end(), more.begin(), more.end());
+        return b;
+    };
+    EXPECT_EQ(told("<a:bool>"), (Bytes{kPlain, type(argument::kBool)}));
+    EXPECT_EQ(told("<a:string>"), (Bytes{kPlain, type(argument::kQuotedString)}));
+    // MinMaxBounds.Bounds: which of the two there are, and those - of a number and, since 26.4, of a time.
+    EXPECT_EQ(told("<a:int>"), (Bytes{kPlain, type(argument::kInteger), 0}));
+    EXPECT_EQ(told("<a:int(-1,2)>"), (Bytes{kPlain, type(argument::kInteger), 3, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 2}));
+    EXPECT_EQ(told("<a:double(0)>"), (Bytes{kPlain, type(argument::kDouble), 1, 0, 0, 0, 0, 0, 0, 0, 0}));
+    EXPECT_EQ(told("<a:time>"), (Bytes{kPlain, type(argument::kTime), 1, 0, 0, 0, 0}));
+    EXPECT_EQ(told("<a:time(1)>"), (Bytes{kPlain, type(argument::kTime), 1, 0, 0, 0, 1}));
+    EXPECT_EQ(told("<a:time(-2147483648)>"), (Bytes{kPlain, type(argument::kTime), 0}));  // Bounds.ANY
+    // Whether a whole number is the middle of its block; whether it may be more than one.
+    EXPECT_EQ(told("<a:vec2>"), (Bytes{kPlain, type(argument::kVec2), 1}));
+    EXPECT_EQ(told("<a:vec3>"), (Bytes{kPlain, type(argument::kVec3), 1}));
+    EXPECT_EQ(told("<a:vec3_exact>"), (Bytes{kPlain, type(argument::kVec3), 0}));
+    EXPECT_EQ(told("<a:score_holders>"), (Bytes{kAsks, type(argument::kScoreHolder), 1, type(suggestion::kAskServer)}));
+    // What it is checked in, by its number in minecraft:context_key_set (LootContextParamSets, in the order of its register()s).
+    EXPECT_EQ(told("<a:loot_table>"), (Bytes{kPlain, type(argument::kLootTable), 2}));
+    EXPECT_EQ(told("<a:loot_table(fishing)>"), (Bytes{kPlain, type(argument::kLootTable), 11}));
+    EXPECT_EQ(told("<a:loot_predicate>"), (Bytes{kPlain, type(argument::kLootPredicate), 3}));
+    EXPECT_EQ(told("<a:loot_modifier>"), (Bytes{kPlain, type(argument::kLootModifier), 4}));
+    EXPECT_EQ(told("<a:slot_source>"), (Bytes{kPlain, type(argument::kSlotSource), 5}));
+    EXPECT_EQ(told("<a:int_provider>"), (Bytes{kPlain, type(argument::kContextIntProvider), 6}));
+    EXPECT_EQ(told("<a:float_provider(command_compute_entity)>"), (Bytes{kPlain, type(argument::kContextFloatProvider), 8}));
+    // Who completes it: the client by itself, of a fixed list, which goes along; the server, of a list it has; by its own type.
+    EXPECT_EQ(told("<a:word=on|off>"),
+              (Bytes{kAsks, type(argument::kWord), type(suggestion::kLiteral), 2, 2, 'o', 'n', 3, 'o', 'f', 'f'}));
+    EXPECT_EQ(told("<a:time(1)=1t|1s>"),
+              (Bytes{kAsks, type(argument::kTime), 1, 0, 0, 0, 1, type(suggestion::kLiteral), 2, 2, '1', 't', 2, '1', 's'}));
+    EXPECT_EQ(told("<a:word=@tags>"), (Bytes{kAsks, type(argument::kWord), type(suggestion::kAskServer)}));
+    EXPECT_EQ(told("<a:post_effect>"), (Bytes{kAsks, type(argument::kResourceLocation), type(suggestion::kPostEffects)}));
+    // A key of a registry is one of its elements to a client since 26.4 (resource_key is gone). Which recipes one can learn the
+    // server is asked (RecipeCommand.SUGGEST_LEARNABLE_RECIPE).
+    EXPECT_EQ(told("<a:structure_key>"), with({kPlain, type(argument::kResource)}, named("minecraft:worldgen/structure")));
+    EXPECT_EQ(told("<a:recipe>"),
+              with(with({kAsks, type(argument::kResource)}, named("minecraft:recipe")), {type(suggestion::kAskServer)}));
+
+    // A context there is not, and one of what has none.
+    Registry r;
+    std::string err;
+    EXPECT_FALSE(r.add("x <a:loot_table(kitchen)>", cmd::kAll, &nothing, nullptr, err));
+    EXPECT_EQ(err, "nothing is checked in a 'kitchen'");
+    EXPECT_FALSE(r.add("x <a:word(chest)>", cmd::kAll, &nothing, nullptr, err));
+    EXPECT_EQ(err, "only numbers take bounds");
+    // ...and one node cannot be of two.
+    EXPECT_TRUE(r.add("y <a:loot_table(fishing)> one", cmd::kAll, &nothing, nullptr, err)) << err;
+    EXPECT_FALSE(r.add("y <a:loot_table> two", cmd::kAll, &nothing, nullptr, err));
+}
+
+// An element of a registry, or a tag of it: ResourceOrTagArgument. The node names its registry; nothing says who suggests - a
+// client asks for what it has no registry of.
 TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
     Registry r;
     r.add("locate structure <structure:structure>", cmd::kGamemasters, &nothing);
     r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &nothing);
     r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &nothing);
+    r.add("locate effect <effect:effect_or_tag>", cmd::kGamemasters, &nothing);
 
     base::ByteBuf out;
     r.encode_tree(cmd::kOwners, out);
     proto::Reader rd(out.data, out.len);
     EXPECT_EQ(rd.varint(), static_cast<u32>(proto::ids::play::cb::kCommands));
-    ASSERT_EQ(rd.varint(), 8u);
+    ASSERT_EQ(rd.varint(), 10u);
     const auto node = [&](u8 flags, std::vector<u32> children, std::string_view name) {
         EXPECT_EQ(rd.u8v(), flags);
         ASSERT_EQ(rd.varint(), children.size());
@@ -826,12 +907,13 @@ TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
     };
     constexpr u8 kLiteral = 1, kArgument = 2, kRuns = 4, kRestricted = 32;
     node(0, {1}, "");
-    node(kLiteral | kRestricted, {2, 3, 4}, "locate");
-    node(kLiteral, {5}, "structure");  // (what a command asks for, its first word says)
-    node(kLiteral, {6}, "biome");
-    node(kLiteral, {7}, "poi");
+    node(kLiteral | kRestricted, {2, 3, 4, 5}, "locate");
+    node(kLiteral, {6}, "structure");  // (what a command asks for, its first word says)
+    node(kLiteral, {7}, "biome");
+    node(kLiteral, {8}, "poi");
+    node(kLiteral, {9}, "effect");
     node(kArgument | kRuns, {}, "structure");
-    EXPECT_EQ(rd.varint(), argument::kResourceOrTagKey);
+    EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
     EXPECT_EQ(rd.str(99), "minecraft:worldgen/structure");
     node(kArgument | kRuns, {}, "biome");
     EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
@@ -839,23 +921,31 @@ TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
     node(kArgument | kRuns, {}, "poi");
     EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
     EXPECT_EQ(rd.str(99), "minecraft:point_of_interest_type");
+    node(kArgument | kRuns, {}, "effect");
+    EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
+    EXPECT_EQ(rd.str(99), "minecraft:mob_effect");
     EXPECT_EQ(rd.varint(), 0u);  // the root's index
     EXPECT_TRUE(rd.done());
 
-    // The name in full, and whether it is a tag's; whether there is one of that name is the command's to say.
+    // The name in full, and whether it is a tag's.
     cmd::Parsed p;
     r.parse("locate structure village_plains", cmd::kOwners, p);
     ASSERT_TRUE(p.run);
     EXPECT_EQ(p.steps[2].value.text, "minecraft:village_plains");
     EXPECT_FALSE(p.steps[2].value.flag);
-    r.parse("locate structure #other:things/of_mine", cmd::kOwners, p);
+    r.parse("locate structure #village", cmd::kOwners, p);
     ASSERT_TRUE(p.run);
-    EXPECT_EQ(p.steps[2].value.text, "other:things/of_mine");
+    EXPECT_EQ(p.steps[2].value.text, "minecraft:village");
     EXPECT_TRUE(p.steps[2].value.flag);
-    EXPECT_EQ(read(r, "locate structure #"), "ok");  // (Identifier.read of nothing: "minecraft:")
+    // One that there is not is found out as it is read (ResourceOrTagArgument), and nothing is a name: Identifier.read makes
+    // "minecraft:" of it.
+    EXPECT_EQ(read(r, "locate structure #other:things/of_mine"),
+              "Can't find tag 'other:things/of_mine' of type 'minecraft:worldgen/structure' @38");
+    EXPECT_EQ(read(r, "locate structure #"), "Can't find tag 'minecraft:' of type 'minecraft:worldgen/structure' @18");
     EXPECT_EQ(read(r, "locate structure a:b:c"), "Invalid ID @17");
     EXPECT_EQ(read(r, "locate structure #a:b:c"), "Invalid ID @18");  // behind the '#'
-    EXPECT_EQ(read(r, "locate structure Village"), "Expected whitespace to end one argument, but found trailing data @17");
+    // (No letter of it is one of an identifier's: it is nothing that is looked up, and not what stands behind it that is wrong.)
+    EXPECT_EQ(read(r, "locate structure Village"), "Can't find element 'minecraft:' of type 'minecraft:worldgen/structure' @17");
     EXPECT_EQ(read(r, "locate structure"), "Unknown or incomplete command. See below for error @16");
     EXPECT_EQ(read(r, "locate biome #minecraft:is_ocean"), "ok");
 }

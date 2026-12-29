@@ -70,7 +70,7 @@ inline constexpr i32 kMaxVillageDistance = 6;  // MAX_VILLAGE_DISTANCE: as far a
 
 class Index {
   public:
-    // `unsaid`: where the lowest section is of a file that does not say so (version 1): one that lies there is written so.
+    // `unsaid`: where the lowest section is of a file that does not say so (version 1).
     static constexpr i32 kAlwaysSaid = INT32_MIN;
     Index(i32 min_section, u32 sections, i32 unsaid) : min_section_(min_section), sections_(sections), unsaid_(unsaid) {}
     Index(i32 min_section, u32 sections) : Index(min_section, sections, min_section) {}
@@ -209,6 +209,7 @@ class Index {
 
     // ---- its file (`poi.bin`)
     bool unsaved() const { return unsaved_; }
+    void touch() { unsaved_ = true; }      // (its file is not what it was read from any more)
     void write(base::ByteBuf& out) const;  // all at once
     // The same by and by: begin_file, then write_some until it says that file() is whole. Of a chunk that changes meanwhile the
     // file has what it was or what it is, and unsaved() says that there is more to write.

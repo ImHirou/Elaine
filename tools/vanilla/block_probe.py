@@ -132,7 +132,7 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
+            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "cracking", "conduit", "attached", "candles", "clicked",
             "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "carts", "crafter", "composters", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "sculk_sensors", "sculk_events", "sculk_shriekers", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "trial", "portal", "hearts", "lightning", "boots", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
@@ -1514,7 +1514,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              ticks=400, until=became([at(2, 0, 3)]), about=[at(2, 0, 3)])
         step("the console fills a row of three", lambda: fill(at(-3, 0, 3), at(-1, 0, 3), "minecraft:frosted_ice"), ticks=4)
         step("the console sets one, and one beside it", ticks=4,
-             action=lambda: (setblock(at(0, 0, 6), "minecraft:frosted_ice"), setblock(at(1, 0, 6), "minecraft:frosted_ice")))
+             action=lambda: (setblock(at(0, 0, 6), "minecraft:frosted_ice"), lock.sync(), setblock(at(1, 0, 6), "minecraft:frosted_ice")))
         plate = [at(x, 0, z) for x in (-5, -4, -3) for z in (6, 7, 8)]
         step("the console fills three by three", lambda: fill(at(-5, 0, 6), at(-3, 0, 8), "minecraft:frosted_ice"), ticks=4)
         step("...and all of it is water in the end", ticks=1200, until=became(plate), about=plate)
@@ -1525,6 +1525,43 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     # ---- a conduit (server/blocks/conduits.cpp): it looks around every fortieth tick of the game - which tick that is
     # is the server's - so a step runs eighty and what is compared is what was heard of it in them: that it woke,
     # that it hit its prey twice, that it went to sleep. (Its hum is left out: _normalise.)
+    section("cracking")     # brittle ice, icicles, the crystal of the ice caves (26.4)
+    if console and wanted():
+        at = place(104)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kIcicle", "kIceCrystal")
+        summon = lambda kind, x, more="": console(f"summon minecraft:{kind} {at(x, 3, 3)[0] + 0.5} {at(x, 3, 3)[1]} {at(x, 3, 3)[2] + 0.5} "
+                                                  f"{{Silent:1b,attributes:[{{id:\"minecraft:movement_speed\",base:0.0d}}]{more}}}")
+        ice = lambda: fill(at(-3, 2, 3), at(3, 2, 3), "minecraft:brittle_ice")
+        clear = lambda: (console("kill @e[type=!minecraft:player]"), lock.sync(), console("kill @e[type=minecraft:item]"),
+                         fill(at(-5, 1, 1), at(5, 8, 6), "minecraft:air"), fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block"))
+        step("a pig on a row of brittle ice: it cracks three times, breaks, and what is beside it cracks", ticks=110, shown=True,
+             action=lambda: (ice(), summon("pig", 0)))
+        step("a stray cracks none", ticks=60, shown=True, action=lambda: (clear(), lock.sync(), ice(), summon("stray", 0)))
+        step("the console clears the place", action=clear, ticks=6, loose=True)
+        step("B puts crystals on a stone, on its top and its side; the stone goes", ticks=6, shown=True,
+             action=lambda: (setblock(at(0, 1, 4), "minecraft:stone"), lock.sync(), b.select(1), b.use(at(0, 1, 4)), lock.sync(),
+                             b.use(at(0, 1, 4), face=2, cursor=(0.5, 0.5, 0.0)), lock.sync(), setblock(at(0, 1, 4), "minecraft:air")))
+        step("the console hangs three icicles one from another", ticks=6, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(0, 7, 4), "minecraft:stone"), lock.sync(),
+                             [(setblock(at(0, y, 4), "minecraft:icicle[vertical_direction=down]"), lock.sync()) for y in (6, 5, 4)]))
+        step("what they hang from goes: they fall, and break on the ground", ticks=40, shown=True, action=lambda: setblock(at(0, 7, 4), "minecraft:air"))
+        hung = lambda x, over, count: (setblock(at(x, 8, 4), over), lock.sync(),
+                                       [(setblock(at(x, 7 - k, 4), "minecraft:icicle[vertical_direction=down]"), lock.sync()) for k in range(count)])
+        # (Two, of which one may fall: which of several is ticked first is chance.)
+        step("with random ticks, beside a light: the first of two stays, and the other falls", ticks=400,
+             action=lambda: (console("kill @e[type=minecraft:item]"), hung(0, "minecraft:stone", 2), setblock(at(2, 6, 4), "minecraft:glowstone"),
+                             speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: blocks.get(at(0, 6, 4)) == 0, about=[at(0, 7 - k, 4) for k in range(2)])
+        step("the light goes; under packed ice one grows, by itself, to five", ticks=4000,
+             action=lambda: (speed(0), clear(), lock.sync(), hung(0, "minecraft:packed_ice", 1), speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: blocks.get(at(0, 3, 4), 0) != 0, about=[at(0, 7 - k, 4) for k in range(5)])
+        step("...and no further", ticks=1500, about=[at(0, y, 4) for y in range(1, 8)])
+        step("the light of day and no more: random ticks are over", lambda: speed(0), ticks=4, loose=True)
+        step("the console clears the place", action=clear, ticks=6, loose=True)
+        speed(rest_speed)
+
     section("conduit")
     if console and wanted():
         at = place(49)
@@ -3225,6 +3262,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                                            'ticks_since_song_started:1415L}')))
         step("the console sets air where it stood: no disc, and the song is told to stop", ticks=4, shown=True,
              action=lambda: setblock(box, "minecraft:air"))
+        # ---- a chest over it: a playlist (26.4)
+        over = at(0, 2, 3)
+        ends = lambda length: console(f"data merge block {box[0]} {box[1]} {box[2]} {{ticks_since_song_started:{length * 20 + 16}L}}")
+        step("a chest over a jukebox, and nothing in it", ticks=6, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(box, "minecraft:jukebox"), lock.sync(), setblock(over, "minecraft:chest")))
+        step("a disc, a stone and a disc in the chest: the first plays", ticks=6, shown=True,
+             action=lambda: [console(f"item replace block {over[0]} {over[1]} {over[2]} container.{slot} with minecraft:{what}")
+                             for slot, what in ((3, "music_disc_13"), (5, "stone"), (20, "music_disc_cat"))])
+        step("its song ends, and the other plays", lambda: ends(178), ticks=10, shown=True)
+        step("...and the first again", lambda: ends(185), ticks=10, shown=True)
+        step("B opens the chest: a screen of its own, and where the list is", lambda: (b.select(8), b.use(over)), ticks=6)
+        step("B clicks the jukebox: the disc lies on the chest, and the next one plays", ticks=10, shown=True,
+             action=lambda: (b.close(), lock.sync(), b.use(box)))
+        step("the console takes the chest away: the song goes on, and is over for good", ticks=16, shown=True,
+             action=lambda: (setblock(over, "minecraft:air"), lock.sync(), console("kill @e[type=minecraft:item]"), ends(185)))
         step("the console clears the place", action=clear, ticks=6)
         speed(rest_speed)
 
@@ -4170,7 +4222,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 other(eid, to=(r.f64(), r.f64(), r.f64()))
             else:
                 if r.u8() & 2:
-                    r.varint()
+                    r.bool(), r.varint()
                 other(eid, by=(r.i16(), r.i16(), r.i16()))
         taken.clear()
         if st.get("loose"):
@@ -4336,8 +4388,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 eid = r.varint()
                 if moving(eid) or eid not in kinds or eid in loose:
                     props = r.u8()
-                    if props & 2:
-                        r.varint()
+                    if props & 2:   # (VecDelta.Stepped: whether it is begun at once, and one step)
+                        r.bool(), r.varint()
                     dx, dy, dz = r.i16(), r.i16(), r.i16()
                     if other(eid, by=(dx, dy, dz)):
                         continue

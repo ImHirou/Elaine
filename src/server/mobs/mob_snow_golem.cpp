@@ -66,12 +66,12 @@ void Game::snow_golem_throw(MobTick& t, u32 target) {
                    t.self.z, 1.0f, pitch);
 }
 
-// EnvironmentAttributes.SNOW_GOLEM_MELTS at its position: its dimension's, unless the biome of the cell of four it is
-// in says otherwise (EnvironmentAttributeReader.getValue: BiomeManager.getNoiseBiomeAtPosition, by Mth.floor of each).
+// EnvironmentAttributes.SNOW_GOLEM_MELTS at its position: its dimension's, unless the biome it is in says otherwise
+// (EnvironmentAttributeSystem.BiomeLayer.biomeAt: by Mth.floor of each).
 bool Game::snow_golem_melts(u32 row) const {
     namespace environment = proto::gen::environment;
     if (UNLIKELY(places_ != nullptr)) return says(of_place::kGameplaySnowGolemMelts, block_position(ents_, row)) != 0;
-    const u16 biome = noise_biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
+    const u16 biome = biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
     return environment::says(biome, environment::kAsksSnowGolemMelts, dim_type_.snow_golem_melts);
 }
 
@@ -108,7 +108,7 @@ void Game::shear_snow_golem(u32 row, const ItemStack& tool, u32 source) {
     std::vector<ItemStack> drops = mob_loot(row, gen::loot::kShearSnowGolem, &tool);
     if ((row = ents_.by_slot(slot)) == kNone) return;
     const double x = ents_.x[row], y = ents_.y[row] + static_cast<double>(size_of(row).eyes), z = ents_.z[row];
-    for (ItemStack& stack : drops) spawn_item(std::move(stack), x, y, z, 10);
+    for (ItemStack& stack : drops) spawn_at_location(std::move(stack), x, y, z);
 }
 
 // SnowGolem.addAdditionalSaveData: "putBoolean("Pumpkin", hasPumpkin())" - in a chunk only when it has none (read

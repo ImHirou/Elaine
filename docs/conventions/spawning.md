@@ -169,7 +169,7 @@ its lines, and what one of them calls (`canSeeSkyFromBelowWater`, `getNearestPla
 change in `spawn_rules.cpp` (`check_spawn_rules`, `spawn_walk_value`, `mob_may_spawn`), enter the digest. A kind
 draws what its method draws, in its order - a coin and a draw of four for a bat, fifteen or forty for a drowned, ten and
 the slime chunk's own `java.util.Random` for a slime. What a spawner does not ask is asked of `SpawnReason`: a spawner
-skips the block below (`checkMobSpawnRules`), the sky of a surface monster and of a stray, a drowned's and a
+skips the block below (`checkMobSpawnRules`), the sky of a surface monster and of a stray and a frostbite (which are asked for none in `#spawns_cold_variants_underground`), a drowned's and a
 guardian's water at its feet, an endermite's and a silverfish's player near, and a skeleton horse's grass. A trial spawner is one
 (`EntitySpawnReason.isSpawner`) and asks nothing of the light besides (`ignoresLightRequirements`): of a monster's rule, a drowned's
 and `Animal.checkAnimalSpawnRules` - a rabbit's rule and its like, which look at the light themselves, ask it whoever makes one.
@@ -218,7 +218,7 @@ marks it updated (`world_.block_changed`) or changes its block.
   one place that reads either effect.
 - **What an ominous one drops** is rolled once, from a seed of the world and of the thirty blocks it stands in (`dispensing_seed`), and is
   hung over somebody as an entity (`OminousItemSpawner`: a row, a tick, no move - as a cloud). When it lets go, `Game::shoot_stack` says
-  what the stack is in flight, as for a dispenser: **what is made to fly is entered there** (`gen_game.DISPENSER_SHOTS`), and falls from
+  what the stack is in flight, as for a dispenser: **what is made to fly is entered there** (`gen_dispense.SHOT_AS`), and falls from
   here too. What is no projectile comes down as an item.
 - **A chamber's** are tags generation left: `adopt_kept_block_entity` makes a real one of each as its chunk is read, of an old world and of
   one imported from vanilla as well.

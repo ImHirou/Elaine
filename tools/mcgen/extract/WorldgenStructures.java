@@ -327,7 +327,6 @@ final class WorldgenStructures {
                     for (Holder<StructureSet> set : sets) any |= set.value().placement().isStructureChunk(stand.state, x, z);
                     if (!any) continue;
                     for (var e : stand.starts(x, z).getAllStarts().entrySet()) {
-                        if (!e.getValue().isValid()) continue;
                         String name = watch.name(e.getKey());
                         int n = have.merge(name, 1, Integer::sum);
                         if (n <= per) found.add(new Found(name, x, z, e.getValue()));
@@ -792,7 +791,7 @@ final class WorldgenStructures {
      * structures.bin: where structures start and what a start asks of a world, as the jar's classes answer.
      *   - which chunks of a region are a set's (StructurePlacement.isStructureChunk), for three seeds, near the
      *     origin and far from it; where the strongholds are (ChunkGeneratorStructureState.getRingPositionsFor)
-     *   - columns of terrain asked without a chunk (ChunkGenerator.getBaseHeight, getBaseColumn)
+     *   - columns of terrain asked without a chunk (ChunkGenerator.getFirstFreeHeight, getBaseColumn)
      *   - the biome questions of a start, in sequences that share a climate sampler as a chunk's starts do
      *     (Structure.GenerationContext: the biome at a point, couldStructureExistInColumn)
      *   - the order a LongOpenHashSet of chunks is walked in (a chunk's references to one structure)
@@ -862,13 +861,14 @@ final class WorldgenStructures {
             int x = columns.get(n)[0], z = columns.get(n)[1];
             o.i32(x);
             o.i32(z);
-            o.i32(maker.generator.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, height, world.state()));
-            o.i32(maker.generator.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, height, world.state()));
-            net.minecraft.world.level.NoiseColumn column = maker.generator.getBaseColumn(x, z, height, world.state());
+            o.i32(maker.generator.getFirstFreeHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, height, world.state()));
+            o.i32(maker.generator.getFirstFreeHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, height, world.state()));
+            net.minecraft.world.level.levelgen.NoiseColumn column = maker.generator.getBaseColumn(x, z, height, world.state());
             long hash = 0xcbf29ce484222325L;
             List<int[]> runs = new ArrayList<>();
             for (int y = noise.minY(); y < noise.minY() + noise.height(); ++y) {
-                int id = net.minecraft.world.level.block.Block.getId(column.getBlock(y));
+                // (a solid block has no state yet, for its material is the surface's to say: it is written as stone)
+                int id = net.minecraft.world.level.block.Block.getId(column.isSolid(y) ? net.minecraft.world.level.block.Blocks.STONE.defaultBlockState() : column.getBlock(y));
                 hash = WorldgenGolden.fnv(hash, id);
                 if (!runs.isEmpty() && runs.getLast()[1] == id) runs.getLast()[0]++;
                 else runs.add(new int[] {1, id});
@@ -907,7 +907,7 @@ final class WorldgenStructures {
                     int x = cx * 16 + script.nextInt(48) - 16, z = cz * 16 + script.nextInt(48) - 16;
                     if (script.nextBoolean()) {
                         int y = script.nextInt(4) == 0 ? script.nextInt(noise.height()) + noise.minY() : 40 + script.nextInt(80);
-                        String name = context.biomeResolver().getNoiseBiome(x >> 2, y >> 2, z >> 2).getRegisteredName();
+                        String name = context.noiseBiomeResolver().getNoiseBiome(x >> 2, y >> 2, z >> 2).getRegisteredName();
                         if (!biomeNames.contains(name)) biomeNames.add(name);
                         q.u8(0);
                         q.i32(x);
@@ -1005,7 +1005,7 @@ final class WorldgenStructures {
                 o.i32(z);
                 o.f32(beard.sampleValue(null, x, y, z));
             }
-            // A chunk's volume as doFill asks for it, and one of cells a few blocks apart.
+            // A chunk's volume as NoiseChunk asks for it, and one of cells a few blocks apart.
             int[][] volumes = {{16, noise.height(), 16, (ox >> 4) * 16, noise.minY(), (oz >> 4) * 16, 1, 1, 1},
                 {5, 9, 5, ox - 9 + script.nextInt(5), oy - 30 + script.nextInt(9), oz - 9 + script.nextInt(5), 4, 8, 4}};
             for (int[] v : volumes) {
@@ -1106,19 +1106,27 @@ final class WorldgenStructures {
             for (String spec : System.getenv().getOrDefault("WORLDGEN_SITES_AT", "").split(","))
                 if (!spec.isEmpty() && Long.parseLong(spec.split(":")[0]) == seed)
                     found.add(new Object[] {seed, spec.split(":")[1], Integer.parseInt(spec.split(":")[2]), Integer.parseInt(spec.split(":")[3])});
-            for (int ring = 0; per > 0 && ring <= radius && have.values().stream().filter(n -> n >= per).count() < wanted.size(); ++ring)
+            for (int ring = 0; per > 0 && ring <= radius && have.values().stream().filter(n -> n >= per).count() < wanted.size(); ++ring) {
+                if (ring % 50 == 0 && ring > 0) System.err.println("worldgen: golden structures: " + ring + " chunks out in the world " + seed + ": " + wanted.stream().filter(n -> have.getOrDefault(n, 0) < per).toList() + " are wanting");
+                stand.started.clear();  // (what started in the rings before is no use to the next, and a rare one lies behind many)
                 for (int x = -ring; x <= ring; ++x)
                     for (int z = -ring; z <= ring; ++z) {
                         if (Math.max(Math.abs(x), Math.abs(z)) != ring) continue;
                         boolean any = false;
-                        for (Holder<StructureSet> set : stand.state.possibleStructureSets()) any |= set.value().placement().isStructureChunk(stand.state, x, z);
+                        // (A set of which enough was found of everything adds nothing: most of what may start does so in these.)
+                        for (Holder<StructureSet> set : stand.state.possibleStructureSets())
+                            any |= set.value().structures().stream().anyMatch(e -> {
+                                String name = strip(e.structure().getRegisteredName());
+                                return wanted.contains(name) && have.getOrDefault(name, 0) < per;
+                            }) && set.value().placement().isStructureChunk(stand.state, x, z);
                         if (!any) continue;
                         for (var e : stand.starts(x, z).getAllStarts().entrySet()) {
-                            if (!e.getValue().isValid()) continue;
                             String name = strip(registry.getKey(e.getKey()).toString());
                             if (have.merge(name, 1, Integer::sum) <= per) found.add(new Object[] {seed, name, x, z});
                         }
                     }
+            }
+            System.err.println("worldgen: golden structures: " + wanted.size() + " structures were looked for in the world " + seed + " (" + preset + "): " + have);
             for (String name : wanted)
                 if (per > 0 && have.getOrDefault(name, 0) < per)
                     WorldgenRef.problem("within " + radius + " chunks of the origin of the world " + seed + " there are " + have.getOrDefault(name, 0) + " starts of " + name);
@@ -1131,8 +1139,7 @@ final class WorldgenStructures {
             // (a stand a site: what it made for one is no use to the next)
             WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed, preset), true);
             stand.onlySets = sets;
-            var context = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(WorldgenFeatures.resources,
-                registries, stand.level.server.templates);
+            var context = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(registries, stand.level.server.templates);
             o.i64(seed);
             o.str((String) site[1]);
             o.i32(cx);
@@ -1147,8 +1154,7 @@ final class WorldgenStructures {
                         for (int z = sz * 16; z < sz * 16 + 16; ++z) {
                             ProtoChunk chunk = stand.starts(x, z);
                             List<Map.Entry<Structure, StructureStart>> here = new ArrayList<>();
-                            for (var e : chunk.getAllStarts().entrySet())
-                                if (e.getValue().isValid()) here.add(e);
+                            here.addAll(chunk.getAllStarts().entrySet());
                             here.sort(Comparator.comparingInt(e -> registry.getId(e.getKey())));
                             for (var e : here) {
                                 squares.i32(x);
@@ -1239,10 +1245,9 @@ final class WorldgenStructures {
             if (!"end_city".equals(site[1]) || shipped.contains(seed)) continue;
             WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed, preset), true);
             stand.onlySets = sets;
-            var context = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(WorldgenFeatures.resources,
-                registries, stand.level.server.templates);
+            var context = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(registries, stand.level.server.templates);
             for (StructureStart start : stand.starts((Integer) site[2], (Integer) site[3]).getAllStarts().values())
-                for (StructurePiece piece : start.isValid() ? start.getPieces() : List.<StructurePiece>of())
+                for (StructurePiece piece : start.getPieces())
                     if (!shipped.contains(seed) && piece.createTag(context).getStringOr("Template", "").equals("ship")) {
                         BoundingBox box = piece.getBoundingBox();
                         sites.add(new Object[] {seed, "end_city", (box.minX() + box.maxX()) / 2 >> 4, (box.minZ() + box.maxZ()) / 2 >> 4});
@@ -1309,14 +1314,11 @@ final class WorldgenStructures {
      * it refers to, in the order its decoration walks them, and the entities put into it.
      */
     static int saved(WorldgenFeatures.Stand stand, java.nio.file.Path file) throws Exception {
-        var context = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(WorldgenFeatures.resources,
-            stand.world.registries(), stand.level.server.templates);
+        var context = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(stand.world.registries(), stand.level.server.templates);
         Registry<Structure> registry = stand.world.registries().lookupOrThrow(Registries.STRUCTURE);
         List<ProtoChunk> chunks = new ArrayList<>();
         for (ProtoChunk chunk : stand.started.values()) {
-            boolean any = !chunk.getEntities().isEmpty() || !chunk.getAllReferences().isEmpty();
-            for (StructureStart start : chunk.getAllStarts().values()) any |= start.isValid();
-            if (any) chunks.add(chunk);
+            if (!chunk.getEntities().isEmpty() || !chunk.getAllReferences().isEmpty() || !chunk.getAllStarts().isEmpty()) chunks.add(chunk);
         }
         chunks.sort(Comparator.<ProtoChunk>comparingInt(c -> c.getPos().x()).thenComparingInt(c -> c.getPos().z()));
         WorldgenGolden.Out o = new WorldgenGolden.Out();
@@ -1325,9 +1327,7 @@ final class WorldgenStructures {
         for (ProtoChunk chunk : chunks) {
             o.i32(chunk.getPos().x());
             o.i32(chunk.getPos().z());
-            List<Map.Entry<Structure, StructureStart>> starts = new ArrayList<>();
-            for (var e : chunk.getAllStarts().entrySet())
-                if (e.getValue().isValid()) starts.add(e);
+            List<Map.Entry<Structure, StructureStart>> starts = new ArrayList<>(chunk.getAllStarts().entrySet());
             starts.sort(Comparator.comparingInt(e -> registry.getId(e.getKey())));
             o.i32(starts.size());
             for (var e : starts) {

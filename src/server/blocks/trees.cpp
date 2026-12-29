@@ -143,14 +143,10 @@ bool Game::live_begin(BlockPos around, bool whole, bool brings) {
         const world::Chunk& c = *live[i];
         g.x = c.x, g.z = c.z;
         g.sections_count = static_cast<u8>(sections);
-        const u16* const biomes = c.biome_row();
-        for (u32 si = 0; si < sections; ++si) {
-            g.sections[si] = c.sections[si];
-            // The biome of every cell, as the chunk has it (a flower of bone meal is its biome's).
-            const world::BiomeSection* cells = c.biomes && c.biomes[si].count ? &c.biomes[si] : nullptr;
-            for (u32 cell = 0; cell < 64; ++cell)
-                g.cells[si * 64 + cell] = cells ? cells->palette[cells->index[cell]] : biomes[si];
-        }
+        for (u32 si = 0; si < sections; ++si) g.sections[si] = c.sections[si];
+        // The biomes as the chunk has them (a flower of bone meal is its biome's): read, and not the generated chunk's to free.
+        std::copy_n(c.biome_row(), sections, g.biome);
+        g.several = c.biomes;
         // The heightmaps a live chunk keeps (the floor of the sea is not one of them: nothing but `whole` asks).
         for (u32 column = 0; column < 256; ++column) {
             g.height[world::heightmap::kWorldSurface][column] = static_cast<i16>(c.world_surface_at(column));
@@ -364,7 +360,7 @@ worldgen::PlaceWorld Game::place_world() {
         lf.counted.min_y = plain_min_y(), lf.counted.gen_depth = plain_depth(), lf.counted.sea_level = sea_level_;
         lf.ground.layers = lf.layers, lf.ground.counted = &lf.counted;
     }
-    lf.ground.sea = sea_level_, lf.ground.none = world_.min_y();
+    lf.ground.sea = sea_level_;
     return {*lf.own_world, &lf.ground, own_biome()};
 }
 
@@ -595,14 +591,15 @@ BlockState Game::leaves_for_placement(const BlockInfo& block, BlockPos at) const
 BlockState Game::tree_update(BlockState state, const BlockInfo& info, BlockPos pos, u32 dir, BlockState neighbour) {
     if (info.kind == block_kind::kPropagule)  // (the block above, then - as a plant - whichever: one question here)
         return can_survive(state, pos) ? state : world::kAir;
-    // LeavesBlock.updateShape: unless the neighbour is the log it already counts from, it looks again a tick on.
-    const u32 from_neighbour = distance_at(neighbour) + 1;
-    if (from_neighbour != 1 || leaf_distance(state, info) != from_neighbour) schedule_tick(pos, state, 1);
+    // LeavesBlock.updateShape: unless the neighbour is as far from its log as it counts by, it looks again a tick on.
+    if (leaf_distance(state, info) != distance_at(neighbour) + 1) schedule_tick(pos, state, 1);
     return state;
 }
 
 // BlockBehaviour.tick: LeavesBlock's - "level.setBlockAndUpdate(pos, updateDistance(state, level, pos))".
-void Game::tick_leaves(BlockState state, BlockPos pos) { set_block(pos, leaves_updated(state, pos)); }
+void Game::tick_leaves(BlockState state, BlockPos pos) {
+    if (const BlockState now = leaves_updated(state, pos); now != state) set_block(pos, now);
+}
 
 // BlockBehaviour.randomTick of the three.
 void Game::tick_tree(BlockState state, BlockPos pos) {

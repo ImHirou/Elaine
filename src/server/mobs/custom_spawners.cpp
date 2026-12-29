@@ -75,7 +75,7 @@ u32 Game::try_spawn_mob(u32 type, SpawnReason why, BlockPos start, i32 attempts,
             for (const u32 never :
                  {gen::block::kCobweb, gen::block::kCactus, gen::block::kGlassPane, gen::block::kConduit, gen::block::kIce,
                   gen::block::kTnt, gen::block::kGlowstone, gen::block::kBeacon, gen::block::kSeaLantern, gen::block::kFrostedIce,
-                  gen::block::kTintedGlass, gen::block::kGlass})
+                  gen::block::kBrittleIce, gen::block::kTintedGlass, gen::block::kGlass})
                 if (kind == world::block_of(static_cast<BlockState>(never))) return false;
             if (stained(kind) || world::block_info_of(on).kind == block_kind::kLeaves) return false;
             // "(aboveState.isAir() || aboveState.liquid()) && (blockState.isSolid() || blockState.is(Blocks.POWDER_SNOW))"

@@ -203,7 +203,7 @@ def _phantom_awake(world: str, name: str, ticks: int | None = None) -> int:
     if ticks is None:
         return said["custom/minecraft:time_since_rest"]
     with open(path, "wb") as f:
-        f.write(b"\x11" + kept[1:at] + struct.pack(">i", ticks))
+        f.write(b"\x11" + kept[1:2] + kept[4:at] + struct.pack(">i", ticks))      # (nor did it say a data version)
     return ticks
 
 

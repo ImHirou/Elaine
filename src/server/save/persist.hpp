@@ -7,8 +7,46 @@
 
 #include "base/buf.hpp"
 #include "proto/wire.hpp"
+#include "world/older.hpp"
 
 namespace server::record {
+
+// What a run of records says of itself ahead of them, those of block entities, those of entities and what a player's file has of
+// its vehicle: the version of their form, and - since version 9 of either - the data version whose numbers they hold.
+struct Of {
+    u8 version = 0;
+    const world::older::Numbers* old = nullptr;  // null: this version's
+};
+inline constexpr u8 kSaysDataVersion = 9;
+inline constexpr u32 kOfBytes = 3;
+inline u8* put_of(u8* p, u8 version) {
+    static_assert(proto::gen::kWorldVersion <= 0xffff);
+    return proto::put_be16(proto::put_u8(p, version), static_cast<u16>(proto::gen::kWorldVersion));
+}
+// What of a chunk's records could not be read: how much, and the first of it in words. The records go into a file of their own
+// then (world::ChunkStore::put_aside), for the chunk is written without it.
+struct Unread {
+    u32 count = 0;
+    std::string first;
+    void add(std::string what) {
+        if (count++ == 0) first = std::move(what);
+    }
+    // Reads a stack; one that is none leaves `to` empty, and is said.
+    void stack(proto::Reader& r, item::ItemStack& to, const world::older::Numbers* old, const char* where) {
+        const item::Verdict v = item::read_kept(r, to, old);
+        if (LIKELY(v == item::Verdict::kOk)) return;
+        to = {};
+        add(std::string("a stack of ") + where +
+            (v == item::Verdict::kUnsupported ? " has something this server does not read" : " is none"));
+    }
+};
+// False: of a form (`newest` is ours), or of a version of the game, that this server does not read.
+inline bool read_of(proto::Reader& r, u8 newest, Of& of) {
+    of.version = r.u8v();
+    if (!r.ok || of.version < 1 || of.version > newest) return false;
+    return of.version < kSaysDataVersion ? world::older::numbers_unsaid(of.old)
+                                         : world::older::numbers_of(r.be16(), of.old) && r.ok;
+}
 
 // block entities. Version 2 knows one kind more than version 1 (a furnace with the speed of its
 // fuel), version 3 one more than that (a sign), version 4 another (a conduit); otherwise they are
@@ -18,7 +56,8 @@ namespace server::record {
 // Version 7 knows the block entities that are a few stacks and a few numbers (kNumbered: a chiseled bookshelf, a
 // jukebox, a campfire).
 // Version 8 has the ticks a crafter still shows that it made something in an i32, as a tag may say any (kMachine).
-inline constexpr u8 kVersion = 8;
+// Version 9 says of which data version it is (Of).
+inline constexpr u8 kVersion = 9;
 enum : u8 {
     kKept = 0,
     kChest = 1,
@@ -39,8 +78,8 @@ inline constexpr u8 kSignWaxed = 1, kSignAllowsOp = 2;  // a sign's flags
 // (entity::Attributes::save), empty for what has none; version 5 knows one kind more (an experience orb);
 // version 6 another (what flies: an arrow, what is thrown); version 7 has an item's health in a short, as a tag may say one;
 // version 8 has behind every record who rides that one, and who rides those - and is of a server where boats and carts move: one
-// kept before that has the flag of no gravity only because nothing did move it.
-inline constexpr u8 kEntitiesVersion = 8;
+// kept before that has the flag of no gravity only because nothing did move it; version 9 says of which data version it is (Of).
+inline constexpr u8 kEntitiesVersion = 9;
 enum : u8 { kItem = 1, kTnt = 2, kOther = 3, kFalling = 4, kOrb = 5, kShot = 6 };
 inline constexpr u8 kOnGround = 1, kNoGravity = 2;
 inline constexpr u8 kDropItem = 1, kCancelDrop = 2;  // a falling block's flags
@@ -58,8 +97,8 @@ inline void put_counted(base::ByteBuf& out, std::span<const u8> bytes) {
 }
 
 inline void put_block_entities_head(base::ByteBuf& out, u32 count) {
-    u8* p = out.reserve(1 + proto::kVarIntMaxBytes);
-    p = proto::put_u8(p, kVersion);
+    u8* p = out.reserve(kOfBytes + proto::kVarIntMaxBytes);
+    p = put_of(p, kVersion);
     out.commit(proto::put_varint(p, count));
 }
 

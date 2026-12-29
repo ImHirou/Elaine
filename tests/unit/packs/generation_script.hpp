@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "../terrain_steps.hpp"
 #include "base/types.hpp"
 #include "proto/gen/current.hpp"
 #include "server/packs/once.hpp"
@@ -91,7 +92,7 @@ inline u64 volume(worldgen::Sampler& sampler, u32 node, u32 shape, i32 x, i32 y,
     std::vector<float> values(v.size());
     sampler.volume(node, values.data(), v);
     u64 h = kFnv;
-    for (const float f : values) h = fnv(h, bits(f));
+    terrain_steps::in_vanillas_order(v, [&](u32 at) { h = fnv(h, bits(values[at])); });
     return h;
 }
 
@@ -172,6 +173,7 @@ struct Script {
     std::string name, refused, no_functions;
     struct Of {
         bool legacy;
+        i32 min_y, height, sea;  // what its heights are counted from (VerticalAnchor.Context)
         std::vector<Function> functions;
     };
     std::vector<Of> functions;
@@ -179,7 +181,7 @@ struct Script {
 
     explicit Script(std::span<const u8> bytes) {
         In in(bytes);
-        EXPECT_TRUE(in.magic("WGPACK01"));
+        EXPECT_TRUE(in.magic("WGPACK03"));
         name = in.str(), refused = in.str();
         if (!refused.empty()) return;
         no_functions = in.str();
@@ -187,6 +189,7 @@ struct Script {
         for (i32 n = no_functions.empty() ? fn.whole() : 0; n > 0; --n) {
             Of& of = functions.emplace_back();
             of.legacy = fn.num<u8>() != 0;
+            of.min_y = fn.whole(), of.height = fn.whole(), of.sea = fn.whole();
             for (i32 k = fn.whole(); k > 0; --k) {
                 Function& f = of.functions.emplace_back();
                 f.name = fn.str(), f.wrong = fn.str();
@@ -272,25 +275,31 @@ inline void expect_same_world(In in, const worldgen::NoiseWorld& world, const st
                     for (u32 bz = 0; bz < 4; ++bz)
                         biomes = fnv(biomes, java_hash(world::biome_name(own[s * 64 + (by << 4 | bz << 2 | bx)])));
         EXPECT_EQ(biomes, in.num<u64>()) << where << ": its biomes";
-        const Stage filled = Stage::read(in), surfaced = Stage::read(in), dug = Stage::read(in);
-        terrain->begin(world, cx, cz);
+        biomes = kFnv;
+        for (const u16 b : terrain_steps::biomes_of_blocks(world, *grid, cx, cz))
+            biomes = fnv(biomes, java_hash(world::biome_name(b)));
+        EXPECT_EQ(biomes, in.num<u64>()) << where << ": the biomes of its blocks";
+        const Stage noise = Stage::read(in), surface = Stage::read(in), whole = Stage::read(in);
         const i32 x0 = cx - static_cast<i32>(done.chunks & 3), z0 = cz - static_cast<i32>(done.chunks >> 2 & 3);
-        area.begin(world, sampler, x0, z0, 4);
-        worldgen::NoiseChunk chunk(world, sampler, cx, cz, nullptr, &area);
-        if (world.height() > 0) worldgen::fill_from_noise(chunk, *terrain);
-        EXPECT_EQ(Stage::of(*terrain).against(filled), "") << where << ", when it is filled";
-        if (world.height() > 0) worldgen::build_surface(world, chunk, *grid, *terrain);
-        EXPECT_EQ(Stage::of(*terrain).against(surfaced), "") << where << ", when its surface is built";
-        // (Of two biomes that are exactly as near a block has the one that vanilla's thread found last: and the script's had
-        // asked for the biome of each of the 289 chunks around before it came to the blocks.)
-        worldgen::CarverBiomes carver_biomes{uncached, world.generation()};
-        for (i32 dx = -8; dx <= 8; ++dx)
-            for (i32 dz = -8; dz <= 8; ++dz) carver_biomes.at({(cx + dx) * 4, 0, (cz + dz) * 4});
-        if (world.height() > 0) {
+        const auto made = [&](const Stage& want, const char* what, auto&& make) {
+            terrain->begin(world, cx, cz);
+            if (world.height() > 0) {
+                area.begin(world, sampler, x0, z0, 4);
+                worldgen::NoiseChunk chunk(world, sampler, cx, cz, nullptr, &area);
+                make(chunk);
+            }
+            EXPECT_EQ(Stage::of(*terrain).against(want), "") << where << what;
+        };
+        made(noise, ", the noise", [&](worldgen::NoiseChunk& chunk) {
+            terrain_steps::noise_alone(world, chunk, *terrain, static_cast<u16>(proto::gen::block::kStone));
+        });
+        made(surface, ", with nothing carved out of it",
+             [&](worldgen::NoiseChunk& chunk) { worldgen::build_terrain(world, chunk, *grid, nullptr, *terrain); });
+        made(whole, ", as it is", [&](worldgen::NoiseChunk& chunk) {
             carvers.begin(world, uncached, x0, z0, 4);
-            worldgen::carve(world, chunk, carvers, carver_biomes, *mask, *terrain);
-        }
-        EXPECT_EQ(Stage::of(*terrain).against(dug), "") << where << ", when its caves are carved";
+            mask->begin(world), carvers.mark(cx, cz, *mask);
+            worldgen::build_terrain(world, chunk, *grid, mask.get(), *terrain);
+        });
     }
     EXPECT_EQ(in.p, in.end) << name << ": the script was not read to its end";
 }

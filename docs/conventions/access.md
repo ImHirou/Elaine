@@ -9,8 +9,42 @@ The server's door. A mistake here lets somebody in who is banned: where vanilla 
 | `src/server/access.hpp`, `access.cpp` | `Access` (the lists, and whether the whitelist is asked), `refusal` (`PlayerList.canPlayerLogin`), `Door`, an `Address`, vanilla's dates, the files read and written |
 | `src/server/names.hpp`, `names.cpp` | `Names`: whose a name is (`CachedUserNameToIdResolver`), `usercache.json`, Mojang asked |
 | `src/server/commands/access.hpp`, `access.cpp` | `Game::Gate`: `/ban`, `/ban-ip`, `/banlist`, `/pardon`, `/pardon-ip`, `/whitelist`, `/op`, `/deop`, and what each suggests |
-| `src/server/login/prelogin.cpp` | `Prelogin::may_come_in`: the question, in the login state |
+| `src/server/login/prelogin.cpp` | The login (below); `Prelogin::may_come_in`: the question, in the login state |
+| `src/crypto/session_keys.hpp`, `src/server/login/intent.hpp` | The keys of a connection; what a client says behind the host of its handshake |
 | `src/server/hub.cpp` | `on_access`, `reload_whitelist`, `keep_access`: who is put out elsewhere, the files, the door |
+
+## How a login goes
+
+`Prelogin::login` is `ServerLoginPacketListenerImpl`, on the connection's reactor; `Pre::Stage` its states. What each side says, and in
+which form - the heart of it, for one byte too early or too late and nobody comes in:
+
+| Server | Client | Deflated | Enciphered |
+|---|---|---|---|
+| | `hello` | no | no |
+| `key`: a salt, "server", its public key | `key`: its own, and an HMAC of everything | no | no |
+| (Mojang is asked) `apply_options` 1 | `options_applied` | no | no |
+| (the door is asked) `setup_compression`, `login_finished` with option 2 | `login_acknowledged` | no | **from here on** |
+| the configuration | | **from here on** | yes |
+
+- An option begins **behind the packet that names it for the one direction, and behind the answer to it for the other**, and between the two the
+  server says nothing. So the server switches both directions when it reads the answer (`Reactor::enable_encryption`, `set_compression`).
+- Offline, and behind a proxy, the second and the third row are not there. With `network-compression-threshold=-1` there is no
+  `setup_compression`, and `login_finished` has option 0.
+- **The keys** are `crypto/session_keys.hpp`: X25519, HKDF-SHA256, a key and an IV for each direction, the HMAC that the client has to say, and
+  the "serverId" that Mojang is asked by. One public key is shown to all who log in within `key-rotation-period-seconds` (60; 0: each its own).
+  RSA is for chat alone.
+- **What is refused is told in the form of its moment**: before `options_applied` in the clear (what Mojang says of somebody, too), behind it
+  enciphered. `login_acknowledged` too soon switches compression on first and is refused after, for vanilla does it in that order.
+- A key that cannot be read does not decode; one of X448, a point of small order, a wrong HMAC are "Protocol error".
+- **Mojang says whose name it is by a UUID and properties**; the name stays the one that was said, whatever the answer calls it (authlib,
+  `hasJoinedServer`). Whom `Reactor::lookup` does not find any more, for they have gone or were told to, its answer is nobody's.
+- **Every request to Mojang** - this one, names, profiles, the keys for chat - says which version of the game asks (`http::version_header`:
+  `X-Client-Version`, new with 26.4's authlib), and nothing of who asks or on what machine. `run.py`'s Mojang answers nobody who says less, or more.
+
+**Before that, the handshake** (`server/login/intent.hpp`): the host may have properties behind it, `host?_id=lobby&key=value` (which a
+player types so, or as `lobby@host`: the client's `ServerAddress.parseString`). With
+`allowed-connection-ids` who names none of those ids is closed without a word, a status ping too (`DedicatedServer.acceptsConnection`).
+That is no proof of anything: whoever knows an id says it. `status-contact-details` is the status's `contact`.
 
 ## Whose it is
 
@@ -117,10 +151,14 @@ own examples have one). `Gate::known` is asked first: the cache (whoever has joi
 - **A ban that has run out is over.** Vanilla throws at the first login behind it (`isBanned` finds what `get` has just thrown away), and until then
   `/ban` finds the player banned already and `/banlist` lists it.
 - Offline, vanilla asks Mojang too, and where Mojang knows nobody takes the name in small letters: `/ban Zoe` bans "zoe". Here it bans Zoe.
-- `white-list` is off where nothing says otherwise; vanilla 26.3's default is on.
+- `white-list` is off where nothing says otherwise; vanilla's default is on.
+- A public key is read only as every client writes it (44 bytes); Java takes the same key in longer spellings of its DER.
+- The ping of clients older than 1.7 has no answer, and so `enable-legacy-status` no meaning.
 - Files that are not there are made when there is something to write, not at the start. What somebody typed is kept to 8 KiB.
 
 ## Compared by
 
+The login: `compare.py refusal_probe -k login -k handshake` (offline: what comes out of its turn), scenarios `login264_*`, `crypt_*`; unit suites
+`SessionKeys` (against what the jar's own classes said), `LoginPackets`, `Intent`. The door:
 `compare.py records_probe -k bans -k ban_addresses -k whitelist -k operators` (`record_steps/access.py`); scenarios `access_*`; unit suites
 `Access`, `Names`, `HubAccess`. `-k whitelist` has vanilla write its own `server.properties`, and write it back.

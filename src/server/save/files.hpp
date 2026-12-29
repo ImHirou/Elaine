@@ -31,8 +31,9 @@ std::string temporary_name(const std::string& path);
 
 class Files {
   public:
-    // `found` false: there is no such file (or it could not be read, which the log says).
+    // `found` false: there is no such file - or it could not be read, which the log says, and read_failed() while this runs.
     using Done = void (*)(void* ctx, u64 tag, std::span<const u8> bytes, bool found);
+    bool read_failed() const { return read_failed_; }
 
     // `sync`: a write is on the disk (fdatasync) before it takes its file's place. Without `writes` nothing that is written gets
     // there: files of a world that is only read (elaine.json: saving.world).
@@ -88,7 +89,7 @@ class Files {
     static void write_done(base::Task& t);
 
     base::Workers& workers_;
-    bool sync_, writes_, sync_all_ = false;
+    bool sync_, writes_, sync_all_ = false, read_failed_ = false;
     u32 jobs_ = 0, failures_ = 0;
     u64 asked_ = 0;
     // Files with a write out. Cold: a join, a leave, an autosave.
@@ -104,5 +105,8 @@ bool file_there(const std::string& path, std::vector<u8>& bytes, usize most = ~u
 // somebody's all the same: it is moved aside, and nothing is written over it - but by a server that only reads its world
 // (`writes`), which touches nothing. `then`: what that comes to, for the log.
 void set_aside(const std::string& path, const char* then, bool writes);
+// Where such a file goes: beside it, `<path>.unreadable`, or -2, -3... behind that - the first that was put there stays the
+// first.
+std::string unreadable_name(const std::string& path);
 
 }  // namespace server

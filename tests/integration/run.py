@@ -79,7 +79,7 @@ def more_dimensions(world: str) -> None:
         return
     os.makedirs(os.path.join(root, "data", "more", "dimension"))
     with open(os.path.join(root, "pack.mcmeta"), "w") as f:
-        json.dump({"pack": {"description": "more", "min_format": 121, "max_format": 121}}, f)
+        json.dump({"pack": {"description": "more", "min_format": 129, "max_format": 129}}, f)
     for name in MORE_DIMENSIONS:
         with open(os.path.join(root, "data", "more", "dimension", name.removeprefix("more:") + ".json"), "w") as f:
             json.dump({"type": "minecraft:overworld", "generator": {"type": "minecraft:flat", "settings": {
@@ -309,15 +309,27 @@ class Server:
 
 class MockSessionServer:
     """Stands in for sessionserver.mojang.com: approves everyone except the user 'Denied' - while its gate is shut,
-    nobody yet - and has no answer about the user 'Broken'."""
+    nobody yet - and has no answer about the user 'Broken'. Whom it is asked about it may know by another name (`called`)."""
 
     def __init__(self):
         self.requests = []
+        self.called = {}
         self.gate = threading.Event()
         self.gate.set()
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            def parse_request(self):
+                """Whatever is asked, of this or of another of Mojang's servers that a scenario makes of it, comes with the version of
+                the game (authlib's MinecraftClient.prepareRequest), or is not answered - and with nothing that says who asks."""
+                if not super().parse_request():
+                    return False
+                known = {"host", "accept", "connection", "x-client-version", "user-agent"}     # (WinHTTP has an agent: "minecraft-server")
+                if self.headers.get_all("X-Client-Version") == [META["version"]] and {k.lower() for k in self.headers} <= known:
+                    return True
+                self.send_error(400, "these headers are not what vanilla says")
+                return False
+
             def do_GET(self):
                 url = urllib.parse.urlparse(self.path)
                 q = urllib.parse.parse_qs(url.query)
@@ -330,8 +342,10 @@ class MockSessionServer:
                     return
                 # One fixed id for the test that checks it; everyone else gets an id of their own.
                 uid = "069a79f444e94726a5befca90e38aaf5" if name == "Notch" else mc.offline_uuid("online:" + name)
-                body = json.dumps({"id": uid, "name": name,
-                                   "properties": [{"name": "textures", "value": "dGV4", "signature": "c2ln"}]}).encode()
+                body = {"id": uid, "properties": [{"name": "textures", "value": "dGV4", "signature": "c2ln"}]}
+                if (called := outer.called.get(name, name)) is not None:
+                    body["name"] = called
+                body = json.dumps(body).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -454,12 +468,6 @@ def join(c: Client, name: str, online: bool = False, view: int = 2, chat: int = 
     return out
 
 
-def hashed_seed(seed: int) -> int:
-    """What a client is told of a world's seed (BiomeManager.obfuscateSeed): the first eight bytes of
-    the SHA-256 of its eight - Guava's hashLong and asLong, both low byte first."""
-    return struct.unpack("<q", hashlib.sha256(struct.pack("<q", seed)).digest()[:8])[0]
-
-
 def text_seed(text: str) -> int:
     """The seed a level-seed that is no number stands for: its String.hashCode()."""
     h = 0
@@ -473,7 +481,7 @@ def check_join(j: dict, name: str, view: int = 2, online: bool = False) -> None:
     cfg, login = j["config"], j["login"]
     assert cfg["features"] == ["minecraft:vanilla"], cfg["features"]
     assert cfg["known_packs"] == [("minecraft", "core", META["version"])], cfg["known_packs"]
-    assert len(cfg["registries"]) == 32, len(cfg["registries"])
+    assert len(cfg["registries"]) == 34, len(cfg["registries"])
     for key in ("minecraft:dimension_type", "minecraft:worldgen/biome", "minecraft:damage_type", "minecraft:enchantment"):
         assert cfg["registries"].get(key), f"{key} missing or empty"
     dims = cfg["registries"]["minecraft:dimension_type"]
@@ -541,6 +549,7 @@ def status_ping(srv: Server):
     assert status["version"] == {"name": META["version"], "protocol": META["protocol"]}, status
     assert status["players"] == {"max": 123, "online": 0}, status
     assert status["description"] == {"text": 'Hello "world"\\!'}, status
+    assert "contact" not in status, status
     c.send("ping_request", struct.pack(">q", 0x1122334455667788))
     assert c.expect("pong_response").i64() == 0x1122334455667788
     c.expect_closed()
@@ -567,7 +576,6 @@ def a_world_of_terrain(srv: Server):
     j = join(c, "Steve")
     login = j["login"]
     assert login["is_flat"] is False and login["sea_level"] == 63, login
-    assert login["seed"] == hashed_seed(20261123), login["seed"]
     cx, cz = j["center"]
     assert set(j["chunks"]) == mc.view_chunks(cx, cz, 2)
     stone, water, lava = mc.BLOCK["kStone"], mc.BLOCK["kWater"], mc.BLOCK["kLava"]
@@ -589,8 +597,8 @@ def a_world_of_terrain(srv: Server):
         assert column[0] == bedrock and set(column[-40:]) == {0}, column
         kinds |= set(column)
         for section in ch["sections"]:
-            for cell in range(64):
-                seen.add(biomes[mc.paletted_get(section["biomes"], cell)])
+            for at in range(0, 4096, 61):       # (a block here and there: a biome is a block's)
+                seen.add(biomes[mc.paletted_get(section["biomes"], at)])
     # Rock, deepslate below it, and on it the surface of its biome: something that is none of these.
     assert {stone, deepslate} <= kinds and kinds - {0, stone, deepslate, bedrock, water, lava}, kinds
     assert len(seen) > 1 and "minecraft:the_void" not in seen, seen
@@ -619,7 +627,7 @@ def the_nether_and_the_end_have_their_terrain(srv: Server):
             ch = chunks[key] = mc.parse_chunk(mc.Reader(c.chunks.raw(key)), sections=sections)
             kinds |= {mc.chunk_block(ch, 8, y, 8, min_y=0) for y in range(sections * 16)}
             for section in ch["sections"]:
-                seen |= {biomes[mc.paletted_get(section["biomes"], cell)] for cell in range(64)}
+                seen |= {biomes[mc.paletted_get(section["biomes"], at)] for at in range(0, 4096, 61)}
         return chunks, kinds, seen
 
     # The nether: bedrock under it and over it at y 127, nothing above that, netherrack between, its biomes.
@@ -943,7 +951,7 @@ def a_world_of_terrain_comes_back():
         srv.wait_log("The game is frozen")
         c = srv.client()
         jc = join(c, "Carol", view=4)
-        assert jc["center"] == (cx, cz) and jc["login"]["seed"] == hashed_seed(7) and jc["login"]["is_flat"] is False
+        assert jc["center"] == (cx, cz) and jc["login"]["is_flat"] is False
         c.send("player_loaded")
         settle(c)
         after = frames(c)
@@ -1276,7 +1284,7 @@ def with_structure_boxes(*boxes: tuple):
                     for name, whole, (x0, y0, z0), (x1, y1, z1) in boxes)
 
     def change(raw: bytes) -> bytes:
-        assert raw[0] == 5 and not raw[1] & 16, (raw[0], raw[1])
+        assert raw[0] == CHUNK_VERSION and not raw[1] & 16, (raw[0], raw[1])
         return raw[:1] + bytes([raw[1] | 16]) + raw[2:] + struct.pack("<I", len(part)) + part
     return change
 
@@ -1287,7 +1295,7 @@ def with_made_entities(*tags: dict):
     records = b"".join(struct.pack("<I", len(tag)) + tag for tag in map(mc.nbt, tags))
 
     def change(raw: bytes) -> bytes:
-        assert raw[0] == 5 and raw[-4:] == bytes(4), (raw[0], raw[-4:])
+        assert raw[0] == CHUNK_VERSION and raw[-4:] == bytes(4), (raw[0], raw[-4:])
         return raw[:-4] + struct.pack("<I", len(records)) + records
     return change
 
@@ -1397,7 +1405,7 @@ def nobody_asks_about_who_has_hung_up():
             c = srv.client()
             c.handshake(2)
             c.send("hello", mc.mc_str(name) + bytes(16))
-            c.answer_key(c.expect("hello"))
+            c.answer_key(name, c.expect("key"))
             return c
 
         mock.gate.clear()
@@ -1417,7 +1425,7 @@ def nobody_asks_about_who_has_hung_up():
         check_join(join(srv.client(), "Later", online=True), "Later", online=True)
         assert sorted(q["username"][0] for _, q in mock.requests) == sorted(first + ["Later"]), mock.requests
         for c in asked:
-            c.expect("login_compression")
+            c.expect("apply_options")
     finally:
         mock.gate.set()
         code = srv.stop()
@@ -1675,12 +1683,16 @@ def rejects_wrong_version_and_bad_input(srv: Server):
     for name, body, told in (("hello", mc.mc_str("has space") + bytes(16), threw("Invalid characters in username")),
                              ("hello", mc.mc_str("Zoë") + bytes(16), threw("Invalid characters in username")),
                              ("hello", mc.mc_str("Short"), not_decoded("hello")),
-                             ("key", varint(1) + b"\x00" + varint(1) + b"\x00", threw("Unexpected key packet")),
+                             ("key", mc.key_body(mc.X25519_HEAD + b"\x09" + bytes(31), bytes(32)), threw("Unexpected key packet")),
+                             ("key", mc.key_body(b"\x00", bytes(32)), not_decoded("key")),
+                             ("options_applied", b"", threw("Unexpected acknowledgement packet")),
                              ("login_acknowledged", b"", threw("Unexpected login acknowledgement packet")),
                              (None, b"\x01\x55", unknown)):
         c = srv.client()
         c.handshake(2)
         c.send(name, body) if name else c.send_raw(body)
+        if name == "login_acknowledged":    # (what it would have switched on is, before it is asked whether it was its turn)
+            c.threshold = 256
         said = json.loads(c.expect("login_disconnect").str())
         assert said == told, (name, body, said)
         c.expect_closed()
@@ -1768,9 +1780,14 @@ def before_play_nothing_is_answered_unasked(srv: Server):
         c.send(name, body)
         assert json.loads(c.expect("login_disconnect").str()) == unexpected, name
         c.expect_closed()
+    # (What a handler throws at is "Network Protocol Error" to the client since 26.4: ServerCommonPacketListenerImpl.onPacketError.)
+    failed, loaded = tr("disconnect.packetError"), bytes(16) + varint(0)
     for name, body, told in (("keep_alive", bytes(8), tr("disconnect.timeout")), ("cookie_response", cookie, unexpected),
                              ("client_information", mc.mc_str("en_us"), not_decoded("client_information")),
-                             ("accept_code_of_conduct", b"", not_decoded("accept_code_of_conduct"))):
+                             ("accept_code_of_conduct", b"", failed), ("finish_configuration", b"", failed),
+                             ("resource_pack", loaded, failed), ("resource_pack", bytes(16) + varint(8), not_decoded("resource_pack")),
+                             ("custom_payload", mc.mc_str("minecraft:brand"), not_decoded("custom_payload")),
+                             ("pong", bytes(3), not_decoded("pong"))):
         c = srv.client()
         c.login("Hasty")
         c.send(name, body)
@@ -1781,7 +1798,7 @@ def before_play_nothing_is_answered_unasked(srv: Server):
     c = srv.client()
     c.login("Chatty")
     c.send("pong", bytes(4))
-    c.send("resource_pack", bytes(16) + varint(0))
+    c.send("resource_pack", bytes(16) + varint(3))      # (ACCEPTED: of a pack nobody asked it to take, but nothing is done with by that)
     c.send("custom_payload", mc.mc_str("minecraft:register") + bytes(32767))
     c.configure(view_distance=2)
     c.expect("login")
@@ -2117,7 +2134,7 @@ def no_block_goes_where_somebody_stands(srv: Server):
     hold(0)
     assert hit((9, -56, 6), face=4, cursor=(0.0, 0.5, 0.5)) == {(9, -56, 6): stone, (8, -56, 6): AIR}
 
-    # ShulkerBoxDispenseBehavior places as a hand does, for nobody.
+    # PlaceBlockDispenseBehavior places as a hand does, for nobody.
     gun, trigger, front = (7, y, 14), (7, y, 15), (8, y, 14)
     run_command(a, "tp @e[type=pig] 8.5 -60 14.5")
     put(gun, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:shulker_box",count:1}]}')
@@ -2355,7 +2372,7 @@ def entities_enter_and_leave_view(srv: Server):
 
 PICKUP, QUICK_MOVE, SWAP, CLONE, THROW, QUICK_CRAFT, PICKUP_ALL = range(7)   # ContainerInput
 OUTSIDE = -999
-DROP_ALL, DROP_ONE, SWAP_HANDS = 4, 5, 7                                      # ServerboundPlayerActionPacket.Action
+DROP_ALL, DROP_ONE, SWAP_HANDS = 4, 5, 8                                      # ServerboundPlayerActionPacket.Action
 MAINHAND, OFFHAND, FEET, LEGS, CHEST, HEAD = (mc.EQUIPMENT_SLOT[k] for k in ("kMainhand", "kOffhand", "kFeet", "kLegs", "kChest", "kHead"))
 I = mc.ITEM
 D_ITEM = mc.ITEM_DATA["kItem"]
@@ -2472,12 +2489,12 @@ def creative_inventory(srv: Server):
     layers = [(patterns.index("minecraft:" + p), dye[d]) for p, d in layers]
     c.send("set_creative_mode_slot", struct.pack(">h", 43) + mc.item_stack(I["kWhiteBanner"], 1, {
         "kBannerPatterns": varint(8) + b"".join(varint(p + 1) + varint(d) for p, d in layers),
-        "kTooltipDisplay": b"\x00" + varint(1) + varint(mc.COMPONENT["kBannerPatterns"]),
+        "kTooltipDisplay": b"\x01\x00" + varint(1) + varint(mc.COMPONENT["kBannerPatterns"]),
         "kItemName": mc.nbt({"translate": "block.minecraft.ominous_banner"}), "kRarity": varint(1)}))
     settle(c)
     assert server_menu(c)[43] == (I["kWhiteBanner"], 1, {
         "kItemName": {"translate": "block.minecraft.ominous_banner"}, "kRarity": 1,
-        "kTooltipDisplay": (False, [mc.COMPONENT["kBannerPatterns"]]), "kBannerPatterns": layers}), c.slots[43]
+        "kTooltipDisplay": (True, False, [mc.COMPONENT["kBannerPatterns"]]), "kBannerPatterns": layers}), c.slots[43]
     give(c, 43, 0, 0)
 
     # A component with a part it does not read (a test of a component, in what it can break): the stack is refused, and the slot is sent back as it is
@@ -2595,7 +2612,7 @@ def what_does_not_decode_disconnects(srv: Server):
         ("set_carried_item", struct.pack(">h", 1) + bytes(100000)),
         ("custom_payload", mc.mc_str("minecraft:x") + bytes(140000)),    # nobody reads it, but it cannot be so long
         ("keep_alive", bytes(7)),
-        ("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)),   # there are nine actions,
+        ("player_action", varint(10) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)),  # there are ten actions,
         ("player_command", varint(0) + varint(7) + varint(0)),                             # seven commands
         ("client_command", varint(3)),                                                     # and three of these
         ("debug_subscription_request", varint(1) + varint(99)),
@@ -2615,13 +2632,26 @@ def what_does_not_decode_disconnects(srv: Server):
     assert told(lambda c: c.send("cookie_response", mc.mc_str("minecraft:crumb") + b"\x00")) == tr(
         "multiplayer.disconnect.unexpected_query_response")
     assert told(lambda c: c.send("keep_alive", bytes(8))) == tr("disconnect.timeout")   # ServerCommonPacketListenerImpl
+    # What decodes, and its handler throws at (PacketListener.onPacketError: since 26.4 its sender is put out, and told so): a number key
+    # pressed beside the slots, what is done to a block with a number below nought, what a client is said a second time.
+    below = varint(-1 & 0xFFFFFFFF)
+    for name, body in [
+        ("container_click", varint(0) + varint(0) + struct.pack(">hb", -999, 0) + varint(SWAP) + varint(0) + b"\x00"),
+        ("player_action", varint(1) + mc.pack_block_pos(0, 0, 0) + b"\x00" + below),
+        ("use_item", varint(0) + below + struct.pack(">ff", 0.0, 0.0)),
+        ("use_item_on", varint(0) + mc.pack_block_pos(8, -61, 8) + varint(1) + struct.pack(">fff", 0.5, 1.0, 0.5) + b"\x00\x00" + below),
+        ("custom_payload", mc.mc_str("minecraft:brand") + mc.mc_str("vanilla")),
+    ]:
+        assert told(lambda c: (c.send("player_loaded"), c.send(name, body))) == tr("disconnect.packetError"), name
+    mods = varint(1) + mc.mc_str("x:lamp") + varint(1) + mc.mc_str("x:version") + mc.mc_str("1.0")
+    says = ("custom_payload", mc.mc_str("minecraft:mod_list") + mods)
+    assert told(lambda c: (c.send(*says), c.send(*says))) == tr("disconnect.packetError")
     settle(a)
 
 
 @test(gamemode="survival")
 def what_vanilla_passes_over_closes_nothing(srv: Server):
-    """The other side of that: two packets that vanilla skips however they look, a click that throws in its handler -
-    which it logs, and no more (ServerPacketListener.onPacketError) -, those that this server does not read yet, and the
+    """The other side of that: two packets that vanilla skips however they look, those that this server does not read yet, and the
     longest a client may send of what it does."""
     c = srv.client()
     join(c, "Alice")
@@ -2635,8 +2665,8 @@ def what_vanilla_passes_over_closes_nothing(srv: Server):
         ("command_suggestion", varint(1) + mc.mc_str("/" + "x" * 256)),
         ("command_suggestion", varint(1) + mc.mc_str(wide * 32500)),
         ("command_suggestion", varint(1) + varint(200) + b"/x"),
-        ("container_click", varint(0) + varint(0) + struct.pack(">hb", -999, 0) + varint(SWAP) + varint(0) + b"\x00"),
         ("custom_payload", mc.mc_str("minecraft:register") + bytes(32767)),
+        ("custom_payload", mc.mc_str("minecraft:mod_list") + varint(0)),
         ("edit_book", varint(0) + varint(100) + mc.mc_str(wide * 1024) * 100 + b"\x01" + mc.mc_str(wide * 32)),
         ("seen_advancements", varint(0) + mc.mc_str("minecraft:story/root")),
         ("recipe_book_change_settings", varint(0) + b"\x01\x00"),
@@ -5382,8 +5412,9 @@ def tnt(srv: Server):
     collect(b)
     (eid, e), = of_type(b, "kTnt").items()
     assert abs(e.pos[0] - 8.5) < 0.2 and abs(e.pos[2] - 12.5) < 0.2, e.pos
-    sound, source, where, volume, pitch = b.sounds[-1]
-    assert (sound, source, where, volume, pitch) == (mc.SOUND["kEntityTntPrimed"], 4, (8.5, -60.0, 12.5), 1.0, 1.0)
+    # TntBlock.useItemOn: it is primed, and then the flint is struck - which whoever struck it hears from the server too.
+    assert b.sounds[-2] == (mc.SOUND["kEntityTntPrimed"], 4, (8.5, -60.0, 12.5), 1.0, 1.0), b.sounds
+    assert b.sounds[-1][:3] == (mc.SOUND["kItemFlintandsteelUse"], 7, (8.5, -59.5, 12.5)) and a.sounds[-1] == b.sounds[-1], (a.sounds, b.sounds)
     settle(a, b, ticks=30)
     e = b.entities[eid]
     hops = [w[1][1] for n, i, w in b.entity_log if i == eid and n == "move_entity_pos"]
@@ -5402,7 +5433,7 @@ def tnt(srv: Server):
     assert len(a.explosions) == 2 and len(b.explosions) == 2
     ex = a.explosions[0]
     assert abs(ex["center"][0] - 8.5) < 0.5 and abs(ex["center"][2] - 12.5) < 0.5 and abs(ex["center"][1] + 59.93875) < 1e-6, ex
-    assert ex["radius"] == 4.0 and ex["blocks"] > 50 and ex["play_sound"]
+    assert ex["radius"] == 4.0 and ex["blocks"] > 50
     assert (ex["particle"], ex["sound"]) == (mc.PARTICLE["kExplosionEmitter"], mc.SOUND["kEntityGenericExplode"])
     assert ex["block_particles"] == [(mc.PARTICLE["kPoof"], 0.5, 1.0, 1), (mc.PARTICLE["kSmoke"], 1.0, 1.0, 1)]
     # Alice, four blocks off and on her feet, is pushed away from it; Bob is too far to feel it.
@@ -5934,8 +5965,8 @@ def plants_grow_on(srv: Server):
 @test(random_tick_speed=4096, simulation_distance=2)
 def bushes_cocoa_and_vines(srv: Server):
     """A berry bush grows four stages and gives its berries to a hand; cocoa hangs on a jungle log, grows three
-    stages and goes with the log; a vine hangs on a face that holds it and goes with it; a mushroom wants the
-    dark, or podzol; glow berries are picked off cave vines."""
+    stages and goes with the log; a vine hangs on a face that holds it and goes with it; a mushroom wants
+    something to stand on, in any light; glow berries are picked off cave vines."""
     a = srv.client()
     join(a, "Alice", view=2)
     a.send("player_loaded")
@@ -5979,12 +6010,12 @@ def bushes_cocoa_and_vines(srv: Server):
     a.send("set_carried_item", struct.pack(">h", 1))
     click(a, (8, -60, 10), 5, seq=5, cursor=(1.0, 0.5, 0.5))
     assert collect(a).get((9, -60, 10)) == vine - 1          # west
-    # A mushroom in daylight on grass: nothing. On podzol: it stands.
+    # A mushroom in daylight, on leaves: nothing. On grass: it stands (MushroomBlock.canSurvive: canSupportCenter alone).
     give(a, 38, I["kBrownMushroom"], 8)
     a.send("set_carried_item", struct.pack(">h", 2))
+    put((6, -61, 8), "oak_leaves[persistent=true]")
     click(a, (6, -61, 8), 1, seq=6)
     assert collect(a).get((6, -60, 8)) == AIR
-    put((6, -61, 6), "podzol")
     click(a, (6, -61, 6), 1, seq=7)
     assert collect(a).get((6, -60, 6)) == B["kBrownMushroom"]
     # Glow berries on a cave vine under a stone: picked by a hand, and put back by bone meal.
@@ -8001,12 +8032,13 @@ def attributes_are_told(srv: Server):
     a.send("player_loaded")
     ida = ja["login"]["entity_id"]
     settle(a, ticks=6)
-    # Its first ticks: how far a creative player reaches (ServerPlayer.updatePlayerAttributes) and
-    # its speed (LivingEntity.aiStep) - one packet, with its next update. What it transmits to a
+    # Its first tick: how far a creative player reaches (ServerPlayer.tick: updatePlayerAttributes), told as the level's tick ends; and
+    # its speed (LivingEntity.aiStep), which is the connection's tick behind that, and told with the next. What it transmits to a
     # locator bar is no client's business.
     creative = {SPEED: (walk, []), BLOCK_RANGE: (4.5, [("minecraft:creative_mode_block_range", 0.5, 0)]),
                 ENTITY_RANGE: (3.0, [("minecraft:creative_mode_entity_range", 2.0, 0)])}
-    assert a.attribute_log == [(ida, creative, False)], a.attribute_log
+    ranges, speed = {k: v for k, v in creative.items() if k != SPEED}, {SPEED: creative[SPEED]}
+    assert a.attribute_log == [(ida, ranges, False), (ida, speed, False)], a.attribute_log
     assert a.own_attributes == creative
 
     # Bob comes: Alice appears to him with the one of those a client reads of another player.
@@ -8018,8 +8050,8 @@ def attributes_are_told(srv: Server):
     settle(a, b, ticks=6)
     shown_range = {BLOCK_RANGE: creative[BLOCK_RANGE]}
     assert b.entities[ida].attributes == shown_range and a.entities[idb].attributes == shown_range
-    assert b.attribute_log[0] == (ida, shown_range, True), b.attribute_log        # ...in the bundle she comes in
-    assert [told for told in b.attribute_log if told[0] == idb] == [(idb, creative, False)]
+    assert [told for told in b.attribute_log if told[0] == ida] == [(ida, shown_range, True)], b.attribute_log        # ...in the bundle she comes in
+    assert [told for told in b.attribute_log if told[0] == idb] == [(idb, ranges, False), (idb, speed, False)], b.attribute_log
     # (He appeared to her as he joined, before a tick of his had asked for any attribute: told since.)
     assert [told for told in a.attribute_log if told[0] == idb] == [(idb, shown_range, False)], a.attribute_log
 
@@ -8119,8 +8151,7 @@ def effects_are_given_and_taken(srv: Server):
 
     # Speed II for thirty seconds: her client is told of the effect (and that it is new: it fades
     # in), and of what it makes of her speed - a modifier the effect names, twice its amount.
-    speed = tr("effect.minecraft.speed")
-    assert said("effect give @s minecraft:speed 30 1") == tr("commands.effect.give.success.single", speed, alice, 30)
+    assert said("effect give @s minecraft:speed 30 1") == tr("commands.effect.give.success.single", 1, alice)
     settle(a, b, ticks=3)
     assert a.effect_log[0] == ("update", ida, E["kSpeed"], 1, 600, 2 | 4 | 8), a.effect_log
     amplifier, duration, flags = a.effects[ida][E["kSpeed"]]
@@ -8130,25 +8161,25 @@ def effects_are_given_and_taken(srv: Server):
     assert b.effect_log == []
     assert b.entities[ida].data[D["kEffectParticles"]] == (mc.SERIALIZER["kParticles"], [(E["kColouredParticle"], 0xFF33EBFF)])
     # A shorter one of the same strength changes nothing: what she has outlasts it.
-    assert said("effect give @s minecraft:speed 20 1") == failure(tr("commands.effect.give.failed"))
+    assert said("effect give @s minecraft:speed 20 1") == failure(tr("commands.effect.give.failed.single", 1, alice))
     # A stronger one for a shorter time lies over it; the weaker one comes back when that is over.
     mark = len(a.effect_log)
-    assert said("effect give @s speed 1 3") == tr("commands.effect.give.success.single", speed, alice, 1)
+    assert said("effect give @s speed 1 3") == tr("commands.effect.give.success.single", 1, alice)
     assert a.effect_log[mark] == ("update", ida, E["kSpeed"], 3, 20, 6)
     until(a, lambda _: a.effects[ida][E["kSpeed"]][0] == 1, ticks=60)
     assert 500 < a.effects[ida][E["kSpeed"]][1] < 600
     settle(a, b, ticks=3)
     assert a.own_attributes[SPEED][1] == [("minecraft:effect.speed", 0.20000000298023224 * 2, 2)]
     # Hidden particles hide the icon too; what glows glows for everyone, what is invisible is not seen.
-    assert said("effect give @s glowing infinite 0 true") == tr("commands.effect.give.success.single", tr("effect.minecraft.glowing"), alice, 0)
+    assert said("effect give @s glowing infinite 0 true") == tr("commands.effect.give.success.single", 1, alice)
     assert a.effects[ida][E["kGlowing"]] == (0, -1, 0)
     assert said("effect give @s invisibility 10").get("translate") == "commands.effect.give.success.single"
     settle(a, b, ticks=3)
     assert b.entities[ida].data[D_FLAGS][1] & 0x60 == 0x60
     assert [p for p, _ in b.entities[ida].data[D["kEffectParticles"]][1]] == [E["kColouredParticle"]] * 2   # (not the glow's: hidden)
     # One effect taken off, then all of them: the modifier goes with the effect, the flags with theirs.
-    assert said("effect clear @s minecraft:invisibility") == tr("commands.effect.clear.specific.success.single", tr("effect.minecraft.invisibility"), alice)
-    assert said("effect clear @s minecraft:invisibility") == failure(tr("commands.effect.clear.specific.failed"))
+    assert said("effect clear @s minecraft:invisibility") == tr("commands.effect.clear.specific.success.single", 1, alice)
+    assert said("effect clear @s minecraft:invisibility") == failure(tr("commands.effect.clear.specific.failed.single", alice))
     assert said("effect clear") == tr("commands.effect.clear.everything.success.single", alice)
     settle(a, b, ticks=3)
     assert a.effects[ida] == {} and a.own_attributes[SPEED] == (walk, [])
@@ -10083,7 +10114,7 @@ def what_hangs_over_a_trial_falls(srv: Server):
     nobody's to take; a fire charge is heard; anything else is an item (OminousItemSpawner.spawnItem)."""
     a, put, hit, hold = trial_start(srv)
     change_mode(a, "gamemode creative")
-    for i, (item, kind, events) in enumerate((("arrow", "kArrow", [3021]), ("fire_charge", "kSmallFireball", [1018, 3021]),
+    for i, (item, kind, events) in enumerate((("arrow", "kArrow", [3021]), ("fire_charge", "kSmallFireball", [3021]),
                                               ("lingering_potion", "kLingeringPotion", [3021]), ("diamond", "kItem", [3021]))):
         x = 3 + 3 * i
         run_command(a, f'summon ominous_item_spawner {x}.5 -50 14.5 {{item:{{id:"minecraft:{item}",count:1}},spawn_item_after_ticks:40L}}')
@@ -10096,9 +10127,14 @@ def what_hangs_over_a_trial_falls(srv: Server):
         assert mc.SOUND["kBlockTrialSpawnerAboutToSpawnItem"] in [s[0] for s in a.sounds[sounds:]]
         step_game(a, 35)
         assert not a.level_events[mark:] and of_type(a, "kOminousItemSpawner")
+        sounds = len(a.sounds)
         step_game(a, 1)
         assert not of_type(a, "kOminousItemSpawner")
-        assert [e[:3] for e in a.level_events[mark:]] == [(n, (x, -50, 14), 1 if n == 3021 else 0) for n in events], a.level_events[mark:]
+        assert [e[:3] for e in a.level_events[mark:]] == [(n, (x, -50, 14), 1) for n in events], a.level_events[mark:]
+        # (Heard as the item's own behaviour says, where it says anything - and never as a dispenser is.)
+        assert [s[:2] for s in sounded(a, "kEntityBlazeShoot", sounds)] == \
+            [(NEUTRAL_SOURCE, (x + 0.5, -50.0, 14.5))] * (item == "fire_charge"), a.sounds[sounds:]
+        assert not sounded(a, "kBlockDispenserLaunch", sounds)
         (fell,) = of_type(a, kind).values()
         assert fell.spawned[0] == (x + 0.5, -50.0, 14.5) or kind == "kItem", fell.spawned
         if kind != "kItem":
@@ -10905,6 +10941,16 @@ def failure(message) -> dict:
     return {"text": "", "extra": [message], "color": "red"}
 
 
+def not_there(c: Client, line: str, element: str, registry: str, tag: bool = False) -> bool:
+    """A line that names what `registry` has not is no command (ResourceArgument, ResourceOrTagArgument): it is told so,
+    and shown the line with the mark behind the name."""
+    key, full = "argument.resource_tag.not_found" if tag else "argument.resource.not_found", element if ":" in element else "minecraft:" + element
+    said = run_command(c, line)["said"]
+    want = [failure(tr(key, full, registry)), here(line, line.index(element) + len(element))]
+    assert said == want, (line, said)
+    return True
+
+
 def here(line: str, cursor: int) -> dict:
     """Commands.finishParsing: the line with the place of the error marked."""
     parts = (["..."] if cursor > 10 else []) + ([line[max(0, cursor - 10):cursor]] if cursor else [])
@@ -10980,7 +11026,8 @@ def command_tree_and_operators(srv: Server):
         a.commands["children"].keys()
     lst = a.commands["children"]["list"]
     assert lst["executable"] and not lst["restricted"] and list(lst["children"]) == ["uuids"] and lst["children"]["uuids"]["executable"]
-    assert a.commands["children"]["help"]["children"]["command"]["properties"] == {"type": "greedy"}
+    command = a.commands["children"]["help"]["children"]["command"]
+    assert (command["parser"], command["properties"]) == ("kGreedyString", {}), command
     # What is not in the tree is not a command, for this player.
     line = "setblock 8 -60 12 stone"
     got = run_command(a, line)
@@ -11017,20 +11064,21 @@ def command_tree_and_operators(srv: Server):
         "text": "20261123", "color": "green", "insertion": "20261123",
         "click_event": {"action": "copy_to_clipboard", "value": "20261123"},
         "hover_event": {"action": "show_text", "value": {"translate": "chat.copy.click"}}}))]
-    # /locate (LocateCommand): a structure is named by a key of a registry the client has not got - or by "#" and a
+    # /locate (LocateCommand): a structure is named by an element of a registry the client has not got - or by "#" and a
     # tag of it - so its node says nothing of suggestions and the client asks; a biome and a point of interest are
     # named as vanilla names them. This world is flat and has no structures: a search is over at once.
     locate = tree["locate"]["children"]
     assert list(locate) == ["structure", "biome", "poi"] and tree["locate"]["restricted"] and not tree["locate"]["executable"]
     structure = locate["structure"]["children"]["structure"]
     assert (structure["parser"], structure["properties"], structure.get("suggestions"), structure["executable"]) == \
-        ("kResourceOrTagKey", {"registry": "minecraft:worldgen/structure"}, None, True)
+        ("kResourceOrTag", {"registry": "minecraft:worldgen/structure"}, None, True)
     assert [(n["parser"], n["properties"]) for n in (locate["biome"]["children"]["biome"], locate["poi"]["children"]["poi"])] == [
         ("kResourceOrTag", {"registry": "minecraft:worldgen/biome"}), ("kResourceOrTag", {"registry": "minecraft:point_of_interest_type"})]
     assert run_command(a, "locate structure village_plains")["said"] == [failure(tr("commands.locate.structure.not_found", "minecraft:village_plains"))]
     assert run_command(a, "locate structure #village")["said"] == [failure(tr("commands.locate.structure.not_found", "#minecraft:village"))]
-    assert run_command(a, "locate structure castle")["said"] == [failure(tr("commands.locate.structure.invalid", "minecraft:castle"))]
-    assert run_command(a, "locate structure #castles")["said"] == [failure(tr("commands.locate.structure.invalid", "#minecraft:castles"))]
+    # One there is not is none as the line is read: ResourceOrTagArgument's errors, behind the name.
+    assert not_there(a, "locate structure castle", "castle", "minecraft:worldgen/structure")
+    assert not_there(a, "locate structure #castles", "castles", "minecraft:worldgen/structure", tag=True)
     line = "locate structure #a:b:c"       # no identifier: the error stands behind the '#'
     assert run_command(a, line)["said"] == [failure(tr("argument.id.invalid")), here(line, 18)]
     assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure(tr("commands.locate.biome.not_found", "#minecraft:is_ocean"))]
@@ -11616,11 +11664,12 @@ def who_stands_on_air_is_told_what_is_there(srv: Server):
     settle(a, ticks=200)
     says(12.5, -59.0, 12.5, 1)
     assert len(a.told_again) == 4, a.told_again
-    # In the middle of a block of air it is that one, and told at once.
+    # In the middle of a block of air it is that one, and told at once - the one she has gone to, not that she came from (26.4: the server
+    # moves her before it asks).
     run_command(a, "tp @s 14.5 -40.0 12.5")
     settle(a)
-    says(14.5, -40.0, 12.5, 1)
-    assert a.told_again[4:] == [((14, -41, 12), AIR)], a.told_again
+    says(15.5, -40.0, 12.5, 1)
+    assert a.told_again[4:] == [((15, -41, 12), AIR)], a.told_again
 
 
 @test()
@@ -11986,6 +12035,7 @@ def version_transfer_and_idle_timeout_commands(srv: Server):
         out = []
         for name, r in packets:
             out.append((r.str(), r.varint()))
+            assert r.varint() == 0      # (26.4: properties for the server it goes to - TransferCommand has none)
             r.done()
         return out
 
@@ -12718,12 +12768,12 @@ def tick_command(srv: Server):
     tree = a.commands["children"]["tick"]["children"]
     assert list(tree) == ["query", "rate", "step", "sprint", "unfreeze", "freeze"], list(tree)
     rate = tree["rate"]["children"]["rate"]
-    assert rate["properties"] == {"min": 1.0, "max": 10000.0} and rate["suggestions"] == "minecraft:ask_server", rate
+    assert rate["properties"] == {"min": 1.0, "max": 10000.0} and rate["suggestions"] == ("literal", ["20"]), rate
     assert list(tree["step"]["children"]) == ["stop", "time"] and tree["step"]["executable"]
     assert list(tree["sprint"]["children"]) == ["stop", "time"] and not tree["sprint"]["executable"]
-    for word in ("step", "sprint"):
+    for word, offered in (("step", ["1t", "1s"]), ("sprint", ["60s", "1d", "3d"])):     # (its client offers them by itself: SuggestLiteralString)
         time_node = tree[word]["children"]["time"]
-        assert time_node["properties"] == {"min": 1} and time_node["suggestions"] == "minecraft:ask_server", time_node
+        assert time_node["properties"] == {"min": 1} and time_node["suggestions"] == ("literal", offered), time_node
 
     def tick(line: str) -> list:
         """Run a /tick line as Alice: what she is told. Bob has been told the same of the ticks."""
@@ -12789,13 +12839,18 @@ def tick_command(srv: Server):
 
     # ---- sprint: the ticks asked for, one after the other without a wait - and one before them
     # at the usual pace, the tick that takes the game out of its freeze - then frozen as before.
-    # The server says how fast it was, to its log and to the operators.
+    # The server says how fast it was, to its log and to the operators - of one that somebody ends, who ended it.
     def sprint(line: str) -> tuple:
         """Run a /tick line that ends a sprint, now or soon: what Alice is told besides the
         server's report, and the report - which may come before her answer, or ticks after it."""
         def is_report(m) -> bool:
-            return m.get("translate") == "chat.type.admin" and m["with"][0] == "Server" and \
-                m["with"][1]["translate"] == "commands.tick.sprint.report"
+            return of_it(m).get("translate") == "commands.tick.sprint.report"
+
+        def of_it(m) -> dict:
+            if m.get("translate") != "chat.type.admin":     # (her own: CommandSourceStack.sendSuccess)
+                return m
+            assert m["with"][0] == "Server", m
+            return m["with"][1]
         said = run_command(a, "tick " + line)["said"]
         end = time.time() + 30
         while not any(is_report(m) for m in said):
@@ -12803,7 +12858,8 @@ def tick_command(srv: Server):
             said += a.recv_pending_chat()
         settle(a, b)
         assert (b.tick_rate, b.tick_frozen, b.tick_steps) == (a.tick_rate, a.tick_frozen, a.tick_steps), "Bob was told otherwise"
-        (done,) = [m["with"][1] for m in said if is_report(m)]
+        (done,) = [of_it(m) for m in said if is_report(m)]
+        assert any(m.get("translate") == "commands.tick.sprint.report" for m in said) == (line in ("sprint stop", "freeze")), said
         assert len(done["with"]) == 2 and re.fullmatch(r"\d+\.\d\d", done["with"][1]), done
         return [m for m in said if not is_report(m)], done
 
@@ -12871,7 +12927,7 @@ def time_of_day(srv: Server):
     assert list(tree) == ["set", "add", "pause", "resume", "rate", "query", "of"], list(tree)
     assert list(tree["set"]["children"]) == ["time", "timemarker"] and list(tree["query"]["children"]) == ["time", "timeline", "gametime"]
     assert tree["set"]["children"]["time"]["properties"] == {"min": 0}
-    assert tree["add"]["children"]["time"]["properties"] == {"min": -2147483648}
+    assert tree["add"]["children"]["time"]["properties"] == {}      # (TimeArgument.unboundedTime)
     assert tree["set"]["children"]["timemarker"]["suggestions"] == "minecraft:ask_server"
     assert tree["query"]["children"]["timeline"]["suggestions"] == "minecraft:ask_server"
     clock = tree["of"]["children"]["clock"]
@@ -13695,7 +13751,10 @@ def open_and_check_chest(c: Client, pos: tuple, seq: int) -> None:
     settle(c)
 
 
-PLAYER_VERSION = 22    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
+# What a player's file and a chunk's bytes begin with (server/save/player_data.hpp: kPlayerVersion; world/chunk_io.hpp): the version of the file, a byte - of a
+# player the dimension, of a chunk its flags -, and the data version of the numbers in it: of a player's most significant byte first, of a chunk's least.
+PLAYER_VERSION, CHUNK_VERSION = 23, 7
+PLAYER_DATA_VERSION, CHUNK_DATA_VERSION = (struct.pack(order + "H", mc.META["world_version"]) for order in "><")
 
 
 def player_file(name: str) -> str:
@@ -13793,7 +13852,7 @@ def a_player_comes_back(srv: Server):
     # ...and its effects: strength for ever, four hits in store for ten minutes.
     srv.console("effect give Bob minecraft:strength infinite 1")
     srv.console("effect give Bob minecraft:absorption 600")
-    srv.wait_log("Applied effect Absorption to Bob")
+    srv.typed()     # (what is said of it since 26.4 is how many effects, in the words for which: "Applied effect 1 to Bob")
     settle(a, b)
     assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 4.0)
     # ...and its experience: a hundred points are seven levels (7 + 9 + ... + 19 = 91) and nine of the twenty-one the
@@ -14104,12 +14163,16 @@ def mining_ticks(c: Client, pos: tuple, since: int = 0) -> int:
 
 
 def mine_for(c: Client, pos: tuple, ticks: int, limit: int = 2000) -> dict:
-    """Hold on until the server has counted `ticks` ticks of mining at `pos` since now. The block
-    changes that came meanwhile."""
-    since, changes = len(c.level_events), {}
+    """Hold on until the server has counted `ticks` ticks of mining at `pos` since now, or the block should be gone: past
+    that nothing is told of it (ServerPlayerGameMode.tick: a progress from nought to one). The block changes that came
+    meanwhile."""
+    since, changes, had, quiet = len(c.level_events), {}, 0, 0
     for _ in range(limit):
-        if mining_ticks(c, pos, since) >= ticks:
+        now = mining_ticks(c, pos, since)
+        quiet = quiet + 1 if now and now == had else 0
+        if now >= ticks or quiet == 3:
             return changes
+        had = now
         changes.update(collect(c, ticks=1))
     raise AssertionError(f"{mining_ticks(c, pos, since)} ticks of mining at {pos}, {ticks} were to come")
 
@@ -14640,7 +14703,7 @@ def a_bow_shoots(srv: Server):
         """One of it is given - into the first slot that is free, the fifth - and changes hands (the F key)."""
         said_one(a, f"give Bob {what}")
         b.send("set_carried_item", struct.pack(">h", 4))
-        b.send("player_action", varint(7) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # SWAP_ITEM_WITH_OFFHAND
+        b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # SWAP_ITEM_WITH_OFFHAND
         b.send("set_carried_item", struct.pack(">h", 0))
         settle(a, b)
 
@@ -14794,7 +14857,7 @@ def a_crossbow_is_loaded_and_shoots(srv: Server):
     run_command(a, "kill @e[type=arrow]")
 
     # ---- from the other hand, of a creative player: the arrow stays, and the one that was shot is nobody's but such a player's.
-    b.send("player_action", varint(7) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # SWAP_ITEM_WITH_OFFHAND
+    b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # SWAP_ITEM_WITH_OFFHAND
     run_command(a, "gamemode creative Bob")
     settle(a, b)
     load(1)
@@ -15620,14 +15683,16 @@ def a_firework_rocket_goes_up(srv: Server):
     # ---- a dispenser that looks up.
     x, y, z = int(bx), int(by), int(bz) + 4
     run_command(a, f'setblock {x} {y} {z} dispenser[facing=up]{{Items:[{{Slot:0b,id:"minecraft:firework_rocket",count:5}}]}}')
-    events = len(a.level_events)
+    events, sounds = len(a.level_events), len(a.sounds)
     run_command(a, f"setblock {x + 1} {y} {z} redstone_block")
     step_game(a, 4)
     (rocket,) = of_type(a, "kFireworkRocket").values()
     assert rocket.data[AT_ANGLE] == (BOOL, True) and rocket.data[STACK] == (ITEM, plain("kFireworkRocket")), rocket.data
     assert rocket.object_data == 0 and near(rocket.spawned[0], (x + 0.5, y + 1.00001, z + 0.5)), rocket.spawned
     assert abs(rocket.spawned[1][1] - 0.5) < 0.02, rocket.spawned
-    assert [e[0] for e in a.level_events[events:]] == [1004, 2000], a.level_events[events:]
+    assert [e[0] for e in a.level_events[events:]] == [2000], a.level_events[events:]
+    launch = sounded(a, "kEntityFireworkRocketShoot", sounds)      # (out of its face: at the upper side of the block)
+    assert launch == [(BLOCKS_SOURCE, (x + 0.5, y + 1.0, z + 0.5), 1.0, 1.2)], launch
     fast = _entity_tag(a, ONE, "Motion")
     step_game(a, 5)
     assert _entity_tag(a, ONE, "Motion") == fast, "one that was shot goes as fast as it was"
@@ -15680,7 +15745,7 @@ def what_a_firework_does_when_it_goes_off(srv: Server):
         run_command(a, "clear Bob")
         said_one(a, f"give Bob {rockets}")
         settle(a, b)
-        b.send("player_action", varint(7) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # SWAP_ITEM_WITH_OFFHAND
+        b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # SWAP_ITEM_WITH_OFFHAND
         settle(a, b)
         said_one(a, "give Bob crossbow")
         said_one(a, "give Bob arrow 5")
@@ -15846,13 +15911,13 @@ def a_rod_is_cast_and_drawn_in(srv: Server):
 
     # ---- a rod in the other hand is one too, and draws in what this one cast.
     press()
-    b.send("player_action", varint(7) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # SWAP_ITEM_WITH_OFFHAND
+    b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # SWAP_ITEM_WITH_OFFHAND
     settle(a, b)
     step_game(a, 2)
     assert hook() is not None
     press(hand=1)
     assert hook() is None and worn(45) == 2
-    b.send("player_action", varint(7) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+    b.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
     settle(a, b)
 
     # ---- gone by itself, with the next tick, and unheard: no rod in a hand,
@@ -17034,14 +17099,14 @@ def a_survivor_mines(srv: Server):
         return told
 
     # The ground beside it, by hand: 0.6 to break, an 18th a tick. Bob sees it crack from the
-    # first packet on, both are told of every tick, and when the client says "done" after
-    # twenty of them the block goes, drops its dirt, and the cracks with it.
+    # first packet on, both are told of every tick for as long as the block should hold - seventeen, for that of the first
+    # packet is not told -, and when the client says "done" the block goes, drops its dirt, and the cracks with it.
     pos = (10, -61, 8)
     dig(a, pos, next(seq))
     assert mine_for(a, pos, 20) == {}
     collect(b)
     assert b.crack_log[0] == (alice, pos, 0) and not a.crack_log, (b.crack_log[:2], a.crack_log)
-    assert mining_ticks(b, pos) >= 20 and all(data == 1 for kind, _, data, _ in b.level_events if kind in MINING_EVENTS)
+    assert mining_ticks(b, pos) == 17 and all(data == 1 for kind, _, data, _ in b.level_events if kind in MINING_EVENTS)
     stages = [stage for eid, at, stage in b.crack_log if at == pos]
     assert stages == sorted(stages) and stages[0] == 0 and stages[-1] >= 9, stages
     events = len(b.level_events)
@@ -17064,11 +17129,12 @@ def a_survivor_mines(srv: Server):
     assert ticks(6) == {} and mining_ticks(a, pos) == quiet, "a block that was given up is still being mined"
 
     # Called done in the tick it was begun: too early, and the client's block is not taken back
-    # by word - the server goes on counting by itself (with the tick it began at where the
-    # ticks spent are meant: vanilla's slip), and the block goes a tick later.
+    # by word - the server goes on counting by itself, and the block goes when its time is up.
+    # (How long that is: scenarios/server264.py.)
     dig(a, pos, next(seq))
     dig(a, pos, next(seq), STOP_DESTROY)
-    assert ticks() == {pos: air}
+    assert ticks(10) == {}
+    assert ticks(12) == {pos: air}
     assert items_at(a, pos) == [(I["kDirt"], 1)] and alice not in b.cracks
 
     # What takes no time goes with the first packet: a torch.
@@ -17527,6 +17593,13 @@ def thrown(c: Client, eid: int, since: int) -> list:
     return next([round(v, 4) for v in e[2]] for e in c.entity_log[since:] if e[0] == "set_entity_motion" and e[1] == eid)
 
 
+def a_tick_on(east: float, up: float, south: float, ground: float = 0.6) -> list:
+    """...and what a tick of its own leaves a mob of that, who stood as it was thrown (LivingEntity.travelInAir: the friction of what is under
+    it, and its weight): who is thrown ahead of the entities' ticks - by a packet, by a command - has had one by the time that anybody is told
+    (ServerLevel.tick: ChunkMap.sendEntityChanges, behind them). A player has not: its body goes on behind all levels (tickConnection)."""
+    return [round(east * ground * 0.91, 4), round((up - 0.08) * 0.98, 4), round(south * ground * 0.91, 4)]
+
+
 def strike(srv: Server, a: Client, b: Client, target: int, tired: bool = False) -> None:
     """Bob's left button on an entity: `attack`, then the punch - or, `tired`, a punch first, in the
     same loop: an arm that has not rested a tick. Then the ticks that tell of it."""
@@ -17621,7 +17694,7 @@ def a_player_hits(srv: Server):
     assert heard(a, mark[0]) == heard(b, mark[1]) == [S["kEntityPlayerAttackStrong"]], (a.sounds[mark[0]:], b.sounds[mark[1]:])
     assert S["kEntityPigHurt"] in [s[0] for s in a.sounds[mark[0]:]]
     # LivingEntity.knockback, away from where Bob stands: south, and up off the ground.
-    assert thrown(a, pig, mark[3]) == [0.0, 0.3608, 0.4], a.entity_log[mark[3]:]
+    assert thrown(a, pig, mark[3]) == a_tick_on(0.0, 0.3608, 0.4), a.entity_log[mark[3]:]
     assert not a.animations and not a.particles, "a point is no heart to show, and a fist has no stars"
 
     # ---- an arm that has not rested: a fifth of that, and it sounds weak
@@ -17689,7 +17762,7 @@ def a_player_hits(srv: Server):
     mark = (len(a.sounds), len(a.entity_log))
     strike(srv, a, b, pig)
     assert heard(a, mark[0]) == [S["kEntityPlayerAttackKnockback"], S["kEntityPlayerAttackStrong"]], a.sounds[mark[0]:]
-    assert thrown(a, pig, mark[1]) == [0.0, 0.4, 0.7], a.entity_log[mark[1]:]
+    assert thrown(a, pig, mark[1]) == a_tick_on(0.0, 0.4, 0.7), a.entity_log[mark[1]:]
     assert a.entities[idb].data[D_FLAGS] == (BYTE, 0), "Player.causeExtraKnockback: setSprinting(false)"
 
     # ---- an axe: nine, and two points of wear; a sword with one use left breaks
@@ -17790,7 +17863,7 @@ def an_enchanted_weapon(srv: Server):
     again(srv, a, b, 1)
     mark = len(a.entity_log)
     strike(srv, a, b, pig)
-    assert thrown(a, pig, mark) == [0.0, 0.4, 1.2], a.entity_log[mark:]
+    assert thrown(a, pig, mark) == a_tick_on(0.0, 0.4, 1.2), a.entity_log[mark:]
     # Sweeping edge III: who stands beside the victim takes 1 + 3/4 of the six.
     again(srv, a, b, 3)
     assert b.own_attributes[mc.ATTRIBUTE["kSweepingDamageRatio"]] == (0.0, [("minecraft:enchantment.sweeping_edge/mainhand", 0.75, 0)])
@@ -17994,10 +18067,8 @@ def a_mace_smashes(srv: Server):
     (other,) = (i for i in of_type(a, "kPig") if i != pig)
     mark = len(a.entity_log)
     smash(2.0, 0)
-    # "(3.5 - 2) * 0.7f" east for the pig two blocks east of it, with 0.7 upwards (of which its first tick
-    # in the air has taken some when Alice is told)...
-    east, up, south = thrown(a, other, mark)
-    assert east == round((3.5 - 2.0) * f32(0.7), 4) and 0.6 < up <= 0.7 and south == 0.0, a.entity_log[mark:]
+    # "(3.5 - 2) * 0.7f" east for the pig two blocks east of it, with 0.7 upwards, and the tick of gravity that who stands has...
+    assert thrown(a, other, mark) == a_tick_on((3.5 - 2.0) * f32(0.7), 0.7 - 0.0784, 0.0), a.entity_log[mark:]
     # ...and Alice, two and a half blocks from it, by a block's worth less: told at once, with the tick of gravity in it that
     # who stands has (0.7 - 0.0784).
     assert [round(v, 4) for v in a.own_velocity] == [-0.56, 0.6216, -0.42], a.own_velocity
@@ -18011,7 +18082,7 @@ def a_mace_smashes(srv: Server):
     smash(2.0, 2)
     (wind,) = b.explosions[blasts:]
     assert wind["radius"] == 3.5 and wind["sound"] == mc.SOUND["kEntityWindChargeWindBurst"] and not wind["block_particles"], wind
-    assert [round(v, 4) for v in wind["knockback"]] == [0.0, 1.2, 0.0], wind
+    assert wind["knockback"] == mc.read_lp_vec3(mc.Reader(mc.lp_vec3((0.0, 1.2, 0.0)))), wind      # (a vector as add_entity_motion tells it)
     assert b.health == 18.0 and a.health == 20.0
     # ---- MaceItem.canSmashAttack: "attacker.fallDistance > 1.5 && !attacker.isFallFlying()", and the wind's enchantment asks
     # that its dealer is not "flying", which gliding is too (EntityFlagsPredicate.isFlying). So the same blow of the same mace on
@@ -18042,7 +18113,7 @@ def a_spear(srv: Server):
     a, b, ida, idb, pig = fight_start(srv, "iron_spear", "iron_spear[enchantments={lunge:1}]")
     T, S = mc.DAMAGE_TYPE, mc.SOUND
     bob_at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
-    STAB, RELEASE = 8, 6        # ServerboundPlayerActionPacket.Action
+    STAB, RELEASE = 9, 6        # ServerboundPlayerActionPacket.Action
     down = 21.3                 # from Bob's eyes to the middle of a pig three blocks off
 
     def pig_health() -> float:
@@ -18143,7 +18214,7 @@ def a_spear_goes_past_what_nothing_hurts_yet(srv: Server):
     b.send("move_player_rot", struct.pack(">ffB", 0.0, 20.0, 1))
     settle(a, b, ticks=30)
     near = _mob(a, "kPig", f"summon pig {x} {y} {z + 2.6} {{NoAI:1b,invulnerable_time:60}}").id
-    stabs = varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)        # ServerboundPlayerActionPacket.Action.STAB
+    stabs = varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)        # ServerboundPlayerActionPacket.Action.STAB
     b.send("player_action", stabs)
     settle(a, b, ticks=4)
     assert [event[0] for event in a.damage_events] == [far], a.damage_events
@@ -18449,11 +18520,11 @@ def a_blast_throws_a_player_in_peace_and_does_not_hurt_it(srv: Server):
                 mc.SOUND["kEntityPlayerHurt"] in [s[0] for s in a.sounds[heard:]])
         assert told == (([mc.DAMAGE_TYPE["minecraft:explosion"]], True, True) if takes else ([], False, False)), (difficulty, told)
         if takes:
-            # Whom it hurt is told a velocity as of any hit, a tick later, and that is what his client goes by from then on: the
-            # push has to be in it (Entity.pushFromExplosion). His body here has had a tick of the floor's friction since
-            # (obsidian 0.6 x 0.91); up it was no more than a stander's gravity takes back.
-            assert abs(b.own_velocity[0] - blast["knockback"][0] * 0.6 * 0.91) < 2e-4 and abs(b.own_velocity[2]) < 2e-4 and \
-                0 < blast["knockback"][1] < 0.0784 and round(b.own_velocity[1], 4) == -0.0784, (b.own_velocity, blast)
+            # Whom it hurt is told a velocity as of any hit, in the same tick, and that is what his client goes by from then on: the
+            # push has to be in it (Entity.pushFromExplosion), whole, and the tick of gravity that who stands has.
+            push = blast["knockback"]
+            assert abs(b.own_velocity[0] - push[0]) < 2e-4 and abs(b.own_velocity[2]) < 2e-4 and push[1] > 0 and \
+                abs(b.own_velocity[1] - (push[1] - 0.0784)) < 2e-4, (b.own_velocity, blast)
     assert pushes[0] and pushes[0][0] < -0.2 and pushes == [pushes[0]] * 4, pushes
 
 
@@ -19215,12 +19286,12 @@ def a_player_eats(srv: Server):
     settle(a, b)
     assert (b.food, b.saturation) == (20, 2.4000000953674316), (b.food, b.saturation)
     assert b.slots[HOTBAR] == plain("kApple", 2) and using() == 0
-    # The others hear it munch - seven times: six on the way and the last bite - and everyone the bite
-    # that FoodProperties plays, and the burp; the eater hears those two alone from the server.
+    # The others hear it munch - seven times: six on the way and the last bite -, the bite that FoodProperties plays, and the burp,
+    # all of it as a player's; the eater hears nothing of it from the server (Player.playSound: "except this").
     munching = [x for x in a.sounds[heard_a:] if x[0] == EAT]
-    assert len(munching) == 8 and [x[1] for x in munching].count(7) == 7 and munching[-1][1] == 6, munching
-    assert [x[0] for x in a.sounds[heard_a:]][-1] == BURP
-    assert [(x[0], x[1]) for x in b.sounds[heard_b:]] == [(EAT, 6), (BURP, 7)], b.sounds[heard_b:]
+    assert len(munching) == 8 and all(x[1] == 7 for x in munching), munching
+    assert [x[:2] for x in a.sounds[heard_a:]][-1] == (BURP, 7), a.sounds[heard_a:]
+    assert not [x for x in b.sounds[heard_b:] if x[0] in (EAT, BURP)], b.sounds[heard_b:]
     assert ("entity_event", 9) not in log_of(a, idb), "entity event 9 is the eater's own"
     # ---- what can always be eaten is; and what is left of a stew is a bowl, where the stew was
     b.send("set_carried_item", struct.pack(">h", 1))
@@ -19239,7 +19310,7 @@ def a_player_eats(srv: Server):
     settle(a, b, ticks=40)
     assert using() == 0 and finished() == 2 and server_menu(b)[HOTBAR + 2] == plain("kGoldenApple", 2)
     b.send("set_carried_item", struct.pack(">h", 2))
-    RELEASE, THROW, SWAP = varint(6), varint(5), varint(7)       # RELEASE_USE_ITEM, DROP_ITEM, SWAP_ITEM_WITH_OFFHAND
+    RELEASE, THROW, SWAP = varint(6), varint(5), varint(8)       # RELEASE_USE_ITEM, DROP_ITEM, SWAP_ITEM_WITH_OFFHAND
     for stop, eaten in ((RELEASE, 2), (THROW, 3), (THROW, 3), (SWAP, 3)):
         if server_menu(b)[HOTBAR + 2] is None:
             said_one(a, "give Bob golden_apple")
@@ -20996,10 +21067,11 @@ def numbers_in_a_tag(srv: Server):
     def told(tag: str, *paths: str) -> list:
         return [_entity_tag(a, f"@e[tag={tag},limit=1]", path) for path in paths]
 
-    # ---- getBooleanOr: of -0.5 the byte is that of -1, of a half that of 0 - and that of 256 is 0 as well; that of the least int, too.
+    # ---- getBooleanOr: of -0.5 the byte is that of -1, of a half that of 0 - and that of 256 is 0 as well. A fraction is the nearest that
+    # a byte holds (DoubleTag.byteValue: "SignedBytes.saturatedCast((long) Math.floor(value))"): not nought, of the furthest.
     HORNS = ("HasLeftHorn", "HasRightHorn", "IsScreamingGoat")
     for tag, given, want in (("half", ("-0.5d", "0.5d", "256"), ["1b", "0b", "0b"]),
-                             ("far", ("-1e300d", "1e300d", "4294967297L"), ["0b", "1b", "1b"])):
+                             ("far", ("-1e300d", "1e300d", "4294967297L"), ["1b", "1b", "1b"])):
         run_command(a, "summon goat %r %r %r {NoAI:1b,Tags:[%s],%s}" % (
             x + 4, y, z, tag, ",".join(f"{key}:{value}" for key, value in zip(HORNS, given))))
         assert told(tag, *HORNS) == want, (tag, told(tag, *HORNS))
@@ -21151,8 +21223,7 @@ def an_items_shorts_are_kept():
 @test()
 def a_blocks_counters_are_any_int(srv: Server):
     """What counts in a block entity is an int, a tag may say any, and Java's go on from the other end where C++'s are undefined.
-    Java's cast of a fraction stops at an int's ends, and Mth.clamp - "Math.min(Math.max(value, min), max)" - gives the upper end
-    where that is the lesser. The numbers are the jar's ticks, worked out by hand."""
+    Java's cast of a fraction stops at an int's ends, and what cools has no end under nought (Math.max(0, total): 26.4). The numbers are the jar's ticks, worked out by hand."""
     a = wet_start(srv)
     y = -60
     lit = "lit_time_remaining:1000,lit_total_time:1000"
@@ -21175,17 +21246,17 @@ def a_blocks_counters_are_any_int(srv: Server):
         # ...done, and the next takes "(int) Math.ceil((float) 200 / speedMultiplier)";
         ((8, y, 12), "furnace{%s,speed_multiplier:1e-30f,cooking_time_spent:199,cooking_total_time:200,%s}" % (lit, stones),
          {"cooking_time_spent": "0", "cooking_total_time": "2147483647", "Items[{Slot:2b}].id": '"minecraft:stone"'}),
-        # ...and with nothing in it "Mth.clamp(cookingTimer - 2, 0, cookingTotalTime)".
-        ((10, y, 12), "furnace{cooking_time_spent:10,cooking_total_time:-5}", {"cooking_time_spent": "-5"}),
+        # ...and with nothing in it "Math.clamp(cookingTimer - 2, 0, Math.max(0, cookingTotalTime))".
+        ((10, y, 12), "furnace{cooking_time_spent:10,cooking_total_time:-5}", {"cooking_time_spent": "0"}),
         # BrewingStandBlockEntity.serverTick: "(int) Math.ceil(400.0f / speedMultiplier)"
         ((12, y, 12), 'brewing_stand{Fuel:1,speed_multiplier:1e-30f,Items:[%s,{Slot:3b,id:"minecraft:nether_wart",count:1}]}' % bottle,
          {"BrewTime": "2147483647", "total_brew_time": "2147483647", "Fuel": "0"}),
         # CampfireBlockEntity.cookTick: "cookingProgress[slot]++", of one that goes on and of one that is done at once;
         ((4, y, 15), "campfire{%s,CookingTimes:[I;2147483647,5,0,0],CookingTotalTimes:[I;600,-2147483648,0,0]}" % beef(0, 1),
          {"CookingTimes": "[I; -2147483648, 6, 0, 0]", "Items[0].Slot": "0b"}),
-        # ...cooldownTick, of one that is out: the furnace's clamp.
+        # ...cooldownTick, of one that is out: as the furnace's.
         ((6, y, 15), "campfire[lit=false]{%s,CookingTimes:[I;10,0,0,0],CookingTotalTimes:[I;-5,0,0,0]}" % beef(0),
-         {"CookingTimes": "[I; -5, 0, 0, 0]"}),
+         {"CookingTimes": "[I; 0, 0, 0, 0]"}),
         # CrafterBlockEntity.serverTick: "int craftingTicksRemaining = entity.craftingTicksRemaining - 1; if (craftingTicksRemaining < 0)
         # return" - of the least int, of one that is below nought and stays, of one that is more than a byte;
         ((16, y, 12), "crafter{crafting_ticks_remaining:-2147483648}", {"crafting_ticks_remaining": "2147483647"}),
@@ -21827,7 +21898,12 @@ def a_treasure_map_leads_to_the_treasure():
         c.send("set_carried_item", struct.pack(">h", 0))
         collect(c, ticks=3)
         held = bytes(m["colors"])
-        # A second chest of the kind: the same treasure (these maps pass over none), on a map of its own.
+        # A second chest of the kind: the same treasure (these maps pass over none), on a map of its own. A chunk that is here says
+        # itself what it is of (Level.getBiome): the one she stands in has been made an ocean, at the height the sea has.
+        cx, cz = x >> 4, z >> 4
+        c.ignore = c.ignore | {"chunks_biomes"}
+        srv.console(f"fillbiome {cx * 16} 63 {cz * 16} {cx * 16 + 15} 63 {cz * 16 + 15} minecraft:ocean")
+        srv.typed()
         other = (x, y + 2, z - 1)
         srv.console('setblock %d %d %d chest{LootTable:"minecraft:chests/shipwreck_map",LootTableSeed:6L}' % other)
         srv.typed()
@@ -21839,7 +21915,12 @@ def a_treasure_map_leads_to_the_treasure():
                 break
         again = [s for s in c.window["slots"][:27] if s and s[0] == I["kBuriedTreasureMap"]]
         assert len(again) == 1 and again[0][2]["kMapId"] == 1 and again[0][2]["kMapDecorations"] == components["kMapDecorations"], again
+        menu_click(c, c.window["slots"].index(again[0]), 0, QUICK_MOVE)
+        collect(c, ticks=2)
         close_window(c)
+        collect(c, ticks=12)
+        other_way = [((i % 128 - 64) * 2 - 192, (i // 128 - 64) * 2 + 64) for i, (one, two) in enumerate(zip(before, c.maps[1]["colors"])) if one != two]
+        assert other_way and all(cx * 16 - 2 <= px <= cx * 16 + 17 and cz * 16 - 2 <= pz <= cz * 16 + 17 for px, pz in other_way), other_way
 
         # The server stops and starts: the world knows how many maps it has, and the map shows what it showed.
         assert srv.stop() == 0, srv.read_log()
@@ -21901,8 +21982,7 @@ def the_world_is_kept():
         srv = Server(EXE, world=world, level_seed="Glacier")
         a = srv.client()
         ja = join(a, "Alice", view=3)
-        # The world's seed is the one it was made with (WorldOptions.parseSeed: a word is its hashCode).
-        assert text_seed("Glacier") == 1772835215 and ja["login"]["seed"] == hashed_seed(1772835215), ja["login"]
+        assert ja["login"]["is_flat"] is True, ja["login"]
         a.send("player_loaded")
         settle(a)
         made = build_something(a)
@@ -22030,7 +22110,10 @@ def the_world_is_kept():
         assert "a new flat world" not in srv.read_log()
         c = srv.client()
         jc = join(c, "Carol", view=3)
-        assert jc["login"]["seed"] == hashed_seed(1772835215), jc["login"]
+        # The world's seed is the one it was made with (WorldOptions.parseSeed: a word is its hashCode). No client is told of it since 26.4.
+        assert text_seed("Glacier") == 1772835215
+        srv.console("seed")
+        srv.wait_log("1772835215")
         assert jc["spawn"] == ("minecraft:overworld", (8, -60, 8), 90.0, -20.0) and jc["teleport"]["rot"] == (90.0, -20.0), jc
         c.send("player_loaded")
         settle(c, ticks=6)
@@ -22302,7 +22385,7 @@ def anvil_chunk(cx: int, cz: int, blocks: dict | None = None, block_entities: li
             if light and y in light.get(kind, {}):
                 section[name] = mc.ByteArray(light[kind][y])
         sections.append(section)
-    chunk = {"DataVersion": mc.META["world_version"], "xPos": cx, "yPos": bottom, "zPos": cz, "Status": status,
+    chunk = {"DataVersion": mc.META["world_version"], "xPos": cx, "yPos": bottom, "zPos": cz, "status": status,
              "LastUpdate": mc.Long(1234), "InhabitedTime": mc.Long(77), "sections": sections,
              "block_entities": block_entities or [], "structures": {"References": {}, "starts": {}}, "Heightmaps": {}}
     if light:
@@ -22400,7 +22483,7 @@ def anvil_world(path: str, extra: dict | None = None, fluid_ticks: list | None =
          "cooking_time_spent": mc.Short(10), "cooking_total_time": mc.Short(100), "lit_time_remaining": mc.Short(700),
          "lit_total_time": mc.Short(800), "speed_multiplier": mc.Float(2.0)},
     ]
-    two_biomes = {-4: anvil_container(["minecraft:desert", "minecraft:jungle"], [(i >> 2) & 1 for i in range(64)], 1)}
+    two_biomes = {-4: anvil_container(["minecraft:desert", "minecraft:jungle"], [(i >> 4) & 1 for i in range(4096)], 1)}
     # A chunk that says its light is right: it is believed. (No server would compute this light.)
     odd_light = {"sky": {-4: bytes([0x00] * 512 + [0xFF] * 1536), -3: bytes([0xFF] * 2048)}, "block": {-4: bytes([0x55] * 2048)}}
     region = {(x, z): anvil_chunk(x, z) for x in range(3) for z in range(3)}
@@ -22524,11 +22607,13 @@ def a_vanilla_world_is_imported():
         j = join(c, "Alice", view=3)
         c.send("player_loaded")
         settle(c)
-        # The world's own spawn - and the way one faces there - and its own generator: flat, sandstone, desert - and its own seed.
+        # The world's own spawn - and the way one faces there - and its own generator: flat, sandstone, desert - and its own seed, which
+        # no client is told of since 26.4.
         assert j["teleport"]["pos"] == (4.5, -60.0, 4.5) and j["teleport"]["rot"] == (135.0, 5.0), j["teleport"]
         assert j["spawn"] == ("minecraft:overworld", (4, -60, 4), 135.0, 5.0), j["spawn"]
         assert j["login"]["is_flat"] is True
-        assert j["login"]["seed"] == hashed_seed(42), j["login"]["seed"]
+        srv.console("seed")
+        srv.wait_log("Seed: [42]")
         # ...and its own time: the level's ticks go on from where they were, the end's clock with
         # them, and the overworld's - which was stopped - stands.
         now, clocks = c.time_log[0]
@@ -22550,10 +22635,10 @@ def a_vanilla_world_is_imported():
                                                               mc.BLOCK["kGlowstone"]), (at(1, 1), at(3, 1), at(5, 1))
         assert at(7, 1) == mc.BLOCK["kOakSign"] and at(9, 1) == mc.BLOCK["kOakStairs"]
         assert mc.chunk_block(c.chunks[(-1, -1)], 15, -60, 15) == mc.BLOCK["kGlass"]
-        # Two biomes in the lowest section, cell by cell; the palette in the file's order.
+        # Two biomes in the lowest section, block by block; the palette in the blocks' order.
         biomes = ch["sections"][0]["biomes"]
         assert biomes["bits"] == 1 and biomes["palette"] == [desert, jungle], biomes
-        assert [mc.paletted_get(biomes, i) for i in range(64)] == [(desert, jungle)[(i >> 2) & 1] for i in range(64)]
+        assert [mc.paletted_get(biomes, i) for i in range(4096)] == [(desert, jungle)[(i >> 4) & 1] for i in range(4096)]
         # Every block entity is listed - a client draws a chest only if it is told of one.
         kinds = {pos: kind for pos, kind, tag in ch["block_entities"]}
         assert kinds == {(1, -60, 1): mc.BLOCK_ENTITY["kChest"], (3, -60, 1): mc.BLOCK_ENTITY["kChest"],
@@ -24554,14 +24639,13 @@ def a_command_answers_once_for_two_dimensions(srv: Server):
     pass_ticks((b,), lambda _: b.slots[36] is None)
 
     # ---- /effect
-    speed = tr("effect.minecraft.speed")
-    only("effect give @a speed", [tr("commands.effect.give.success.multiple", speed, 2, 30)])
+    only("effect give @a speed", [tr("commands.effect.give.success.multiple", 2, 2)])
     pass_ticks((a, b), lambda _: mc.EFFECT["kSpeed"] in a.effects.get(a.entity_id, {}) and
                mc.EFFECT["kSpeed"] in b.effects.get(b.entity_id, {}))
-    only("effect clear @a speed", [tr("commands.effect.clear.specific.success.multiple", speed, 2)])
+    only("effect clear @a speed", [tr("commands.effect.clear.specific.success.multiple", 2, 2)])
     pass_ticks((a, b), lambda _: not a.effects.get(a.entity_id) and not b.effects.get(b.entity_id))
     only("effect clear @a", [failure(tr("commands.effect.clear.everything.failed"))])
-    only("effect give Bob glowing", [tr("commands.effect.give.success.single", tr("effect.minecraft.glowing"), bob, 30)])
+    only("effect give Bob glowing", [tr("commands.effect.give.success.single", 1, bob)])
     pass_ticks((b,), lambda _: mc.EFFECT["kGlowing"] in b.effects.get(b.entity_id, {}))
 
     # ---- /experience
@@ -27254,7 +27338,7 @@ def a_spear_touches_an_end_crystal(srv: Server):
     run_command(a, "summon end_crystal 11.5 -60 8.5", ticks=4)
     collect(a, ticks=30)                                            # (the arm rests all that a spear asks)
     before = len(a.explosions)
-    a.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
+    a.send("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
     collect(a, ticks=4)
     assert [e["center"] for e in a.explosions[before:]] == [(11.5, -60.0, 8.5)] and not crystals(a), a.explosions[before:]
 
@@ -27804,12 +27888,12 @@ def four_crystals_call_the_dragon_back():
         let(a, lambda: not podium_is(a, foot, lit=False), ticks=20)
         blasts = len(a.explosions)
         let(a, lambda: of_type(a, "kEnderDragon"), ticks=3000)
-        # It is turned anywhere, but for its head: that looks where whatever is made and lives does, to the south and a little west
-        # (LivingEntity's constructor, which snapTo does not mend), or as near to it as its body lets it (75 degrees).
+        # It is turned anywhere, and so is its head by itself (LivingEntity's constructor: "random.nextFloat() * 360.0f", which snapTo
+        # does not mend) - as far as its body lets it (75 degrees).
         ((_, dragon),) = of_type(a, "kEnderDragon").items()
         head = dragon.head * 360 / 256
         behind = abs((head - dragon.yaw + 180) % 360 - 180)
-        assert -2 <= head <= 8 or 71 <= behind <= 79, (head, dragon.yaw)
+        assert behind <= 79, (head, dragon.yaw)
         let(a, lambda: a.bars, ticks=40)
         settle(a)
         ends = [e for e in a.explosions[blasts:] if e["radius"] == 6.0]
@@ -28394,8 +28478,10 @@ def a_dead_dragon_leaves_an_egg_and_opens_the_way_home():
         to_the_end(srv, a)
         let(a, lambda: of_type(a, "kEnderDragon"))
         assert len(of_type(a, "kEnderDragon")) == 1 and len(a.bars) == 1, a.bars
-        column = [y for y in range(50, 90) if a.block_at((0, y, 0)) == mc.BLOCK["kBedrock"]]
-        foot = column[1]
+        # (She is told of in the tick she comes in, and the way home, which is built in the same, with the blocks of the next.)
+        column = lambda: [y for y in range(50, 90) if a.block_at((0, y, 0)) == mc.BLOCK["kBedrock"]]
+        let(a, lambda: len(column()) > 1)
+        foot = column()[1]
         x, _, z = gateway = gateways_of(END["level_seed"])[0]
         run_command(a, f"tp @s {x * 0.7} 90 {z * 0.7}")             # (within sixty-four blocks of it)
         a.send("chat_command", mc.mc_str("kill @e[type=ender_dragon]"))
@@ -30235,6 +30321,7 @@ def who_builds_past_the_world_is_told_how_far_one_may(srv: Server):
     put((stack[0], high - 1, stack[2]), "stone")
     put(stack, "scaffolding")
     for item, count, builds in (("kStick", 1, False), ("kBucket", 1, False), ("kWaterBucket", 1, True), ("kPowderSnowBucket", 1, True),
+                                ("kFlintAndSteel", 1, True), ("kFireCharge", 1, True),      # (what lights a fire, since 26.4)
                                 ("kStone", 64, True)):
         hold(0, item, count)
         said, got = click_on(top)
@@ -30433,7 +30520,9 @@ def fire_is_lit_and_put_out(srv: Server):
     assert said_one(a, "gamerule minecraft:fire_spread_radius_around_player 0") == tr(
         "commands.gamerule.set", "fire_spread_radius_around_player", "0")
     hold(0, "kFlintAndSteel", 1)
+    a.sounds.clear()
     assert hit((8, -61, 11)).get((8, -60, 11)) == fire
+    assert [s[:2] for s in a.sounds] == [(S["kItemFlintandsteelUse"], PLAYERS_SOURCE)], a.sounds     # (FlintAndSteelItem.playSound: to all)
     put((10, -61, 11), "soul_sand")
     assert hit((10, -61, 11)).get((10, -60, 11)) == B["kSoulFire"]
     # Beside what burns, with nothing under it: a side towards that (east here).
@@ -30456,11 +30545,11 @@ def fire_is_lit_and_put_out(srv: Server):
     assert put((13, -59, 11), "air").get((12, -59, 11)) == AIR
     assert put((6, -61, 11), "air").get((6, -60, 11)) == AIR
     assert put((10, -61, 11), "stone").get((10, -60, 11)) == AIR
-    # A punch puts it out: heard (level event 1009), by the one who did it too - and not seen to break (no 2001).
+    # A punch puts it out: it breaks as any block does (level event 2001, whose sound is the one of a fire that goes out), which its client knows already.
     a.level_events.clear()
     dig(a, (8, -60, 11), 900)
     assert collect(a).get((8, -60, 11)) == AIR
-    assert [(e[0], e[1]) for e in a.level_events] == [(1009, (8, -60, 11))], a.level_events
+    assert a.level_events == [], a.level_events
     # A command sets one, and soul fire: neither has an item.
     assert put((8, -60, 11), "fire").get((8, -60, 11)) == fire
     assert put((10, -60, 13), "soul_fire").get((10, -60, 13), AIR) == AIR, "soul fire on stone goes at once"
@@ -30518,7 +30607,7 @@ def what_is_thrown_across_the_world_is_no_search(srv: Server):
     assert mc.SOUND["kEntitySnowballThrow"] in [s[0] for s in a.sounds[mark:]], a.sounds[mark:]
     hold(a, 1)
     collect(a, ticks=30)     # (an arm that has rested all a spear asks)
-    a.send_together(*step, ("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)))   # STAB
+    a.send_together(*step, ("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)))   # STAB
     until(a, lambda _: golem in a.entities and D_HEALTH in a.entities[golem].data)     # (told of one that is not whole)
     assert 0 < a.entities[golem].data[D_HEALTH][1] < 100.0, a.entities[golem].data
 
@@ -30686,25 +30775,26 @@ def what_is_in_a_fire_burns(srv: Server):
 
 @test()
 def a_dispenser_lights_a_fire(srv: Server):
-    """FlintAndSteelDispenseItemBehavior: a fire in the block before the dispenser, and the flint and steel worn
-    by one - and by one more where there was nothing to light: that is no failure either (a vanilla server says
-    so: block_probe.py, section fire)."""
+    """IgniteDispenseBehavior: a fire in the block before the dispenser, heard as flint and steel is, and that worn by one. Where
+    there was nothing to light it clicks, and is worn no more."""
     a = wet_start(srv)
     at, front = (8, -60, 14), (9, -60, 14)
     setblock(a, at, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:1}]}')
     setblock(a, (8, -59, 14), "redstone_block")
     a.level_events.clear()
+    mark = len(a.sounds)
     assert step_game(a, 5).get(front) == mc.BLOCK["kFire"]
-    assert [e[0] for e in a.level_events] == [1000, 2000], a.level_events
+    assert [e[0] for e in a.level_events] == [2000], a.level_events
+    assert [s[:2] for s in sounded(a, "kItemFlintandsteelUse", mark)] == [(BLOCKS_SOURCE, (9.5, -59.5, 14.5))], a.sounds[mark:]
     assert "minecraft:damage" in tag_of(a, at, "Items[0].components") and "1" in tag_of(a, at, "Items[0].components")
-    # Again, with the fire there: nothing to light - and it is worn once more.
+    # Again, with the fire there: nothing to light.
     setblock(a, (8, -59, 14), "air")
     step_game(a, 2)
     setblock(a, (8, -59, 14), "redstone_block")
     a.level_events.clear()
     assert step_game(a, 5) == {}
-    assert [e[0] for e in a.level_events] == [1000, 2000], a.level_events
-    assert "2" in tag_of(a, at, "Items[0].components")
+    assert [e[0] for e in a.level_events] == [1001, 2000], a.level_events
+    assert "1" in tag_of(a, at, "Items[0].components")
 
 
 def go_to(a: Client, x: int, z: int) -> None:
@@ -31968,7 +32058,7 @@ def jukebox(srv: Server):
     a, put, hit, hold = block_start(srv)
     B = mc.BLOCK
     box, lamp = (8, -60, 11), (9, -60, 11)
-    silent = B["kJukebox"]              # has_record false; with a disc: - 1
+    silent = B["kJukebox"]              # has_record false, playlist_mode false; with a disc: - 2
     assert put(box, "jukebox").get(box) == silent
     put(lamp, "redstone_lamp")
     put((8, -60, 13), "redstone_wire")
@@ -31977,7 +32067,7 @@ def jukebox(srv: Server):
     settle(a)
     mark = len(a.level_events)
     got = hit(box)
-    assert got.get(box) == silent - 1 and got.get(lamp) == B["kRedstoneLamp"] - 1, got
+    assert got.get(box) == silent - 2 and got.get(lamp) == B["kRedstoneLamp"] - 1, got
     # (The song's id in minecraft:jukebox_song, whose entries a client is sent sorted: "11", "13", ...)
     assert [e[:3] for e in a.level_events[mark:]] == [(1010, box, 1)], a.level_events[mark:]
     if got.get((8, -60, 13)) != line(1, "z"):       # the comparator output of "13"
@@ -33472,7 +33562,7 @@ def with_kept_entities(*tags: dict):
 
     def change(raw: bytes) -> bytes:
         # (Behind the third: scheduled ticks, those of fluids, marks, who is to be made. Nothing of any, in a chunk nobody touched.)
-        assert raw[0] == 5 and raw[-28:] == bytes(28), (raw[0], raw[-28:])
+        assert raw[0] == CHUNK_VERSION and raw[-28:] == bytes(28), (raw[0], raw[-28:])
         return raw[:-20] + struct.pack("<I", len(kept)) + kept + bytes(16)
     return change
 
@@ -33675,9 +33765,11 @@ def an_armor_stand_is_put_up_dressed_and_undressed(srv: Server):
     run_command(a, "kill @e[type=armor_stand]")
 
     setblock(a, (12, y, 12), 'dispenser[facing=west]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]}')
+    mark = len(b.sounds)
     setblock(a, (12, y + 1, 12), "redstone_block")
     step_game(a, 5)
     beat(b)
+    assert sounded(b, "kEntityArmorStandPlace", mark) == [(BLOCKS_SOURCE, (11.5, float(y), 12.5), 0.75, 0.8)], b.sounds[mark:]
     e = hung(b, "kArmorStand")
     assert e.pos == (11.5, y, 12.5) and e.yaw % 360 == 90.0, (e.pos, e.yaw)
     got = run_command(a, f"data get block 12 {y} 12 Items[0].count")["said"]
@@ -33972,6 +34064,19 @@ def tag_of(c: Client, pos: tuple, path: str) -> str:
     return str(run_command(c, f"data get block {pos[0]} {pos[1]} {pos[2]} {path}")["said"])
 
 
+# LevelEvent.SOUND_DISPENSER_DISPENSE, _FAIL, and the smoke to the east. What a behaviour did is seen and then heard, and so is what one
+# would not have tried again (DispenseBehavior.dispense: playAnimation, playSuccessSound, playFailureSound); where none did anything it is
+# the other way round (playDefaultFailureSound, playDefaultAnimation). What is shot, lit and filled is heard as a sound, not as an event.
+DISPENSED, CLICKED, SMOKE = (1000, 0), (1001, 0), (2000, 5)
+DID, STOPPED, FAILED = [SMOKE, DISPENSED], [SMOKE, CLICKED], [CLICKED, SMOKE]
+BLOCKS_SOURCE, NEUTRAL_SOURCE, PLAYERS_SOURCE = 4, 6, 7        # SoundSource
+
+
+def sounded(a: Client, sound: str, mark: int) -> list:
+    """(source, where, volume, pitch) of every such sound since there were `mark` of them."""
+    return [(s[1], s[2], round(s[3], 3), round(s[4], 3)) for s in a.sounds[mark:] if s[0] == mc.SOUND[sound]]
+
+
 @test()
 def hoppers_droppers_and_dispensers(srv: Server):
     """A hopper takes one item every eighth tick out of the container over it and gives it to the one
@@ -34071,7 +34176,7 @@ def a_composter_is_filled_and_emptied_by_hoppers(srv: Server):
 
 @test()
 def a_dispenser_shoots_and_blocks_answer(srv: Server):
-    """ProjectileDispenseBehavior: a dispenser shoots the arrows, snowballs and eggs it holds - out of its face, a
+    """ShootProjectileDispenseBehavior: a dispenser shoots the arrows, snowballs and eggs it holds - out of its face, a
     block and a tenth a tick, nobody's, heard as a launch - and drops a pearl. BlockState.onProjectileHit: a target
     gives a signal by how near its middle it is hit, what burns sets off TNT and lights a candle, what breaks blocks
     breaks a chorus flower and a decorated pot - but no mob's does, and nobody's where the default mode is adventure -,
@@ -34090,35 +34195,42 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     # ---- the dispenser
     gun, trigger = (16, y, 12), (16, y, 13)
 
+    heard: list = []
+
     def fire(item: str) -> list:
         """A dispenser with one of it, set off: the level events at it."""
         setblock(a, trigger, "air")
         setblock(a, gun, "air")
         setblock(a, gun, f'dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1}}]}}')
-        events = len(a.level_events)
+        events, heard[:] = len(a.level_events), [len(a.sounds)]
         setblock(a, trigger, "redstone_block")
         step_game(a, 4)
         settle(a)
         assert "Items[0]" not in tag_of(a, gun, "Items") and "minecraft:" not in tag_of(a, gun, "Items"), tag_of(a, gun, "Items")
         return [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun]
 
-    assert fire("arrow") == [(1002, 0), (2000, 5)]            # SOUND_DISPENSER_PROJECTILE_LAUNCH, smoke to the east
+    # Smoke to the east, and a sound of its own (DEFAULT_SOUND) at the middle of its face.
+    assert fire("arrow") == [SMOKE]
+    launch = sounded(a, "kBlockDispenserLaunch", heard[0])
+    assert launch == [(BLOCKS_SOURCE, (17.0, y + 0.5, 12.5), 1.0, 1.2)], launch
     (arrow,) = of_type(a, "kArrow")
     e = a.entities[arrow]
-    # Made at the middle of the block, seven tenths along the face and a tenth up, shot at 1.1 a tick - give or
+    # Made at the middle of the block, seven tenths along the face (0.7f) and a tenth up, shot at 1.1 a tick - give or
     # take what is drawn, six times a thrower's.
     assert e.object_data == 0 and 0.95 < e.spawned[1][0] < 1.25 and abs(e.spawned[1][2]) < 0.12, (e.object_data, e.spawned)
-    assert all(abs(got - want) < 1e-9 for got, want in zip(e.spawned[0], (17.2, y + 0.6, 12.5))), e.spawned
+    assert all(abs(got - want) < 1e-9 for got, want in zip(e.spawned[0], (16.5 + f32(0.7), y + 0.6, 12.5))), e.spawned
     assert number("data get entity @e[type=arrow,limit=1] pickup") == "1"          # anybody may pick it up
     clear()
-    assert fire("spectral_arrow") == [(1002, 0), (2000, 5)] and len(of_type(a, "kSpectralArrow")) == 1
+    assert fire("spectral_arrow") == [SMOKE] and len(of_type(a, "kSpectralArrow")) == 1
     clear()
-    assert fire("snowball") == [(1002, 0), (2000, 5)] and len(of_type(a, "kSnowball")) == 1
+    assert fire("snowball") == [SMOKE] and len(of_type(a, "kSnowball")) == 1
     clear()
-    assert fire("blue_egg") == [(1002, 0), (2000, 5)] and len(of_type(a, "kEgg")) == 1
+    assert fire("blue_egg") == [SMOKE] and len(of_type(a, "kEgg")) == 1
     clear()
-    # A wind charge leaves a whole block from the middle, a block a tick fast, and is heard as itself (LevelEvent 1051).
-    assert fire("wind_charge") == [(1051, 0), (2000, 5)]
+    # A wind charge leaves a whole block from the middle, a block a tick fast, and is heard as itself.
+    assert fire("wind_charge") == [SMOKE] and not sounded(a, "kBlockDispenserLaunch", heard[0])
+    ((source, _, volume, pitch),) = sounded(a, "kEntityWindChargeThrow", heard[0])
+    assert (source, volume) == (BLOCKS_SOURCE, 0.5) and 0.333 <= pitch <= 0.5, (source, volume, pitch)
     (charge,) = of_type(a, "kWindCharge").values()
     assert charge.object_data == 0 and charge.spawned[0] == (17.5, y + 0.5, 12.5), (charge.object_data, charge.spawned)
     assert all(abs(got - want) < 0.0172275 * 6.6666665 + 1e-3 for got, want in zip(charge.spawned[1], (1.0, 0.0, 0.0))), charge.spawned
@@ -34127,7 +34239,7 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     # face that looks at the dispenser.
     setblock(a, (17, y, 12), "stone")
     booms = len(a.explosions)
-    assert fire("wind_charge") == [(1051, 0), (2000, 5)]
+    assert fire("wind_charge") == [SMOKE]
     if len(a.explosions) == booms:
         step_game(a, 1)
         settle(a)
@@ -34137,7 +34249,7 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     setblock(a, (17, y, 12), "air")
     clear()
     # A pearl is no ProjectileItem: dropped, like anything.
-    assert fire("ender_pearl") == [(1000, 0), (2000, 5)] and len(items_of(a, "kEnderPearl")) == 1 and not of_type(a, "kEnderPearl")
+    assert fire("ender_pearl") == DID and len(items_of(a, "kEnderPearl")) == 1 and not of_type(a, "kEnderPearl")
     clear()
 
     def shot(what: str, at: tuple, extra: str = "", down: bool = False) -> None:
@@ -34185,19 +34297,27 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     assert shows(step_game(a, 1), {candle: dark - 2})        # `lit`, true before false, two states each
     clear()
 
-    # ---- a chorus flower and a decorated pot: a pearl breaks nothing (no #impact_projectiles), nor does what a mob shot
-    # (Projectile.canBreakBlockInAdventureMode: "owner instanceof Player", or nobody at all) - and what nobody shot does, but
+    # ---- a chorus flower and a decorated pot: a pearl breaks nothing (no #impact_projectiles), nor does what a mob shot while
+    # mobs may change nothing (Projectile.ownerCanBreakBlock: a mob's by mob_griefing) - and what nobody shot does, but
     # for where a player that is new would be an adventurer (MinecraftServer.getDefaultGameType).
     flower, pot = (12, y + 1, 22), (12, y, 24)
     setblock(a, (12, y, 22), "end_stone")
     setblock(a, flower, "chorus_flower")
     setblock(a, pot, "decorated_pot")
     said_one(a, f"summon cow 4 {y} 30 {{NoAI:1b,UUID:[I;7,7,7,7]}}")
+    said_one(a, "gamerule mob_griefing false")
     for what, extra in (("ender_pearl", ""), ("arrow", ",Owner:[I;7,7,7,7],LeftOwner:1b")):
         for at in (flower, pot):
             shot(what, at, extra)
         got = step_game(a, 2)
         assert flower not in got and pot not in got, (what, got)
+    said_one(a, "gamerule mob_griefing true")
+    run_command(a, "kill @e[type=arrow]")                    # (not the cow: whose they are is asked of who is there)
+    for at in (flower, pot):
+        shot("arrow", at, ",Owner:[I;7,7,7,7],LeftOwner:1b")
+    assert shows(step_game(a, 1), {flower: 0, pot: 0})
+    setblock(a, flower, "chorus_flower")
+    setblock(a, pot, "decorated_pot")
     said_one(a, "defaultgamemode adventure")
     for at in (flower, pot):
         shot("snowball", at)
@@ -34888,7 +35008,7 @@ def a_spawners_cart_spawns_where_it_is(srv: Server):
 @test()
 def a_dispenser_puts_a_cart_on_a_rail(srv: Server):
     """A dispenser puts a cart on the rail before it, or on the one below an edge; where there is none it drops it
-    (MinecartDispenseItemBehavior)."""
+    (PlaceMinecartDispenseBehavior)."""
     a = wet_start(srv)
     level, edge, none = (6, -60, 11), (6, -59, 13), (6, -60, 15)
     for pos in (level, edge, none):
@@ -37372,8 +37492,10 @@ def a_step_is_heard_on_the_block_below(srv: Server):
     assert [s[:2] + s[3:] for s in a.step_sounds[mark:]] == [said[2]], a.step_sounds[mark:]
     (rung,) = chimes()
     assert rung[1] == 5 and rung[2] == a.step_sounds[mark][2] and abs(rung[3] - 0.184) < 1e-6 and 0.5 <= rung[4] <= 0.584 + 1e-6, rung
-    # (Entity.move: the fall it ended first - the thud, the block's, and what they did to it - and the step behind that.)
-    assert len(a.sounds) > 1 and a.sounds[-1] == rung, a.sounds
+    # (Entity.move is the step; the fall it ended is counted behind that, with what the blocks do - applyEffectsFromBlocks -: the
+    # thud, the block's, and what they did to it.)
+    assert [s[0] for s in a.sounds[a.sounds.index(rung):]] == [mc.SOUND[s] for s in (
+        "kBlockAmethystBlockChime", "kEntityHostileBigFall", "kBlockAmethystBlockFall", "kEntityCreeperHurt")], a.sounds
 
 
 @test()
@@ -38750,13 +38872,13 @@ def mobs_spawn_by_themselves(srv: Server):
     animals_tick()
     assert 10 <= count(ANIMALS_THAT_SPAWN) <= 16               # ...and no more the next time: the cap holds
     # The slimes that came meanwhile: this far down (y < 40), by day as by night, in one chunk of ten, by the seed. And nobody turned
-    # their heads, which are as LivingEntity's constructor left them - 0 to 6.3 degrees off the south -, and with that all of one that
-    # is not the smallest (AbstractCubeMob.onSyncedDataUpdated).
+    # their heads, which are as LivingEntity's constructor left them - anywhere: "random.nextFloat() * 360.0f" -, and with that all of one
+    # that is not the smallest (AbstractCubeMob.onSyncedDataUpdated).
     slimes = list(of_type(a, "kSlime").values())
     assert len(slimes) >= 20 and all(
         _slime_chunk(20261223, math.floor(e.spawned[0][0]) >> 4, math.floor(e.spawned[0][2]) >> 4) for e in slimes), slimes
     heads = {e.faced[2] for e in slimes}
-    assert heads <= {0, 1, 2, 3, 4} and len(heads) > 1, heads
+    assert len(heads) > 5 and min(heads) < -32 and max(heads) > 32, heads           # (of twenty none beyond an eighth to a side: hardly ever)
     assert all(e.faced[0] == e.faced[2] for e in slimes if _size_shown(e) > 1), [(e.faced, _size_shown(e)) for e in slimes]
 
     # ---- spawn_monsters: the night without them. And peace: the same.
@@ -39172,11 +39294,11 @@ def a_zombie_comes_and_hits(srv: Server):
 def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
     """A vanilla server lets the body of a player travel by itself, with no input, behind the entities of every tick, puts it
     back where its client has it and keeps the velocity that is left (ServerGamePacketListenerImpl.tickPlayer,
-    LivingEntity.travelInAir). So what a mob throws a player with has had a tick of the ground's friction and of gravity when
-    the next tick tells it. A zombie's hit is half of what she had and 0.4 away from it (LivingEntity.knockback), and up, of
-    her who stands with a tick of gravity in her: min(0.4, -0.0784 / 2 + 0.4) = 0.3608. On stone 0.6 x 0.91 of the 0.4 are
-    left, on ice 0.98 x 0.91; and (0.3608 - 0.08) x 0.98 of the height. What a player drinks comes before that travel too
-    (LivingEntity.tick: updatingUsingItem, and then aiStep). And a mob that stands in a player pushes it, as it is pushed:
+    LivingEntity.travelInAir) - and tells what the entities did before that (ServerLevel.tick: ChunkMap.sendEntityChanges). So what a
+    mob throws a player with is told whole. A zombie's hit is half of what she had and 0.4 away from it (LivingEntity.knockback), and up, of
+    her who stands with a tick of gravity in her: min(0.4, -0.0784 / 2 + 0.4) = 0.3608 - on stone as on ice. What a player drinks
+    comes in her own tick, ahead of her travel (LivingEntity.tick: updatingUsingItem, and then aiStep), and the next tells it: 0.6 x 0.91 of
+    the 0.4 are left on stone then, and (0.3608 - 0.08) x 0.98 of the height. And a mob that stands in a player pushes it, as it is pushed:
     whoever sees that is told."""
     a = monster_start(srv)
     x, y, z = SPAWN
@@ -39192,7 +39314,7 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
     # Who stands has a tick of gravity in its velocity, and no more: "(0 - 0.08) * 0.98f", each tick anew.
     motion = _entity_tag(a, "@s", "Motion")
     assert [float(v) for v in re.findall(r"(-?[0-9.E-]+)d", motion)] == [0.0, -0.0784000015258789, 0.0], motion
-    for ground, friction in (("stone", 0.6), ("packed_ice", 0.98)):
+    for ground in ("stone", "packed_ice"):
         run_command(a, f"fill 0 -61 0 15 -61 15 {ground}")
         a.own_velocity, hits = None, len(a.damage_events)
         zombie = _mob(a, "kZombie", f"summon zombie {x + 1.2} {y} {z} {{{NO_SPEED},{_hurt_by('Alice')}}}")
@@ -39201,7 +39323,7 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
             if a.own_velocity:
                 break
         assert a.damage_events[hits:] == [(alice, mc.DAMAGE_TYPE["minecraft:mob_attack"], zombie.id, zombie.id, None)]
-        told = (-0.4 * friction * 0.91, (0.3608 - 0.08) * 0.98, 0.0)
+        told = (-0.4, 0.3608, 0.0)
         assert all(abs(v - w) < 1e-4 for v, w in zip(a.own_velocity, told)), (ground, a.own_velocity, told)
         collect(b)
         assert b.entities[alice].velocity == a.own_velocity, (b.entities[alice].velocity, a.own_velocity)
@@ -39239,8 +39361,8 @@ def a_throw_is_told_as_a_tick_has_left_it(srv: Server):
     first = math.sqrt(0.3) * 0.05
     then = math.sqrt(0.3 + first) * 0.05
     seen = [what for name, what in log_of(b, alice, mark) if name == "set_entity_motion"]
-    assert len(seen) == 1, seen
-    assert all(abs(v - w) < 1e-4 for v, w in zip(seen[0], (-first * 0.6 * 0.91 - then, -0.0784, 0.0))), (seen, first, then)
+    told = [(-first, -0.0784, 0.0), (-first * 0.6 * 0.91 - then, -0.0784, 0.0)]      # (the pig's in its tick, hers with the next)
+    assert len(seen) == 2 and all(abs(v - w) < 1e-4 for s, t in zip(seen, told) for v, w in zip(s, t)), (seen, told)
 
 
 @test(gamemode="survival")
@@ -39785,6 +39907,7 @@ def a_command_finds_what_there_is_of_a_mob(srv: Server):
             ("a cow", "cow", "", 0.9, 1.4, 1.3), ("a calf", "cow", ",Age:-24000", 0.45, 0.7, 0.69),
             ("a chick", "chicken", ",Age:-24000", 0.3, 0.4, 0.28125), ("a young zombie", "zombie", ",IsBaby:1b", 0.49, 0.98, 0.775),
             ("a young drowned", "drowned", ",IsBaby:1b", 0.49, 0.98, 0.775),
+            ("a young frostbite", "frostbite", ",IsBaby:1b", 0.49, 0.98, 0.775),
             ("a young zombie villager", "zombie_villager", ",IsBaby:1b", 0.49, 0.98, 0.67),
             ("a camel", "camel", "", 1.7, 2.375, 2.275), ("a camel that lies", "camel", lies, 1.7, 0.945, 0.845),
             ("a young camel that lies", "camel", lies + ",Age:-24000", 0.95, 0.425, 0.41),
@@ -40315,7 +40438,7 @@ def a_chest_boat_comes_back_as_it_was():
 
 @test()
 def a_dispenser_launches_a_boat(srv: Server):
-    """BoatDispenseItemBehavior: in water before the dispenser a boat a block up, over the water below that where nothing is before
+    """PlaceBoatDispenseBehavior: in water before the dispenser a boat a block up, over the water below that where nothing is before
     it, beside it by half its width and turned the way it faces, named as its item was; anywhere else its item is dropped."""
     a = wet_start(srv)
     y = -60
@@ -40338,20 +40461,20 @@ def a_dispenser_launches_a_boat(srv: Server):
         assert "oak_boat" not in tag_of(a, gun, "Items"), tag_of(a, gun, "Items")
         return [e[0] for e in a.level_events[events:] if e[1] == gun]
 
-    assert fire("air", "water", name="Argo") == [1000, 2000]
+    assert fire("air", "water", name="Argo") == [2000, 1000]
     (boat,) = of_type(a, "kOakBoat").values()
     assert boat.spawned[0] == (16.5 + 0.5625 + 0.6875, y + 0.5, 12.5) and boat.faced[0] == -64, (boat.spawned, boat.faced)
     assert _entity_tag(a, "@e[type=oak_boat,limit=1]", "CustomName") == '"Argo"' and not of_type(a, "kItem")
-    assert fire("air", "water", facing="west") == [1000, 2000]
+    assert fire("air", "water", facing="west") == [2000, 1000]
     (boat,) = of_type(a, "kOakBoat").values()
     assert boat.spawned[0] == (16.5 - 0.5625 - 0.6875, y + 0.5, 12.5) and boat.faced[0] == 64, (boat.spawned, boat.faced)
     # In the water: a block higher. (The game stands: the water stays where it is set, until it is stepped.)
-    assert fire("water", "stone") == [1000, 2000]
+    assert fire("water", "stone") == [2000, 1000]
     (boat,) = of_type(a, "kOakBoat").values()
     assert boat.spawned[0] == (17.75, y + 1.5, 12.5), boat.spawned
-    # On dry land, or with something before it that is not water: an item, and what a dispenser says is said twice.
+    # On dry land, or with something before it that is not water: an item.
     for front, below in (("air", "stone"), ("short_grass", "grass_block")):
-        assert fire(front, below) == [1000, 2000, 1000, 2000], (front, below)
+        assert fire(front, below) == [2000, 1000], (front, below)
         assert not of_type(a, "kOakBoat") and len(items_of(a, "kOakBoat")) == 1, (front, below)
 
 
@@ -40725,7 +40848,7 @@ def a_vindicator_that_leads_wears_the_ominous_banner(srv: Server):
               ("stripe_middle", "black"), ("half_horizontal", "light_gray"), ("circle", "light_gray"), ("border", "black")]
     banner = (I["kWhiteBanner"], 1, {
         "kItemName": {"translate": "block.minecraft.ominous_banner"}, "kRarity": 1,
-        "kTooltipDisplay": (False, [mc.COMPONENT["kBannerPatterns"]]),
+        "kTooltipDisplay": (True, False, [mc.COMPONENT["kBannerPatterns"]]),
         "kBannerPatterns": [(patterns.index("minecraft:" + p), dye[d]) for p, d in layers]})
     assert vindicator.equipment.get(HEAD) == banner, vindicator.equipment
     leads = "@e[type=vindicator,nbt={PatrolLeader:1b},limit=1]"
@@ -41106,7 +41229,7 @@ DRAWN = {"wolf": {"sound_variant"}, "cow": {"sound_variant"}, "pig": {"sound_var
          "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
          "evoker": {"PatrolLeader"},
          "pillager": {"PatrolLeader", "equipment"},
-         "drowned": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"},
+         "drowned": {"IsBaby", "spawn_reinforcements"}, "frostbite": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"},
          # AbstractHorse.randomizeAttributes, by class. (Of those whose health is drawn, it is what every horse is made with, 53, until its
          # first tick holds it to its most: LivingEntity.onAttributeUpdated. An egg's was saved and loaded: setHealth.)
          "horse": {"max_health", "Health", "movement_speed", "jump_strength", "Variant"},
@@ -41133,7 +41256,7 @@ DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment"
                  "fox": {"equipment"}, "panda": {"max_health", "movement_speed"},      # (a weak one, a lazy one: Panda.setAttributes)
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}, "pillager": {"drop_chances"},
                  "evoker": {"equipment", "drop_chances"},
-                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"},
+                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "frostbite": {"equipment", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"},
                  "piglin": {"equipment", "attack_damage", "armor", "armor_toughness"}}      # (a sword or a crossbow; one piece in ten of its armour)
 
 
@@ -43208,7 +43331,7 @@ def what_moves_a_knot_takes_it_down(srv: Server):
     give(a, 36, I["kIronSpear"], 1)
     hold(a, 0)
     collect(a, ticks=30)                            # (the arm rests all that a spear asks)
-    a.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
+    a.send("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
     collect(a, ticks=4)
     assert not knots()
 
@@ -43342,7 +43465,7 @@ def a_boat_is_on_a_lead(srv: Server):
 @test()
 def shears_and_buckets_part_who_is_led(srv: Server):
     """A dispenser's shears cut the lead of whoever stands before it - of a boat too, that lives not - before they take any wool
-    (ShearsDispenseItemBehavior.tryShearEntity: shearOffAllLeashConnections), and are worn by it. And who goes into a bucket leaves its
+    (ShearDispenseBehavior.tryShearEntity: shearOffAllLeashConnections), and are worn by it. And who goes into a bucket leaves its
     lead (Bucketable.bucketMobPickup) - into Bob's: whoever holds the lead lets go with that click."""
     a, b = _lead_start(srv)
     WOOL = mc.SHEEP_DATA["kWool"]
@@ -43356,7 +43479,7 @@ def shears_and_buckets_part_who_is_led(srv: Server):
         assert one.leash_holder == a.entity_id, kind
         events, holds, _ = gun.fire("shears")
         assert one.leash_holder == 0 and len(items_of(a, "kLead")) == 1, (kind, one.leash_holder)
-        assert events == [DISPENSED, SMOKE] and "minecraft:damage" in holds, (kind, events, holds)
+        assert events == DID and "minecraft:damage" in holds, (kind, events, holds)
         assert gun.heard("kItemShearsSnip") == [NEUTRAL], (kind, a.sounds[gun.sounds:])
         if kind == "kSheep":
             assert one.data.get(WOOL, (0, 0))[1] & 16 == 0
@@ -44443,7 +44566,7 @@ def wither_skeletons_and_the_parched(srv: Server):
     assert len(weak) < len(plain), (len(weak), len(plain))
     _mob(a, "kParched", f"summon parched {x + 6} {y} {z + 5} {{{NO_SPEED}}}")
     refused = said_one(a, "effect give @e[type=parched] weakness 30")
-    assert refused.get("extra", [{}])[0].get("translate") == "commands.effect.give.failed", refused
+    assert refused.get("extra", [{}])[0].get("translate") == "commands.effect.give.failed.single", refused
 
 
 @test()
@@ -44629,7 +44752,7 @@ def a_helmet_that_wears_stops_no_bow(srv: Server):
 
 @test()
 def a_dispenser_puts_on_what_is_worn(srv: Server):
-    """EquipmentDispenseItemBehavior: a dispenser puts what is worn - one of a stack, with all it carries - on whoever
+    """EquipDispenseBehavior: a dispenser puts what is worn - one of a stack, with all it carries - on whoever
     stands before it with that slot empty: a player, an armour stand whose slot is not shut, a mob that may pick things up
     (Mob.canDispenserEquipIntoSlot), which is then kept and leaves it for certain, a saddle on any grown pig and camel -
     heard, and drops it where nobody can wear it."""
@@ -44648,7 +44771,7 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
         step_game(a, 4)
         settle(a)
         # SOUND_DISPENSER_DISPENSE and the smoke to the east, whether it is put on or dropped; and one less in it
-        assert [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun] == [(1000, 0), (2000, 5)], a.level_events[events:]
+        assert [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun] == DID, a.level_events[events:]
         if count == 1:
             assert "minecraft:" not in tag_of(a, gun, "Items"), tag_of(a, gun, "Items")
         else:
@@ -44741,7 +44864,7 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
 
 @test()
 def a_dispenser_gives_a_golem_and_a_wither_their_heads(srv: Server):
-    """The two heads a dispenser has a use of its own for (DispenseItemBehavior.bootStrap). Before the body of a golem a carved
+    """The two heads a dispenser has a use of its own for (SpawnGolemFromCarvedPumpkinDispenseBehavior and the skull's). Before the body of a golem a carved
     pumpkin is put where its head belongs, and there is the golem; a wither skeleton's skull before the body of a wither - in no
     peaceful world -, and if the two others are there, there is the wither. Else they are put on whoever stands there and may wear
     them; and where there is nobody, the dispenser clicks and keeps them."""
@@ -44761,8 +44884,7 @@ def a_dispenser_gives_a_golem_and_a_wither_their_heads(srv: Server):
         settle(a)
         told = [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun]
         kept = "minecraft:" + item in tag_of(a, gun, "Items")
-        # SOUND_DISPENSER_FAIL or _DISPENSE, and the smoke to the east whatever came of it (OptionalDispenseItemBehavior)
-        assert told == [(1001 if kept else 1000, 0), (2000, 5)] and not of_type(a, "kItem"), (told, kept)
+        assert told == (FAILED if kept else DID) and not of_type(a, "kItem"), (told, kept)
         return None if kept else changes
 
     # ---- nobody and nothing there; a zombie that may put it on; one that has a head on already
@@ -45406,7 +45528,7 @@ def an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it(srv: Server
     so in its tag, "PlayerCreated" - a byte's worth of a number (256 is no). Its blow throws her up (IronGolem.doHurtTarget:
     "0.4 * Math.max(0, 1 - knockbackResistance)" more than the hit's knockback did): of a half that she resists, she gets
     0.1608 of the hit (LivingEntity.knockback on the ground: "Math.min(0.4, dy / 2 + 0.2)", of the -0.0784 she stands
-    with) and 0.2 of the golem - and is told what a tick of gravity and drag has left of that: (0.3608 - 0.08) x 0.98."""
+    with) and 0.2 of the golem, and is told all of it in the same tick."""
     a = monster_start(srv)
     x, y, z = SPAWN
     fx, fz = math.floor(x), math.floor(z)
@@ -45430,7 +45552,7 @@ def an_iron_golem_hurt_by_a_player_is_angry_unless_a_player_built_it(srv: Server
     step_game(a, 30)
     assert "MeleeAttackGoal" in _running(a, wild) and _entity_tag(a, "@e[tag=w,limit=1]", "angry_at") == alice
     assert any(e[0] == a.entity_id and e[2] == wild.id for e in a.damage_events[hits:]), a.damage_events[hits:]
-    assert round(thrown(a, a.entity_id, mark)[1], 4) == 0.2752, thrown(a, a.entity_id, mark)
+    assert thrown(a, a.entity_id, mark)[1] == 0.3608, thrown(a, a.entity_id, mark)
     assert "MeleeAttackGoal" not in _running(a, built)
     assert run_command(a, "data get entity @e[tag=b,limit=1] angry_at")["said"] == [
         failure(tr("arguments.nbtpath.nothing_found", "angry_at"))]
@@ -45705,7 +45827,7 @@ def a_wind_charge_is_thrown_and_bursts(srv: Server):
     (burst,) = b.explosions[blasts:]
     x, y, z = burst["center"]
     assert abs(x - bx) < 0.08 and abs(z - bz) < 0.08 and abs(y - (by + 0.25)) < 1e-6, burst
-    assert burst["radius"] == f32(1.2) and burst["sound"] == mc.SOUND["kEntityWindChargeWindBurst"] and burst["play_sound"], burst
+    assert burst["radius"] == f32(1.2) and burst["sound"] == mc.SOUND["kEntityWindChargeWindBurst"], burst
     assert burst["particle"] == mc.PARTICLE["kGustEmitterSmall"] and burst["block_particles"] == [], burst
     # "(1 - 0.25 / 2.4) * 1.22", from his feet to where it burst, along the way from there to his eyes.
     east, up, south = burst["knockback"]
@@ -46170,7 +46292,7 @@ def what_is_thrown_back(srv: Server):
     charge = _charge(a, (x, eyes, z + 3), more=',Tags:["c"]')
     step_game(a, 5)
     settle(a, ticks=40)
-    a.send("player_action", varint(8) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
+    a.send("player_action", varint(9) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # STAB
     settle(a)
     assert goes(0.0, 0.0, 1.0) and _entity_tag(a, C, "Owner") == ALICE
     none_left()
@@ -46952,8 +47074,8 @@ def a_glass_bottle_is_filled_with_breath_or_water(srv: Server):
 
 @test(gamemode="survival")
 def water_makes_mud_of_dirt(srv: Server):
-    """PotionItem.useOn: a bottle of water used on dirt, coarse dirt or rooted dirt makes mud of it and is an empty bottle; one that is thrown
-    does as well where it is held to a block. Not from below, not on grass or stone, and not with a potion that is something else."""
+    """PotionItem.useOn: a bottle of water used on dirt, coarse dirt or rooted dirt makes mud of it and leaves an empty bottle (its
+    USE_REMAINDER); one that is thrown does as well where it is held to a block, and leaves nothing. Not from below, not on grass or stone, and not with a potion that is something else."""
     a, b, ida, idb = hurt_start(srv)
     b.ignore |= {"block_changed_ack", "block_update", "section_blocks_update"}
     x, y, z = math.floor(SPAWN[0]) + 3, int(SPAWN[1]), math.floor(SPAWN[2])
@@ -46984,8 +47106,7 @@ def water_makes_mud_of_dirt(srv: Server):
     heard, shown_ = len(a.sounds), len(a.particles)
     for slot, block in ((1, "dirt"), (2, "coarse_dirt"), (3, "rooted_dirt")):
         assert held_to(slot, block).get(at) == MUD, block
-    # (The first empty bottle is in the hand; the others go onto it.)
-    assert sum(s_[1] for s_ in server_menu(b) if s_ and s_[0] == I["kGlassBottle"]) == 3, server_menu(b)
+    assert server_menu(b)[37:40] == [plain("kGlassBottle"), None, None], server_menu(b)
     sounds = [s_[0] for s_ in a.sounds[heard:]]
     assert sounds.count(mc.SOUND["kEntityGenericSplash"]) == 3 and sounds.count(mc.SOUND["kItemBottleEmpty"]) == 3, sounds
     assert len([p for p in a.particles[shown_:] if p[0] == mc.PARTICLE["kSplash"]]) == 15, a.particles[shown_:]
@@ -46993,9 +47114,9 @@ def water_makes_mud_of_dirt(srv: Server):
 
 @test()
 def a_dispenser_throws_fills_and_empties_bottles(srv: Server):
-    """DispenseItemBehavior.bootStrap: a dispenser throws a splash potion, a lingering one and a bottle o' enchanting; with a bottle of
+    """What a dispenser does with bottles: it throws a splash potion, a lingering one and a bottle o' enchanting; with a bottle of
     water it makes mud of the dirt before it and keeps the empty bottle; a glass bottle it fills with the water before it, or with the honey of
-    a hive that is full. Before anything else it drops them, and of a glass bottle it says that it failed."""
+    a hive that is full. Before anything else it drops them."""
     a = wet_start(srv)
     y = -60
     gun, trigger, front = (16, y, 12), (16, y, 13), (17, y, 12)
@@ -47019,29 +47140,28 @@ def a_dispenser_throws_fills_and_empties_bottles(srv: Server):
     for item, kind in (("splash_potion", "kSplashPotion"), ("lingering_potion", "kLingeringPotion"), ("experience_bottle", "kExperienceBottle")):
         events, holds, _ = fire(item)
         ((_, e),) = of_type(a, kind).items()
-        assert events == [(1002, 0), (2000, 5)] and "minecraft:" not in holds, (item, events, holds)
+        assert events == [SMOKE] and "minecraft:" not in holds, (item, events, holds)
         assert 1.375 - 0.12 < e.spawned[1][0] < 1.375 + 0.12 and abs(e.spawned[1][2]) < 0.09, (item, e.spawned)
 
     water = _potion("water")
     for ground in ("dirt", "coarse_dirt", "rooted_dirt"):
         events, holds, changed = fire("potion", ground, water)
         assert shows(changed, {front: mc.BLOCK["kMud"]}) and "minecraft:glass_bottle" in holds, (ground, changed, holds)
-        assert events == [(1000, 0), (2000, 5)], (ground, events)
+        assert events == DID, (ground, events)
     for ground, components in (("stone", water), ("dirt", _potion("awkward"))):
         events, holds, changed = fire("potion", ground, components)
         assert front not in changed and len(items_of(a, "kPotion")) == 1 and "minecraft:" not in holds, (ground, holds)
-        assert events == [(1000, 0), (2000, 5)] * 2, (ground, events)               # (one behaviour within another: each says so)
+        assert events == DID, (ground, events)
 
+    mark = len(a.sounds)
     events, holds, _ = fire("glass_bottle", "oak_slab[waterlogged=true]")
-    assert events == [(1000, 0), (2000, 5)] and "minecraft:potion" in holds and "minecraft:water" in holds, (events, holds)
+    assert sounded(a, "kItemBottleFill", mark) == [(BLOCKS_SOURCE, (17.0, y + 0.5, 12.5), 1.0, 1.0)], a.sounds[mark:]
+    assert events == [SMOKE] and "minecraft:potion" in holds and "minecraft:water" in holds, (events, holds)
     events, holds, changed = fire("glass_bottle", "beehive[honey_level=5]", count=2)
     assert "minecraft:glass_bottle" in holds and "minecraft:honey_bottle" in holds and front in changed, (holds, changed)
     for before in ("air", "beehive[honey_level=4]"):
         events, holds, _ = fire("glass_bottle", before)
-        assert events == [(1001, 0), (2000, 5)] and len(items_of(a, "kGlassBottle")) == 1 and "minecraft:" not in holds, (before, events, holds)
-
-
-DISPENSED, CLICKED, SMOKE = (1000, 0), (1001, 0), (2000, 5)      # LevelEvent.SOUND_DISPENSER_DISPENSE, _FAIL, and the smoke to the east
+        assert events == DID and len(items_of(a, "kGlassBottle")) == 1 and "minecraft:" not in holds, (before, events, holds)
 
 
 class Gun:
@@ -47083,13 +47203,10 @@ class Gun:
         return [e[1] for e in self.a.sounds[self.sounds:] + self.a.entity_sounds[self.entity_sounds:] if e[0] == of]
 
 
-BLOCKS_SOURCE, NEUTRAL_SOURCE = 4, 6        # SoundSource
-
-
 @test()
 def a_dispenser_works_on_the_block_before_it(srv: Server):
-    """DispenseItemBehavior.bootStrap: a dispenser pours out a bucket of water, of lava and of powder snow where that can be - into air, a
-    slab, over grass, but the snow into air alone - and keeps the empty bucket, or throws the full one out, saying so twice; honeycomb waxes
+    """What a dispenser does with buckets and the like: it pours out a bucket of water, of lava and of powder snow where that can be - into air, a
+    slab, over grass, but the snow into air alone - and keeps the empty bucket, or throws the full one out; honeycomb waxes
     copper, and is dropped before anything else; glowstone charges an anchor, stays in it with a click before one that is full, and is
     dropped before anything else; bone meal makes wheat grow and seagrass under water, and stays in it with a click where nothing grows."""
     a = wet_start(srv)
@@ -47103,49 +47220,49 @@ def a_dispenser_works_on_the_block_before_it(srv: Server):
                                          ("lava_bucket", "air", B["kLava"], "kItemBucketEmptyLava"),
                                          ("powder_snow_bucket", "air", B["kPowderSnow"], "kItemBucketEmptyPowderSnow")):
         events, holds, changed = gun.fire(item, before)
-        assert shows(changed, {front: becomes}) and events == [DISPENSED, SMOKE], (item, before, changed, events)
+        assert shows(changed, {front: becomes}) and events == DID, (item, before, changed, events)
         assert '"minecraft:bucket"' in holds and item not in holds, (item, before, holds)
         assert before == "short_grass" or not of_type(a, "kItem"), (item, before)       # (grass leaves a seed now and then)
         assert gun.heard(sound) == [BLOCKS_SOURCE], (item, before, a.sounds[gun.sounds:])
     for item, before in (("water_bucket", "stone"), ("lava_bucket", "oak_slab"), ("powder_snow_bucket", "short_grass")):
         events, holds, changed = gun.fire(item, before)
-        assert events == [DISPENSED, SMOKE] * 2 and "minecraft:" not in holds and front not in changed, (item, before, events, holds, changed)
+        assert events == DID and "minecraft:" not in holds and front not in changed, (item, before, events, holds, changed)
         assert len(of_type(a, "kItem")) == 1, (item, before)
 
     events, holds, changed = gun.fire("honeycomb", "copper_block", count=2)
-    assert shows(changed, {front: B["kWaxedCopperBlock"]}) and "count: 1" in holds and events == [DISPENSED, SMOKE], (changed, holds, events)
+    assert shows(changed, {front: B["kWaxedCopperBlock"]}) and "count: 1" in holds and events == DID, (changed, holds, events)
     assert gun.told_before_it() == [(3003, 0)] and gun.heard("kItemHoneycombWaxOn") == [BLOCKS_SOURCE], gun.told_before_it()
     for before in ("waxed_copper_block", "stone"):
         events, holds, changed = gun.fire("honeycomb", before)
-        assert events == [DISPENSED, SMOKE] and len(items_of(a, "kHoneycomb")) == 1 and "minecraft:" not in holds and front not in changed, before
+        assert events == DID and len(items_of(a, "kHoneycomb")) == 1 and "minecraft:" not in holds and front not in changed, before
 
     events, holds, changed = gun.fire("glowstone", "respawn_anchor[charges=3]", count=2)
-    assert changed[front] == full and "count: 1" in holds and events == [DISPENSED, SMOKE], (changed, holds, events)
+    assert changed[front] == full and "count: 1" in holds and events == DID, (changed, holds, events)
     assert gun.heard("kBlockRespawnAnchorCharge") == [BLOCKS_SOURCE]
     events, holds, changed = gun.fire("glowstone", "respawn_anchor[charges=4]")
-    assert events == [CLICKED, SMOKE] and "minecraft:glowstone" in holds and front not in changed and not of_type(a, "kItem"), (events, holds)
+    assert events == STOPPED and "minecraft:glowstone" in holds and front not in changed and not of_type(a, "kItem"), (events, holds)
     events, holds, _ = gun.fire("glowstone", "stone")
-    assert events == [DISPENSED, SMOKE] and len(items_of(a, "kGlowstone")) == 1 and "minecraft:" not in holds, (events, holds)
+    assert events == DID and len(items_of(a, "kGlowstone")) == 1 and "minecraft:" not in holds, (events, holds)
 
     events, holds, changed = gun.fire("bone_meal", "water")
-    assert shows(changed, {front: B["kSeagrass"]}) and events == [DISPENSED, SMOKE] and "minecraft:" not in holds, (changed, events, holds)
+    assert shows(changed, {front: B["kSeagrass"]}) and events == DID and "minecraft:" not in holds, (changed, events, holds)
     assert gun.told_before_it() == [(1505, 15)], gun.told_before_it()
     setblock(a, front, "air")
     setblock(a, (front[0], front[1] - 1, front[2]), "farmland[moisture=7]")
     events, holds, changed = gun.fire("bone_meal", "wheat[age=0]", count=2)
-    assert B["kWheat"] + 2 <= changed[front] <= B["kWheat"] + 5 and "count: 1" in holds and events == [DISPENSED, SMOKE], (changed, holds, events)
+    assert B["kWheat"] + 2 <= changed[front] <= B["kWheat"] + 5 and "count: 1" in holds and events == DID, (changed, holds, events)
     assert gun.told_before_it() == [(1505, 15)], gun.told_before_it()
     for before in ("wheat[age=7]", "air"):
         events, holds, _ = gun.fire("bone_meal", before)
-        assert events == [CLICKED, SMOKE] and "minecraft:bone_meal" in holds and not gun.told_before_it(), (before, events, holds)
+        assert events == FAILED and "minecraft:bone_meal" in holds and not gun.told_before_it(), (before, events, holds)
 
 
 @test()
 def a_dispenser_shears_and_brushes(srv: Server):
-    """ShearsDispenseItemBehavior: a hive that is full of honey gives a dispenser its combs, a sheep its wool, a bogged its mushrooms, a
+    """ShearDispenseBehavior: a hive that is full of honey gives a dispenser its combs, a sheep its wool, a bogged its mushrooms, a
     snow golem its pumpkin, a mooshroom becomes a cow - heard as a block's sound, and the shears are a little worse; what is not full,
-    shorn or young gives nothing, and the dispenser clicks. The brush's behaviour: a grown armadillo gives a scute, and the brush is
-    worn by sixteen; where there is none it clicks - and from then on whatever it does, for nothing sets its success to true again."""
+    shorn or young gives nothing, and the dispenser clicks. BrushArmadilloDispenseBehavior: a grown armadillo gives a scute, and the brush is
+    worn by sixteen; where there is none it clicks."""
     a = monster_start(srv)
     gun = Gun(a)
     front = gun.front
@@ -47156,12 +47273,12 @@ def a_dispenser_shears_and_brushes(srv: Server):
 
     empty = setblock(a, front, "beehive")[front]
     events, holds, changed = gun.fire("shears", "beehive[honey_level=5]")
-    assert events == [DISPENSED, SMOKE] and worn(holds) == 1 and changed[front] == empty, (events, holds, changed)
+    assert events == DID and worn(holds) == 1 and changed[front] == empty, (events, holds, changed)
     assert sum(e.data[D_ITEM][1][1] for e in items_of(a, "kHoneycomb")) == 3, [e.data for e in items_of(a, "kHoneycomb")]
     assert gun.heard("kBlockBeehiveShear") == [BLOCKS_SOURCE], a.sounds[gun.sounds:]
     for before in ("beehive[honey_level=4]", "air"):
         events, holds, _ = gun.fire("shears", before)
-        assert events == [CLICKED, SMOKE] and "minecraft:shears" in holds and worn(holds) == 0 and not of_type(a, "kItem"), (before, events, holds)
+        assert events == FAILED and "minecraft:shears" in holds and worn(holds) == 0 and not of_type(a, "kItem"), (before, events, holds)
 
     def stands(kind: str, more: str = "") -> object:
         run_command(a, "kill @e[type=!player]")
@@ -47176,54 +47293,56 @@ def a_dispenser_shears_and_brushes(srv: Server):
         stands(kind, ',equipment:{saddle:{id:"minecraft:poppy"}}' if kind == "kCopperGolem" else "")
         events, holds, _ = gun.fire("shears")
         lies = list(of_type(a, "kItem").values()) if gives is None else items_of(a, gives)
-        assert sum(e.data[D_ITEM][1][1] for e in lies) >= least and events == [DISPENSED, SMOKE] and worn(holds) == 1, (kind, events, holds, lies)
+        assert sum(e.data[D_ITEM][1][1] for e in lies) >= least and events == DID and worn(holds) == 1, (kind, events, holds, lies)
         assert gun.heard(sound) == [BLOCKS_SOURCE], (kind, a.entity_sounds[gun.entity_sounds:])
         events, holds, _ = gun.fire("shears")
-        assert events == [CLICKED, SMOKE] and worn(holds) == 0 and not of_type(a, "kItem"), (kind, events, holds)
+        assert events == FAILED and worn(holds) == 0 and not of_type(a, "kItem"), (kind, events, holds)
     assert len(of_type(a, "kCow")) == 1 and not of_type(a, "kMooshroom")
     stands("kSheep", ",Age:-24000")
     events, holds, _ = gun.fire("shears")
-    assert events == [CLICKED, SMOKE] and not of_type(a, "kItem"), (events, holds)
+    assert events == FAILED and not of_type(a, "kItem"), (events, holds)
 
-    # ---- the brush: first where it succeeds, before it has ever failed
+    # ---- the brush
     stands("kArmadillo")
     events, holds, _ = gun.fire("brush")
-    assert events == [DISPENSED, SMOKE] and worn(holds) == 16 and len(items_of(a, "kArmadilloScute")) == 1, (events, holds)
+    assert events == DID and worn(holds) == 16 and len(items_of(a, "kArmadilloScute")) == 1, (events, holds)
     assert gun.heard("kEntityArmadilloBrush") == [NEUTRAL_SOURCE], a.sounds[gun.sounds:]
     stands("kArmadillo", ",Age:-24000")
     events, holds, _ = gun.fire("brush")
-    assert events == [CLICKED, SMOKE] and worn(holds) == 0 and not of_type(a, "kItem"), (events, holds)
+    assert events == FAILED and worn(holds) == 0 and not of_type(a, "kItem"), (events, holds)
     stands("kArmadillo")
     events, holds, _ = gun.fire("brush")
-    assert events == [CLICKED, SMOKE] and worn(holds) == 16 and len(items_of(a, "kArmadilloScute")) == 1, (events, holds)
+    assert events == DID and worn(holds) == 16 and len(items_of(a, "kArmadilloScute")) == 1, (events, holds)
 
 
 @test()
 def a_dispenser_hatches_eggs_and_shoots_fire(srv: Server):
-    """SpawnEggItemBehavior: what the egg names stands before the dispenser, by the name the egg has; a monster's egg in peace stays, and
-    no click says so; an egg that names nobody is dropped. FireChargeItem.createDispenseConfig: a fire charge is a small fireball, made a
-    whole block from the dispenser's middle, a block a tick fast and nobody's, heard as itself (level event 1018)."""
+    """SpawnMobDispenseBehavior: what the egg names stands before the dispenser, by the name the egg has; a monster's egg in peace stays,
+    with a click, and so does an egg that names nobody. A fire charge is a small fireball, made a whole block from the dispenser's middle, a
+    block a tick fast and nobody's, heard as a blaze's is."""
     a = monster_start(srv)
     gun = Gun(a)
     x, y, z = gun.front
     events, holds, _ = gun.fire("pig_spawn_egg", "air", 'components:{"minecraft:custom_name":"Bess"}', count=2)
     (pig,) = of_type(a, "kPig").values()
     assert all(abs(got - want) < 1e-6 for got, want in zip(pig.spawned[0], (x + 0.5, y, z + 0.5))), pig.spawned
-    assert events == [DISPENSED, SMOKE] and "count: 1" in holds, (events, holds)
+    assert events == DID and "count: 1" in holds, (events, holds)
     assert "Bess" in _entity_tag(a, "@e[type=pig,limit=1]", "CustomName")
     run_command(a, "kill @e[type=pig]")
     step_game(a, 22)
     run_command(a, "difficulty peaceful")
     events, holds, _ = gun.fire("creeper_spawn_egg")
-    assert events == [DISPENSED, SMOKE] and "creeper_spawn_egg" in holds and not of_type(a, "kCreeper") and not of_type(a, "kItem"), (events, holds)
+    assert events == FAILED and "creeper_spawn_egg" in holds and not of_type(a, "kCreeper") and not of_type(a, "kItem"), (events, holds)
     run_command(a, "difficulty normal")
     events, holds, _ = gun.fire("creeper_spawn_egg", None, 'components:{"!minecraft:entity_data":{}}')
-    assert events == [DISPENSED, SMOKE] and len(items_of(a, "kCreeperSpawnEgg")) == 1 and "minecraft:" not in holds, (events, holds)
+    assert events == FAILED and not of_type(a, "kItem") and "creeper_spawn_egg" in holds, (events, holds)
     assert not of_type(a, "kCreeper")
 
     events, holds, _ = gun.fire("fire_charge")
     (ball,) = of_type(a, "kSmallFireball").values()
-    assert events == [(1018, 0), SMOKE] and "minecraft:" not in holds, (events, holds)
+    assert events == [SMOKE] and "minecraft:" not in holds, (events, holds)
+    ((source, _, volume, pitch),) = sounded(a, "kEntityBlazeShoot", gun.sounds)
+    assert (source, volume) == (BLOCKS_SOURCE, 2.0) and 0.8 <= pitch <= 1.2, (source, volume, pitch)
     assert ball.object_data == 0 and ball.spawned[0] == (x + 0.5, y + 0.5, z + 0.5), (ball.object_data, ball.spawned)
     assert all(abs(got - want) < 0.0172275 * 6.6666665 + 1e-3 for got, want in zip(ball.spawned[1], (1.0, 0.0, 0.0))), ball.spawned
 
@@ -47238,17 +47357,17 @@ def a_sulfur_cube_is_fed_and_shorn(srv: Server):
     body, saddle = mc.EQUIPMENT_SLOT["kBody"], mc.EQUIPMENT_SLOT["kSaddle"]
     cube = _mob(a, "kSulfurCube", f"summon sulfur_cube {gun.middle} {{NoAI:1b,Size:1}}")
     events, holds, _ = gun.fire("stone", count=2)
-    assert cube.equipment == {body: plain("kStone")} and events == [DISPENSED, SMOKE] and "count: 1" in holds, (cube.equipment, events, holds)
+    assert cube.equipment == {body: plain("kStone")} and events == DID and "count: 1" in holds, (cube.equipment, events, holds)
     assert not of_type(a, "kItem") and gun.heard("kEntitySulfurCubeAbsorb") == [NEUTRAL_SOURCE], a.sounds[gun.sounds:]
     events, holds, _ = gun.fire("stone")            # (one of the same: thrown out as before nobody)
-    assert len(items_of(a, "kStone")) == 1 and events == [DISPENSED, SMOKE] and "minecraft:" not in holds, (events, holds)
+    assert len(items_of(a, "kStone")) == 1 and events == DID and "minecraft:" not in holds, (events, holds)
     events, holds, _ = gun.fire("tnt")
     assert cube.equipment == {body: plain("kTnt")} and len(items_of(a, "kStone")) == 1 and not of_type(a, "kTnt"), cube.equipment
     events, holds, _ = gun.fire("shears")
-    assert not cube.equipment.get(body, (0,))[0] and len(items_of(a, "kTnt")) == 1 and events == [DISPENSED, SMOKE], (cube.equipment, events)
+    assert not cube.equipment.get(body, (0,))[0] and len(items_of(a, "kTnt")) == 1 and events == DID, (cube.equipment, events)
     assert gun.heard("kEntitySulfurCubeEject") == [NEUTRAL_SOURCE], a.sounds[gun.sounds:]
     events, _, _ = gun.fire("shears")
-    assert events == [CLICKED, SMOKE] and not of_type(a, "kItem"), events
+    assert events == FAILED and not of_type(a, "kItem"), events
     # ---- by a hand
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
@@ -47428,7 +47547,7 @@ def a_bucket_keeps_what_its_mob_is(srv: Server):
 
 @test()
 def a_dispenser_lets_somebody_out_of_a_bucket(srv: Server):
-    """DispenseItemBehavior.bootStrap's of a full bucket, of one with somebody in it: its water and who it is before the dispenser, the
+    """EmptyBucketDispenseBehavior, of a full bucket, of one with somebody in it: its water and who it is before the dispenser, the
     empty bucket in it; where no water can be it is thrown out, and nobody is let out of it. A sulfur cube's needs no such place."""
     a = wet_start(srv)
     gun = Gun(a)
@@ -47438,14 +47557,14 @@ def a_dispenser_lets_somebody_out_of_a_bucket(srv: Server):
         step_game(a, 22)
         events, holds, changed = gun.fire(_item_id(bucket), "air", 'components:{"minecraft:bucket_entity_data":{Health:2.0f}}')
         (one,) = of_type(a, kind).values()
-        assert tuple(math.floor(v) for v in one.spawned[0]) == front and events == [DISPENSED, SMOKE], (kind, one.spawned, events)
+        assert tuple(math.floor(v) for v in one.spawned[0]) == front and events == DID, (kind, one.spawned, events)
         assert '"minecraft:bucket"' in holds and gun.heard(empties) == [NEUTRAL_SOURCE], (kind, holds, a.sounds[gun.sounds:])
         assert changed.get(front, mc.BLOCK["kAir"]) == mc.BLOCK["kAir" if kind == "kSulfurCube" else "kWater"], (kind, changed)
         assert _entity_tag(a, f"@e[type={_item_id(kind)},limit=1]", "Health") == "2.0f", kind
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
     events, holds, changed = gun.fire("cod_bucket", "stone")
-    assert events == [DISPENSED, SMOKE] * 2 and "minecraft:" not in holds and front not in changed, (events, holds, changed)
+    assert events == DID and "minecraft:" not in holds and front not in changed, (events, holds, changed)
     assert len(items_of(a, "kCodBucket")) == 1 and not of_type(a, "kCod")
 
 
@@ -47642,20 +47761,25 @@ def a_bucket_is_emptied_where_water_does_not_last(srv: Server):
 
 @test()
 def dispensers_use_heavy_eggs_at_a_measure(srv: Server):
-    """Five hundred and seventy-six dispensers that are set off together, in each an egg with thirty kilobytes that its pig keeps.
+    """Five hundred and seventy-six dispensers that are set off together, in each an egg with thirty kilobytes that its pig keeps - or an armor stand.
     Sixteen mebibytes may be copied so at once, by all the dispensers of a dimension: in those that are over it the egg stays, and
     they click."""
     a = wet_start(srv)
-    egg = 'id:"minecraft:pig_spawn_egg",count:1,components:{"minecraft:custom_data":{a:"' + "x" * 30_000 + '"}}'
-    got = run_command(a, f"fill 0 -58 0 23 -58 23 dispenser[facing=down]{{Items:[{{Slot:0b,{egg}}}]}}")["said"]
-    assert got[0]["translate"] == "commands.fill.success", got
-    a.level_events.clear()
-    run_command(a, "fill 0 -57 0 23 -57 23 redstone_block")
-    step_game(a, 5)
-    settle(a)
-    done, clicks = ([e[1] for e in a.level_events if e[0] == event] for event in (1000, 1001))
-    assert len(done) == len(of_type(a, "kPig")) and 550 <= len(done) <= 560 and len(done) + len(clicks) == 576, (len(done), len(clicks))
-    assert block_data(srv, clicks[0], "Items[0].id") == '"minecraft:pig_spawn_egg"' and "[]" in block_data(srv, done[0], "Items")
+    for item, kind in (("pig_spawn_egg", "kPig"), ("armor_stand", "kArmorStand")):
+        egg = f'id:"minecraft:{item}",count:1,components:{{"minecraft:custom_data":{{a:"' + "x" * 30_000 + '"}}'
+        got = run_command(a, f"fill 0 -58 0 23 -58 23 dispenser[facing=down]{{Items:[{{Slot:0b,{egg}}}]}}")["said"]
+        assert got[0]["translate"] == "commands.fill.success", got
+        a.level_events.clear()
+        run_command(a, "fill 0 -57 0 23 -57 23 redstone_block")
+        step_game(a, 5)
+        settle(a)
+        done, clicks = ([e[1] for e in a.level_events if e[0] == event] for event in (1000, 1001))
+        assert len(done) == len(of_type(a, kind)) and 550 <= len(done) <= 560 and len(done) + len(clicks) == 576, (len(done), len(clicks))
+        assert block_data(srv, clicks[0], "Items[0].id") == f'"minecraft:{item}"' and "[]" in block_data(srv, done[0], "Items")
+        run_command(a, "kill @e[type=!player]")
+        run_command(a, "fill 0 -58 0 23 -57 23 air")
+        run_command(a, "kill @e[type=item]")
+        step_game(a, 400)        # (what has been spent comes back with the ticks)
 
 
 _ARMOUR_TIERS = ("Leather", "Copper", "Golden", "Chainmail", "Iron", "Diamond")
@@ -47900,7 +48024,7 @@ def monsters_are_kept():
         assert _entity_tag(c, "@e[tag=p,limit=1]", "anger_end_time") == until
         assert _entity_tag(c, "@e[tag=pb,limit=1]", "angry_at") == "[I; 1, 2, 3, 4]"
         assert _entity_tag(c, "@e[tag=pb,limit=1]", "anger_end_time") == bear_until
-        assert _entity_tag(c, "@e[tag=p,limit=1]", "DrownedConversionTime") == "-1"
+        assert not _trader_is(c, "@e[tag=p,limit=1]", "DrownedConversionTime"), "(it has no use for a zombie's trackers, nor for their keys)"
         (golem,) = of_type(c, "kSnowGolem").values()
         assert golem.data[mc.SNOW_GOLEM_DATA["kPumpkin"]] == (mc.SERIALIZER["kByte"], 0), golem.data
         assert _entity_tag(c, "@e[tag=w,limit=1]", "Pumpkin") == "0b"
@@ -47974,13 +48098,15 @@ def _ask_all(c: Client, lines: list) -> list:
 # made with nor what a tag without the key reads as.
 ANGER = {"anger_end_time": "90000L", "angry_at": "[I; 1, 2, 3, 4]"}
 HORSES_KEYS = {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "Tame": "1b", "Owner": "[I; 5, 6, 7, 8]"}
+STEERED = "{boost_time_total: 300, boost_time: 5, boosting: 1b}"     # ItemBasedSteering.save: always, since 26.4 (in the order of a HashMap)
 OWN_KEYS = {
     # AgeableMob's and Animal's, on a cow; then Cow's, Pig's, Chicken's, MushroomCow's, Sheep's
     # - and Mob's lead, by who holds it and by the fence, and its home; and LivingEntity's bed
     "cow": {"Age": "-9000", "ForcedAge": "300", "AgeLocked": "1b", "InLove": "500", "LoveCause": "[I; 5, 6, 7, 8]",
             "variant": '"minecraft:warm"', "sound_variant": '"minecraft:moody"', "leash": "{UUID: [I; 1, 2, 3, 4]}"},
     "pig": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:big"', "leash": "[I; 3, -60, 5]", "home_radius": "7",
-            "sleeping_pos": "[I; 1, -60, 3]"},
+            "sleeping_pos": "[I; 1, -60, 3]", "item_based_steering": STEERED},
+    "strider": {"item_based_steering": STEERED},
     "chicken": {"variant": '"minecraft:cold"', "sound_variant": '"minecraft:picky"', "EggLayTime": "7000", "IsChickenJockey": "1b"},
     "mooshroom": {"Type": '"brown"'},
     "sheep": {"Color": "11b", "Sheared": "1b"},
@@ -48046,14 +48172,16 @@ OWN_KEYS = {
     "phantom": {"anchor_pos": "[I; 1, -2, 3]", "size": "3"},
     "bat": {"BatFlags": "1b"},
     "creeper": {"powered": "1b", "Fuse": "44s", "ExplosionRadius": "5b", "ignited": "1b"},
-    "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
-    "husk": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
-    "zombified_piglin": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000", **ANGER},
-    # (No offers are {}: "optionalFieldOf("Recipes", List.of())". Neither ever counts a zombie's tracker: convertsInWater.)
+    # (Which of its two trackers a kind of zombie has a use for: convertsInWater, convertsWhenFreezing. No other is written.)
+    "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000", "FrostbiteConversionTime": "5000"},
+    "husk": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000", "FrostbiteConversionTime": "5000"},
+    "frostbite": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
+    "zombified_piglin": {"IsBaby": "1b", "CanBreakDoors": "1b", **ANGER},
+    # (No offers are {}: "optionalFieldOf("Recipes", List.of())".)
     "zombie_villager": {"VillagerData": '{profession: "minecraft:mason", level: 1, type: "minecraft:plains"}',
                         "VillagerDataFinalized": "1b", "Offers": "{}", "Gossips": "[]", "ConversionTime": "3000", "Xp": "9",
-                        "IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
-    "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
+                        "IsBaby": "1b", "CanBreakDoors": "1b"},
+    "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "FrostbiteConversionTime": "5000"},
     "zoglin": {"IsBaby": "1b"},
     "skeleton": {"StrayConversionTime": "6000"},
     "bogged": {"sheared": "1b"},
@@ -48221,8 +48349,8 @@ def a_dragon_is_hit_where_its_parts_are(srv: Server):
     assert asked("Health") == was - 2.75
     step_game(a, 21)
     was -= 2.75
-    # A middle click on a part is one on the dragon: its egg.
-    a.send("pick_item_from_entity", varint(dragon.id + 1) + b"\x00")
+    # A middle click on a part is one on the dragon: its egg. (Its body's, the third: its head is out of the reach of one by now.)
+    a.send("pick_item_from_entity", varint(dragon.id + 3) + b"\x00")
     settle(a)
     assert a.slots[36 + a.held_slot] == plain("kEnderDragonSpawnEgg"), a.slots[36:45]
 
@@ -48276,6 +48404,15 @@ def a_dragon_that_sits_minds_no_arrow_and_not_much_more(srv: Server):
     assert left == 200 and there is None, (left, there)       # (it says that it was hurt, and is not)
     left, there = shot_at_head(D_SCANNING, ours)
     assert left == 200 and there is True, (left, there)
+    # ...nor of what is thrown (#cannot_hurt_perching_ender_dragon), which breaks on it: one that hovers says that a ball of ice hurt it.
+    for phase, left in ((D_SCANNING, 200), (D_HOVERING, 200 - 3)):
+        _, asked = _dragon(a, x - 10, y + 5, z + 8, f"DragonPhase:{phase}")
+        step_game(a, 2)
+        assert run_command(a, f'summon ice_ball {x - 6} {y + 4.5} {z + 1.5} {{Tags:["s"],{flies.replace("-1.5d", "-2.0d")},{ours}}}')["said"]
+        step_game(a, 4)
+        assert asked("Health") == left, (phase, asked("Health"))
+        run_command(a, "kill @e[type=!player]")
+        settle(a)
 
     # Nearly a quarter gone as it sat: a blow with a sword - seven, to its head - takes it over that.
     give(a, 36, I["kDiamondSword"])
@@ -49592,8 +49729,8 @@ def boosted(c: Client, e) -> int | None:
 def a_pig_is_ridden_by_its_carrot(srv: Server):
     """A saddled pig is got on by a hand that holds none of its food and does not sneak (Pig.mobInteract) - a bare one is not -,
     and is steered by who holds a carrot on a stick: it looks where its rider looks, half as far up or down, and is where its
-    rider's client says. Used, the stick has it run for 140 to 980 ticks (ItemBasedSteering), which everybody is told, and wears
-    by seven; while it runs, by nothing. At its end the stick is a fishing rod, with the name it had (FoodOnAStickItem.use).
+    rider's client says. Used, the stick has it run for 140 to 700 ticks (ItemBasedSteering), which everybody is told and its tag
+    keeps, and wears by seven; while it runs, by nothing. At its end the stick is a fishing rod, with the name it had (FoodOnAStickItem.use).
     Sneaking gets one off; and a pig that dies lets its rider go."""
     a, b = riding_start(srv, "Bob")
     x, y, z = SPAWN
@@ -49639,7 +49776,9 @@ def a_pig_is_ridden_by_its_carrot(srv: Server):
     collect(a, 3, teleports=[])
     settle(b)
     runs = boosted(a, pig)
-    assert runs == boosted(b, seen) and 140 <= runs <= 980, (runs, seen.data)
+    assert runs == boosted(b, seen) and 140 <= runs <= 700, (runs, seen.data)
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "item_based_steering.boosting") == "1b"
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "item_based_steering.boost_time_total") == str(runs)
     assert _entity_tag(a, "@s", DAMAGE) == "7"
     # (SUCCESS_SERVER: its arm is shown to itself too.)
     assert [what[0] for name, who, what in a.entity_log[mark:] if (name, who) == ("swing_animation", me)] == [0], a.entity_log[mark:]
@@ -49668,7 +49807,7 @@ def a_pig_is_ridden_by_its_carrot(srv: Server):
     slot = server_menu(a)[37]
     assert slot[:2] == (I["kFishingRod"], 1) and "kDamage" not in slot[2] and "kCustomName" in slot[2], slot
     # It has nothing to be steered by now, and goes its own way again; its rider sits on.
-    assert a.rides() == two.id and 140 <= boosted(a, two) <= 980
+    assert a.rides() == two.id and 140 <= boosted(a, two) <= 700
     run_command(a, "kill @e[tag=two]")
     assert loops_until(a, lambda: a.rides() is None, 40) is not None, two.passengers
     assert _entity_tag(a, "@s", "Health") == "20.0f"
@@ -49758,7 +49897,7 @@ def a_strider_is_ridden_over_lava(srv: Server):
     use(a, 2, -90.0, 0.0)
     collect(a, 3, teleports=[])
     settle(b)
-    assert 140 <= boosted(b, seen) <= 980 and _entity_tag(a, "@s", DAMAGE) == "1"
+    assert 140 <= boosted(b, seen) <= 700 and _entity_tag(a, "@s", DAMAGE) == "1"
 
 
 @test()
@@ -49845,7 +49984,7 @@ def a_camel_carries_two_and_dashes(srv: Server):
     ready = loops_until(c, lambda: S["kEntityCamelDashReady"] in [s[0] for s in c.sounds], 80)
     assert ready is not None and 38 <= ready <= 50, ready
     (sound,) = [s for s in c.sounds if s[0] == S["kEntityCamelDashReady"]]
-    assert sound[1:] == (6, (math.floor(x + 2) + 0.5, y + 0.5, math.floor(z) + 0.5), 1.0, 1.0), sound
+    assert sound[1] == 6 and math.dist(sound[2], camel.pos) < 0.2 and sound[3:] == (1.0, 1.0), sound     # (where it is itself)
 
     # The one in front gets off: the other steers it now.
     gets_off(a)
@@ -49917,8 +50056,8 @@ def water_bears_who_carries_somebody(srv: Server):
 @test()
 def a_mount_that_runs_leaves_with_its_rider(srv: Server):
     """A mount that carries one player and nobody else leaves with that player and is there again with it, under it and saddled
-    (ServerPlayer.saveParentVehicle); what it was about is over - a pig runs no more, a camel's dash has ended: no file keeps
-    either -, and it is made to run anew at once. Nor does what takes its place among the entities meanwhile have any of it. Shears
+    (ServerPlayer.saveParentVehicle): a pig that ran runs on, for as long as it was to (ItemBasedSteering.save); a camel's dash has
+    ended, for no file keeps that, and it is made to dash anew at once. Nor does what takes its place among the entities meanwhile have any of it. Shears
     take no saddle off under a rider (Mob.canShearEquipment: "!isVehicle()")."""
     a, b = riding_start(srv, "Bob")
     x, y, z = SPAWN
@@ -49930,7 +50069,7 @@ def a_mount_that_runs_leaves_with_its_rider(srv: Server):
             assert boosted(c, e) is None, e.data
             use(c, 1, 0.0, 0.0)
             collect(c, 3, teleports=[])
-            return 140 <= (boosted(c, e) or 0) <= 980
+            return 140 <= (boosted(c, e) or 0) <= 700
         assert e.data.get(D_DASH, (BOOL, False)) == (BOOL, False), e.data
         c.send("player_command", varint(c.entity_id) + varint(3) + varint(50))
         return loops_until(c, lambda: e.data.get(D_DASH) == (BOOL, True), 3) is not None
@@ -49949,6 +50088,7 @@ def a_mount_that_runs_leaves_with_its_rider(srv: Server):
         settle(b)
         assert gets_on(b, b.entities[one.id])
         assert runs(b, b.entities[one.id], kind), (kind, one.data)
+        ran = boosted(b, b.entities[one.id]) if kind == "pig" else None
         if kind == "pig":           # (a camel would take her on, shears in hand or not: it has room for two)
             hold(a, 0)
             a.send("interact", mc.interact(one.id))
@@ -49967,7 +50107,7 @@ def a_mount_that_runs_leaves_with_its_rider(srv: Server):
         assert b.rides() is not None, (kind, of_type(b, "k" + kind.capitalize()))
         back = b.entities[b.rides()]
         assert back.type == mc.ENTITY_TYPE["k" + kind.capitalize()] and back.equipment == {SADDLE: plain("kSaddle")}, (kind, back.equipment)
-        assert runs(b, back, kind), (kind, back.data)
+        assert boosted(b, back) == ran if kind == "pig" else runs(b, back, kind), (kind, ran, back.data)
         gets_off(b)
         run_command(a, f"kill @e[type={kind}]")
         step_game(a, 22)
@@ -50048,9 +50188,36 @@ def who_steers_is_not_set_back(srv: Server):
 
 
 @test()
+def a_horse_gallops_while_its_rider_has_it_go(srv: Server):
+    """AbstractHorse.playStepSound: from the sixth step on that it takes with somebody on it a horse is heard to gallop, every third step -
+    counted anew where its rider does not have it go ahead (tickRidden: "if (!input.forward() || input.backward()) gallopSoundCounter = 0"):
+    that one is heard to walk, however far it goes."""
+    a, b = riding_start(srv, "Bob")
+    x, y, z = SPAWN
+    horse = _mob(a, "kHorse", f"summon horse {x + 2} {y} {z + 2} {{Tame:1b,{SADDLED},OnGround:1b}}")
+    settle(b)
+    assert gets_on(b, b.entities[horse.id])
+    run_command(a, "tick unfreeze")
+    at, put = x + 2, []
+    for keys, way, gallops in ((1, 0.25, True), (0, -0.25, False), (3, 0.25, False), (1, -0.25, True)):       # (forward; none; forward and backward)
+        b.send("player_input", bytes([keys]))
+        collect(b, 2, teleports=put)
+        mark, stepped = len(a.sounds), len(a.step_sounds)
+        for _ in range(60):
+            at += way
+            yaw = -90.0 if way > 0 else 90.0
+            b.send_together(("move_player_rot", struct.pack(">ffB", yaw, 0.0, 0)), ("move_vehicle", mc.move_vehicle(at, y, z + 2, yaw, 0.0, True)))
+            collect(b, 1, teleports=put)
+        settle(a)
+        heard = [s[0] for s in a.sounds[mark:] + a.step_sounds[stepped:]]
+        assert not put and heard.count(mc.SOUND["kEntityHorseStepWood"]) >= 3, (keys, put, heard)     # (whatever it goes on)
+        assert (heard.count(mc.SOUND["kEntityHorseGallop"]) > 0) == gallops, (keys, heard)
+
+
+@test()
 def what_was_ridden_is_kept_with_its_saddle():
-    """A pig, a strider and a camel are in their chunk again after a restart, saddled, and are got on; what ran for its stick, and
-    how long a camel has to wait, no file keeps."""
+    """A pig, a strider and a camel are in their chunk again after a restart, saddled, and are got on; what ran for its stick has as
+    long to run as it had (ItemBasedSteering.save), and how long a camel has to wait no file keeps."""
     world = tempfile.mkdtemp(prefix="world-mounts-")
     srv = None
     kinds = ("pig", "strider", "camel")
@@ -50066,7 +50233,8 @@ def what_was_ridden_is_kept_with_its_saddle():
         assert gets_on(a, pig)
         use(a, 1, 0.0, 0.0)
         collect(a, 3, teleports=[])
-        assert boosted(a, pig) is not None
+        ran = boosted(a, pig)
+        assert ran is not None and 140 <= ran <= 700, pig.data
         gets_off(a)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -50075,7 +50243,7 @@ def what_was_ridden_is_kept_with_its_saddle():
         for kind in kinds:
             (one,) = of_type(a, "k" + kind.capitalize()).values()
             assert one.equipment == {SADDLE: plain("kSaddle")}, (kind, one.equipment)
-            assert D_BOOST not in one.data or kind == "camel", one.data
+            assert kind == "camel" or boosted(a, one) == (ran if kind == "pig" else None), (kind, ran, one.data)
             hold(a, 1)
             run_command(a, f"tp @s @e[tag={kind},limit=1]")
             assert gets_on(a, one), kind
@@ -50639,13 +50807,11 @@ def a_goat_rams(srv: Server):
     # Thrown away from where it started: along (15 - 8.0, 8 - 8.5), its block's corner from where it ran to. The hit's own
     # knock, 0.4 the way it touched her, is halved by the second one, which is 0.6 x 1.65 x 2.5 = 2.475 (its speed,
     # RAM_SPEED_FORCE_FACTOR, ADULT_RAM_KNOCKBACK_FORCE); both throw who stands up, 0.4 at the most. The goat's step of that
-    # tick takes it on into her, and it pushes her. She is told what the server's own body of her has left of all that a tick
-    # later (LivingEntity.travelInAir): the ground's friction, 0.6 x 0.91 on grass, along it, and (0.4 - 0.08) x 0.98 up.
+    # tick takes it on into her, and it pushes her. She is told all that in the same tick, ahead of the server's own body of her.
     # (To two thousandths: it touched her in the tick before as well, and of that push there is a trace left - every loop of
     # the server is a tick of hers, and how many of them lie between two steps of the game is not told.)
     way = math.hypot(7.0, 0.5)
-    left = lambda along, ground: (along[0] * ground * 0.91, (0.4 - 0.08) * 0.98, along[1] * ground * 0.91)
-    thrown = left((-0.2 - 2.475 * 7.0 / way + shoved["at_her"], 2.475 * 0.5 / way), 0.6)
+    thrown = (-0.2 - 2.475 * 7.0 / way + shoved["at_her"], 0.4, 2.475 * 0.5 / way)
     assert all(abs(v - w) < 2e-3 for v, w in zip(a.own_velocity, thrown)), (a.own_velocity, thrown)
     step_game(a, 2)
     assert stand.id in a.entities and stand.pos[0] < x - 2.4, stand.pos       # (as hard as she was: 2.469 blocks in its first tick)
@@ -50679,7 +50845,7 @@ def a_goat_rams(srv: Server):
     assert [s[0] for s in a.entity_sounds if s[2] == loud.id] == \
         [S["kEntityGoatScreamingPrepareRam"], S["kEntityGoatScreamingRamImpact"]], a.entity_sounds
     assert not [e for e in a.entity_log[mark:] if e[:2] == ("set_entity_motion", alice)], a.own_velocity
-    thrown = left((-1.2375 * 7.0 / way + _shove(x, loud, 0.75), 1.2375 * 0.5 / way), 0.98)
+    thrown = (-1.2375 * 7.0 / way + _shove(x, loud, 0.75), 0.4, 1.2375 * 0.5 / way)
     seen = b.entities[alice].velocity
     # (On ice more is left of the push of the tick before: three hundredths at the most, to the west.)
     assert -0.03 < seen[0] - thrown[0] < 2e-3 and all(abs(v - w) < 2e-3 for v, w in zip(seen[1:], thrown[1:])), (seen, thrown)
@@ -51101,7 +51267,7 @@ def a_donkey_carries_what_is_put_into_its_chest(srv: Server):
     mark = len(a.level_events)
     setblock(a, (gx, gy + 1, gz), "redstone_block")
     step_game(a, 8)
-    assert other.data[D_CHEST][1] is True and not _hears_of(a, "kEntityDonkeyChest"), (other.data, a.sounds)
+    assert other.data[D_CHEST][1] is True and [v for v, _ in _hears_of(a, "kEntityDonkeyChest")] == [1.0], (other.data, a.sounds)
     run_command(a, "kill @e[type=item]")
     setblock(a, (gx, gy + 1, gz), "air")
     step_game(a, 8)
@@ -53129,10 +53295,10 @@ def a_creaking_and_its_heart_are_kept_across_a_restart():
             at = raw.index(head + bytes([6]))
             have = head + bytes([6]) + bytes(4) + bytes([2]) + mc.nbt({})
             assert raw[at:at + len(have)] == have, raw[at:at + 20]
-            size, = struct.unpack_from("<I", raw, at - 6)       # (the part: a version and a count of one before the record)
+            size, = struct.unpack_from("<I", raw, at - 8)       # (the part: a version, a data version and a count of one before the record)
             now = head + bytes([0, 0])
-            assert size == 2 + len(have) and raw[at - 1] == 1, (size, raw[at - 6:at])
-            return raw[:at - 6] + struct.pack("<I", 2 + len(now)) + raw[at - 2:at] + now + raw[at + len(have):]
+            assert size == 4 + len(have) and raw[at - 1] == 1, (size, raw[at - 8:at])
+            return raw[:at - 8] + struct.pack("<I", 4 + len(now)) + raw[at - 4:at] + now + raw[at + len(have):]
         rewrite_chunk(world, x >> 4, z >> 4, forgotten)
 
         srv = Server(EXE, world=world)

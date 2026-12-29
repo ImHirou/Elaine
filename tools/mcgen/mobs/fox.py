@@ -20,21 +20,21 @@ def _own(name: str, digest: str, **more) -> dict:
 
 
 GOALS = {
-    "Fox$FoxFloatGoal": _own("FoxFloatGoal", "6d0ee04bee01", flags="JUMP", every_tick=True,
-                             declares="canUse start requiresUpdateEveryTick tick", above={"FloatGoal": "ff9ac4141e22"}),
+    "Fox$FoxFloatGoal": _own("FoxFloatGoal", "98055fca447e", flags="JUMP", every_tick=True,
+                             declares="canUse start requiresUpdateEveryTick tick", above={"FloatGoal": "d922f9f9c8f2"}),
     "Fox$FaceplantGoal": _own("FaceplantGoal", "5a5eb238504f", flags="MOVE LOOK JUMP", declares="canUse canContinueToUse start stop tick"),
     "Fox$FoxPanicGoal": _own("FoxPanicGoal", "2f6da519fd1b", flags="MOVE", declares="canUse canContinueToUse start stop",
                              above={"PanicGoal": "8038361f7b17"}, fields={"speed": "speed"}),
     "Fox$FoxBreedGoal": _own("FoxBreedGoal", "b14dcf510e52", flags="MOVE LOOK", declares="canUse canContinueToUse start stop tick",
-                             above={"BreedGoal": "ca527ce24d5d"}, fields={"speed": "speed"}),
-    "Fox$StalkPreyGoal": _own("StalkPreyGoal", "94ed26acc40f", flags="MOVE LOOK", declares="canUse start stop tick"),
-    "Fox$FoxPounceGoal": _own("FoxPounceGoal", "d3156c214d79", flags="MOVE JUMP", kept=True,
+                             above={"BreedGoal": "773da0608e9a"}, fields={"speed": "speed"}),
+    "Fox$StalkPreyGoal": _own("StalkPreyGoal", "ce79b2cc1390", flags="MOVE LOOK", declares="canUse start stop tick"),
+    "Fox$FoxPounceGoal": _own("FoxPounceGoal", "0cf84639c9d2", flags="MOVE JUMP", kept=True,
                               declares="canUse canContinueToUse isInterruptable start stop tick", above={"JumpGoal": "9c5a6cd1c37e"}),
     "Fox$SeekShelterGoal": _own("SeekShelterGoal", "88b5ef6c7267", flags="MOVE", declares="canUse canContinueToUse start",
                                 above={"FleeSunGoal": "ea5fd539df7b"}, fields={"speed": "speed"}),
-    "Fox$FoxMeleeAttackGoal": _own("FoxMeleeAttackGoal", "c717c426e759", flags="MOVE LOOK", every_tick=True,
+    "Fox$FoxMeleeAttackGoal": _own("FoxMeleeAttackGoal", "5b1e8f3a5dcf", flags="MOVE LOOK", every_tick=True,
                                    declares="canUse canContinueToUse start stop requiresUpdateEveryTick tick",
-                                   above={"MeleeAttackGoal": "2172e3a53d63"}),
+                                   above={"MeleeAttackGoal": "b3851bf9a679"}),
     "Fox$SleepGoal": _own("SleepGoal", "35807c3e2cbf", flags="MOVE LOOK JUMP", declares="canUse canContinueToUse start stop",
                           above={f"{FOX}$FoxBehaviorGoal": "cd431041da7a"}),
     "Fox$FoxFollowParentGoal": _own("FoxFollowParentGoal", "4e6b53d76465", flags="", declares="canUse canContinueToUse start stop tick",
@@ -42,16 +42,16 @@ GOALS = {
     "Fox$FoxStrollThroughVillageGoal": _own("FoxStrollThroughVillageGoal", "65aaa3441db5", flags="MOVE",
                                             declares="canUse canContinueToUse start tick",
                                             above={"StrollThroughVillageGoal": "e6b361df2b0a"}, fields={"interval": "n"}),
-    "Fox$FoxEatBerriesGoal": _own("FoxEatBerriesGoal", "ba120e8e945d", flags="MOVE JUMP", every_tick=True,
+    "Fox$FoxEatBerriesGoal": _own("FoxEatBerriesGoal", "3f61598bf3b5", flags="MOVE JUMP", every_tick=True,
                                   declares="canUse canContinueToUse start requiresUpdateEveryTick tick",
                                   above={"MoveToBlockGoal": "82c14b21f458"}),
     "Fox$FoxSearchForItemsGoal": _own("FoxSearchForItemsGoal", "fde94f1d75e6", flags="MOVE", declares="canUse start tick"),
     "Fox$FoxLookAtPlayerGoal": {**_own("FoxLookAtPlayerGoal", "6a426526fab7", flags="LOOK",
-                                       declares="canUse canContinueToUse start stop tick", above={"LookAtPlayerGoal": "39baeb9c2d5c"}),
+                                       declares="canUse canContinueToUse start stop tick", above={"LookAtPlayerGoal": "fd29dbfca3d7"}),
                                 "as": "LookAtPlayerGoal"},
-    "Fox$PerchAndSearchGoal": _own("PerchAndSearchGoal", "219f6f268e2c", flags="MOVE LOOK", declares="canUse canContinueToUse start stop tick",
+    "Fox$PerchAndSearchGoal": _own("PerchAndSearchGoal", "21d7a8850cf8", flags="MOVE LOOK", declares="canUse canContinueToUse start stop tick",
                                    above={f"{FOX}$FoxBehaviorGoal": "cd431041da7a"}),
-    "Fox$DefendTrustedTargetGoal": _own("DefendTrustedTargetGoal", "58054a2bee33", flags="TARGET",
+    "Fox$DefendTrustedTargetGoal": _own("DefendTrustedTargetGoal", "7cacd58c5027", flags="TARGET",
                                         declares="canUse canContinueToUse start stop", above=_TARGET),
     # landTargetGoal, turtleEggTargetGoal, fishTargetGoal: NearestAttackableTargetGoals, which an operator is told of as that. (`colour`: of
     # which setTargetGoals the row is - 1 a red fox's, 2 one's of the snow.)
@@ -167,9 +167,9 @@ CLASSES = {
 
 # The rest of what mob_fox.cpp is a port of: the class itself (its lambdas, its constants), what is no goal of its inner classes, and
 # what picks the berries of cave vines.
-HELD = {FOX: "aa094b8fd464", FOX + "$FoxAlertableEntitiesSelector": "12135737b172", FOX + "$FoxGroupData": "35cc12b10865",
-        FOX + "$FoxLookControl": "8a1ce9aea6e1", FOX + "$FoxMoveControl": "81a43a4417fa", FOX + "$Variant": "22d89a81587d",
-        "net.minecraft.world.level.block.CaveVines": "905482595c25"}
+HELD = {FOX: "0d6532509f38", FOX + "$FoxAlertableEntitiesSelector": "12135737b172", FOX + "$FoxGroupData": "35cc12b10865",
+        FOX + "$FoxLookControl": "49380944019a", FOX + "$FoxMoveControl": "81a43a4417fa", FOX + "$Variant": "c71f3b06f692",
+        "net.minecraft.world.level.block.CaveVines": "f065e20c6a51"}
 
 
 def emit(j) -> str:

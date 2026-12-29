@@ -168,11 +168,15 @@ struct ClassCode<SulfurCube> {
     static bool has_block(const Game& g, u32 row);                         // hasBodyItem
     static const Archetype& made_of(const Game& g, u32 row);               // ...and what it makes of it, as its last tick had it
     static bool swallows(Game& g, u32 row, const item::ItemStack& stack);  // equipItem: false, it takes none of `stack`
+    static bool shears_ready(const Game& g, u32 row);                      // readyForShearing
     static void shear(Game& g, u32 row);
-    // SulfurCubeBlockDispenseItemBehavior.dispenseBlock, FlintAndSteelDispenseItemBehavior.tryIgniteExplosiveEntities: of the
-    // cubes in the block before a dispenser the first that takes one of `stack`, or that can blow up. False: there is none.
+    // EquipSulfurCubeDispenseBehavior.execute, IgniteDispenseBehavior.tryIgniteExplosiveEntities: of the cubes in the block
+    // before a dispenser the first that takes one of `stack`, or that can blow up. False: there is none - or it was not lit.
     static bool feed(Game& g, proto::BlockPos at, const item::ItemStack& stack);
     static bool light(Game& g, proto::BlockPos at);
+    // onChangedBlock, of one that has come down from a fall (LivingEntity.checkFallDamage). Its row may be another behind it, or
+    // none.
+    static void lands(Game& g, u32 row);
     // ---- its fuse
     static bool primed(const Game& g, u32 row);          // isPrimed
     static bool can_explode(const Game& g, u32 row);     // canExplode
@@ -219,7 +223,9 @@ struct ClassCode<SulfurCube> {
     static bool young(const Game& g, u32 row);
     static void burns(Game& g, u32 row, u32 whom);
     static void goes_off(Game& g, u32 slot);
-    static void drop_block(Game& g, u32 row, item::ItemStack block);
+    static bool drop_block(Game& g, u32 row, item::ItemStack block);  // false: there was nothing of it to lie there
+    static void acts(Game& g, u32 row, bool put_in, u32 had);
+    static bool goes(Game& g, u32& row, ai::Mind& m);
 };
 using SulfurCubeCode = ClassCode<SulfurCube>;
 

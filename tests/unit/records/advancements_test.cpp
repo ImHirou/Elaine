@@ -387,7 +387,7 @@ TEST(Advancements, AnAdvancementIsSentAsItsCodecWritesIt) {
                          layer(pattern::kStripeMiddle, kBlack) + layer(pattern::kHalfHorizontal, kLightGray) +
                          layer(pattern::kCircle, kLightGray) + layer(pattern::kBorder, kBlack) + Bytes{component::kItemName} +
                          translated("block.minecraft.ominous_banner") + Bytes{component::kRarity, 1} +
-                         Bytes{component::kTooltipDisplay, 0, 1, component::kBannerPatterns};
+                         Bytes{component::kTooltipDisplay, 1, 0, 1, component::kBannerPatterns};
     Bytes hero = wire("adventure/hero_of_the_village");
     hero.resize(hero.size() - 8);  // (where it stands goes by a dozen siblings)
     const Bytes challenge = utf("minecraft:adventure/hero_of_the_village") + Bytes{1} +
@@ -704,7 +704,7 @@ TEST(Advancements, ATriggerIsHeardWhileAnythingListens) {
     EXPECT_EQ(a.listens(), 0u);
 }
 
-// Whoever has the five roots, and with them the two below each, is sent 87 advancements, in the order in which a HashSet has
+// Whoever has the five roots, and with them the two below each, is sent 88 advancements, in the order in which a HashSet has
 // them: so the tabs of its screen lie. (31 * namespace + path of String.hashCode; the order below is java.util.HashSet's own.)
 TEST(Advancements, TheTabsLieInTheOrderOfASet) {
     Advancements a;
@@ -714,7 +714,7 @@ TEST(Advancements, TheTabsLieInTheOrderOfASet) {
     }
     Advancements::News news;
     ASSERT_TRUE(a.news(news));
-    EXPECT_EQ(news.added.size(), 87u);
+    EXPECT_EQ(news.added.size(), 88u);
     // (Of each it is told how far it is. Where one stands there that is not done nobody sees: WhatIsDoneIsToldInVanillasOrder.)
     EXPECT_EQ(std::set<u32>(news.progress.begin(), news.progress.end()), std::set<u32>(news.added.begin(), news.added.end()));
     std::vector<std::string_view> roots;
@@ -1043,8 +1043,8 @@ TEST(Advancements, ASelectorAsksForThem) {
     EXPECT_EQ(selector("@a[advancements={a=true, }]"), "Expected '=' @25");
 }
 
-// `advancement` and `criterion` in the tree a client is sent: a key of a registry it has nothing of, and a text the server is
-// asked for.
+// `advancement` and `criterion` in the tree a client is sent: an element of a registry it has nothing of, and a text the server
+// is asked for.
 TEST(Advancements, TheTreeNamesTheirRegistry) {
     cmd::Registry r;
     r.add("a only <advancement:advancement> [<criterion:criterion>]", cmd::kAll, &nothing);
@@ -1066,16 +1066,19 @@ TEST(Advancements, TheTreeNamesTheirRegistry) {
     node(kLiteral, {2}, "a");
     node(kLiteral, {3}, "only");
     node(kArgument | kRuns, {4}, "advancement");
-    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kResourceKey);
+    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kResource);
     EXPECT_EQ(rd.str(99), "minecraft:advancement");
     node(kArgument | kRuns | kSuggests, {}, "criterion");
-    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kString);
-    EXPECT_EQ(rd.varint(), 2u);  // GREEDY_PHRASE
-    EXPECT_EQ(rd.str(99), "minecraft:ask_server");
+    EXPECT_EQ(rd.varint(), proto::gen::command::argument::kGreedyString);
+    EXPECT_EQ(rd.varint(), proto::gen::command::suggestion::kAskServer);
     EXPECT_EQ(rd.varint(), 0u);
     EXPECT_TRUE(rd.done());
 
     cmd::Parsed p;
+    r.parse("a only story/no_such x", cmd::kAll, p);  // ResourceArgument.parse: the error stands behind the name
+    ASSERT_FALSE(p.run);
+    EXPECT_EQ(p.error.message.plain(), "Can't find element 'minecraft:story/no_such' of type 'minecraft:advancement'");
+    EXPECT_EQ(p.error.cursor, 20);
     r.parse("a only story/root any thing at all", cmd::kAll, p);
     ASSERT_TRUE(p.run);
     EXPECT_EQ(p.steps[2].value.text, "minecraft:story/root");

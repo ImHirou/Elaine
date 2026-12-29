@@ -19,6 +19,7 @@ table or a recipe the reduction does not understand must not turn into a wrong t
 from __future__ import annotations
 
 import json
+import re
 import struct
 
 import gen_tags
@@ -62,7 +63,9 @@ _SIGN = {"canSurvive", "getFluidState", "getMenuProvider", "getShape", "mirror",
 _GATE = {"getBlockSupportShape", "getCollisionShape", "getOcclusionShape", "getShape", "isPathfindable", "mirror",
          "neighborChanged", "onExplosionHit", "rotate", "updateShape", "useWithoutItem", "createBlockStateDefinition",
          "getStateForPlacement"}
-_TRAPDOOR = {"getFluidState", "getShape", "isPathfindable", "mirror", "neighborChanged", "onExplosionHit", "rotate",
+# (getFellFromLocation, of a trapdoor, a ladder, vines and scaffolding: what somebody who falls off it is said to have fallen off: FallLocation in
+# server/entities/damage.cpp.)
+_TRAPDOOR = {"getFellFromLocation", "getFluidState", "getShape", "isPathfindable", "mirror", "neighborChanged", "onExplosionHit", "rotate",
              "updateShape", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement"}
 _DOOR = {"canSurvive", "getSeed", "getShape", "isPathfindable", "mirror", "neighborChanged", "onExplosionHit", "rotate",
          "updateShape", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy",
@@ -154,6 +157,10 @@ PORTED_BLOCKS = {
     "AmethystClusterBlock": ("kAmethystCluster", "kPlaceCluster", {
         "canSurvive", "getFluidState", "getShape", "mirror", "onProjectileHit", "rotate", "updateShape",
         "createBlockStateDefinition", "getStateForPlacement"}),
+    # The crystal of the ice caves: the same block (AbstractCrystalClusterBlock) without the chime.
+    "IceCrystalBlock": ("kIceCrystal", "kPlaceCluster", {
+        "canSurvive", "getFluidState", "getShape", "mirror", "rotate", "updateShape", "animateTick", "createBlockStateDefinition",
+        "getStateForPlacement"}),
     "TorchBlock": ("kTorch", "kPlaceTorch", {"canSurvive", "getShape", "updateShape", "animateTick"}, "StandingAndWallBlockItem"),
     "WallTorchBlock": ("kWallTorch", "kPlaceTorch", {
         "canSurvive", "getShape", "mirror", "rotate", "updateShape", "animateTick", "createBlockStateDefinition",
@@ -253,10 +260,14 @@ PORTED_BLOCKS = {
     # and few of its kind are around, and water at the end - or at once, when the ice beside it went and too
     # little is left (server/blocks/ice.cpp). IceBlock.randomTick is not its own: it does not tick at random.
     # Ice itself melts by a random tick, beside a light (the same file); what a player's breaking makes of it: gen_mining.
-    "IceBlock": ("kIce", "kPlaceDefault", {"playerDestroy", "randomTick", "skipRendering"}),
+    "IceBlock": ("kIce", "kPlaceDefault", {"animateTick", "playerDestroy", "randomTick", "skipRendering"}),
     "FrostedIceBlock": ("kFrostedIce", None, {
-        "getCloneItemStack", "neighborChanged", "onPlace", "randomTick", "skipRendering", "tick", "createBlockStateDefinition",
+        "animateTick", "getCloneItemStack", "neighborChanged", "onPlace", "randomTick", "skipRendering", "tick", "createBlockStateDefinition",
         "playerDestroy"}),
+    # Brittle ice: whoever lives and stands on it makes it an age older, one in twenty-four ticks (stepOn: kStepTold), and at the
+    # last it breaks, and what is beside it is an age older (server/blocks/ice.cpp). Nor does it tick at random.
+    "BrittleIceBlock": ("kBrittleIce", "kPlaceDefault", {
+        "animateTick", "createBlockStateDefinition", "playerDestroy", "randomTick", "skipRendering", "stepOn"}),
     # Powder snow: what is in it is held and frozen, and has not fallen (physics: gen_physics.HURTS_INSIDE); a
     # block only to who has fallen far, to a falling block and to what walks on it (world::Who). Its item is the
     # bucket of it (SolidBucketItem: PORTED_ITEMS), and an empty bucket takes it up.
@@ -339,10 +350,10 @@ PORTED_BLOCKS = {
     # (GROWING below). Kelp is water wherever it is. Cave vines bear berries, which a hand picks.
     "KelpBlock": ("kGrowHead", "kPlaceGrowing", _GROW_HEAD | {"getFluidState"}),
     "KelpPlantBlock": ("kGrowBody", None, _GROW_BODY | {"getFluidState"}),
-    "TwistingVinesBlock": ("kGrowHead", "kPlaceGrowing", _GROW_HEAD),
-    "TwistingVinesPlantBlock": ("kGrowBody", None, _GROW_BODY),
-    "WeepingVinesBlock": ("kGrowHead", "kPlaceGrowing", _GROW_HEAD),
-    "WeepingVinesPlantBlock": ("kGrowBody", None, _GROW_BODY),
+    "TwistingVinesBlock": ("kGrowHead", "kPlaceGrowing", _GROW_HEAD | {"getFellFromLocation"}),
+    "TwistingVinesPlantBlock": ("kGrowBody", None, _GROW_BODY | {"getFellFromLocation"}),
+    "WeepingVinesBlock": ("kGrowHead", "kPlaceGrowing", _GROW_HEAD | {"getFellFromLocation"}),
+    "WeepingVinesPlantBlock": ("kGrowBody", None, _GROW_BODY | {"getFellFromLocation"}),
     "CaveVinesBlock": ("kGrowHead", "kPlaceGrowing", _GROW_HEAD | {"getCloneItemStack", "useWithoutItem"}),
     "CaveVinesPlantBlock": ("kGrowBody", None, _GROW_BODY | {"createBlockStateDefinition", "useWithoutItem"}),
     # A bush on what plants stand on: four ages, berries at the last two - picked by a hand - and it pricks who
@@ -356,7 +367,7 @@ PORTED_BLOCKS = {
         "mirror", "randomTick", "rotate", "updateShape"}),
     # A face on every side that holds one, and under a vine that has that face; it spreads sideways, up and down.
     "VineBlock": ("kVine", "kPlaceVine", {
-        "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getShape",
+        "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getFellFromLocation", "getShape",
         "getStateForPlacement", "mirror", "propagatesSkylightDown", "randomTick", "rotate", "updateShape"}),
     # Bamboo: the shoot (no item: the bamboo's places it) is a stalk once one stands on it; the stalk grows to
     # sixteen at most, its leaves by how high it is. Its shapes are moved by where it stands (world::shape_offset).
@@ -425,11 +436,11 @@ PORTED_BLOCKS = {
         "propagatesSkylightDown", "rotate", "setPlacedBy", "updateShape"}),
     # On the whole face behind it, the first its placer looks at that holds it.
     "LadderBlock": ("kLadder", "kPlaceLadder", {
-        "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape", "getStateForPlacement", "mirror", "rotate",
+        "canSurvive", "createBlockStateDefinition", "getFellFromLocation", "getFluidState", "getShape", "getStateForPlacement", "mirror", "rotate",
         "updateShape"}),
     # On water (or ice, or more of what #supports_lily_pad has) with nothing wet above: its item places it on the
-    # water its holder looks at (PlaceOnWaterBlockItem). entityInside: a boat breaks it (Game::entity_inside).
-    "LilyPadBlock": ("kLilyPad", "kPlaceDefault", _PLANT | {"entityInside", "getShape"}, "PlaceOnWaterBlockItem"),
+    # water its holder looks at (PlaceOnFluidBlockItem). entityInside: a boat breaks it (Game::entity_inside).
+    "LilyPadBlock": ("kLilyPad", "kPlaceDefault", _PLANT | {"entityInside", "getShape"}, "PlaceOnFluidBlockItem"),
     # Layers of snow: one more onto the ones that are there; on a whole face, or on eight of itself; gone where a
     # light is near (randomTick). getCollisionShape is a state's: a layer lower than it looks.
     "SnowLayerBlock": ("kSnowLayer", "kPlaceSnowLayer", {
@@ -461,7 +472,7 @@ PORTED_BLOCKS = {
     # (ScaffoldingBlockItem). Its collision shape is as who asks has it (world::Who).
     "ScaffoldingBlock": ("kScaffolding", "kPlaceScaffolding", {
         "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getCollisionShape",
-        "getFluidState", "getInteractionShape", "getShape", "getStateForPlacement", "onPlace", "tick", "updateShape"},
+        "getFellFromLocation", "getFluidState", "getInteractionShape", "getShape", "getStateForPlacement", "onPlace", "tick", "updateShape"},
         "ScaffoldingBlockItem"),
     # ---- what answers a click, a hit or a step with a change of itself (server/blocks/clicked.cpp).
     # The dragon's egg: a FallingBlock (five ticks after it is placed) that is somewhere else when it is touched.
@@ -543,11 +554,11 @@ PORTED_BLOCKS = {
     # holds one stack - a click puts one more of the hand's item in, and the pot wobbles; a hopper fills and empties
     # it, a comparator reads it - and the four sherds its item had (POT_DECORATIONS). Broken by what #breaks_decorated_pots
     # has, or hit by what flies, it is cracked first and drops its sherds (loot: DynamicLoot), else itself with them.
-    # getSoundType: a cracked one sounds otherwise as it breaks - the client's, of the state (SOUND_BY_STATE).
+    # getSounds: a cracked one sounds otherwise as it breaks - the client's, of the state (SOUND_BY_STATE).
     # getMenuProvider and triggerEvent are BaseEntityBlock's; its updateShape only asks for the tick of its water.
     "DecoratedPotBlock": ("kDecoratedPot", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getCloneItemStack", "getDrops", "getFluidState",
-        "getMenuProvider", "getShape", "getSoundType", "hasAnalogOutputSignal", "isPathfindable", "mirror", "onProjectileHit",
+        "getMenuProvider", "getShape", "getSounds", "hasAnalogOutputSignal", "isPathfindable", "mirror", "onProjectileHit",
         "rotate", "triggerEvent", "updateShape", "useItemOn", "useWithoutItem", "createBlockStateDefinition",
         "getStateForPlacement", "playerWillDestroy"}),
     # ---- redstone (docs/conventions/redstone.md). What a state gives of a signal is a table (SIGNALS below),
@@ -710,7 +721,7 @@ PORTED_BLOCKS = {
     "SnifferEggBlock": ("kSnifferEgg", "kPlaceDefault", {
         "createBlockStateDefinition", "getShape", "isPathfindable", "onPlace", "tick"}),
     "FrogspawnBlock": ("kFrogspawn", "kPlaceDefault", {
-        "canSurvive", "entityInside", "getShape", "onPlace", "tick", "updateShape"}, "PlaceOnWaterBlockItem"),
+        "canSurvive", "entityInside", "getShape", "onPlace", "tick", "updateShape"}, "PlaceOnFluidBlockItem"),
     # A pulse of two ticks out of its back when the block before its face changes shape.
     "ObserverBlock": ("kObserver", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getDirectSignal", "getSignal", "getStateForPlacement",
@@ -738,9 +749,11 @@ PORTED_BLOCKS = {
         "isPathfindable", "mirror", "rotate", "tick", "triggerEvent", "updateShape", "useWithoutItem"}),
     # JukeboxBlock: one disc, which plays as long as its song is (JukeboxSongPlayer) and gives a signal while it
     # does; a comparator reads which song. setPlacedBy: an item that carries a disc places one that has it.
-    "JukeboxBlock": ("kJukebox", "kPlaceDefault", {
-        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider",
-        "hasAnalogOutputSignal", "isSignalSource", "ownSignal", "setPlacedBy", "triggerEvent", "useItemOn", "useWithoutItem"}),
+    # getStateForPlacement, neighborChanged, updateShape: `playlist_mode`, by the container over it (JukeboxBlockEntity.isInPlaylistMode).
+    "JukeboxBlock": ("kJukebox", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider", "getStateForPlacement",
+        "hasAnalogOutputSignal", "isSignalSource", "neighborChanged", "ownSignal", "setPlacedBy", "triggerEvent", "updateShape", "useItemOn",
+        "useWithoutItem"}),
     # CampfireBlock: four things cook on it, each for itself, while it is lit; what lives burns in it
     # (gen_physics: kInsideTold); a shovel, water and a splash of it put it out, what burns lights it. Smoke
     # rises higher over hay (signal_fire). BlockInfo::alt[0]: fireDamage.
@@ -793,6 +806,13 @@ PORTED_BLOCKS = {
         "canSurvive", "getFluidState", "getMaxHorizontalOffset", "getShape", "isCollisionShapeFullBlock", "isPathfindable",
         "onProjectileHit", "randomTick", "tick", "updateShape", "animateTick", "createBlockStateDefinition", "fallOn",
         "getStateForPlacement"}),
+    # The icicle, the third: it grows down alone, to four blocks and never to meet what stands under it, where it would not melt; where
+    # it would - beside a light, over what #melts_icicle_above has, where water does not stay - it falls or breaks by a random tick, but
+    # for the block it hangs or stands by. `attached`: whether a hand placed it as that block.
+    "IcicleBlock": ("kSpeleothem", "kPlaceRedstone", {
+        "canSurvive", "getFluidState", "getMaxHorizontalOffset", "getShape", "isCollisionShapeFullBlock", "isPathfindable",
+        "onProjectileHit", "randomTick", "tick", "updateShape", "animateTick", "createBlockStateDefinition", "fallOn",
+        "getStateForPlacement"}),
     "ShulkerBoxBlock": ("kShulkerBox", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getBlockSupportShape", "getDrops", "getMenuProvider",
         "getShape", "hasAnalogOutputSignal", "mirror", "propagatesSkylightDown", "rotate", "triggerEvent",
@@ -801,15 +821,13 @@ PORTED_BLOCKS = {
     # explosion and a command set it - as soul fire on what is of #soul_fire_base_blocks, as fire anywhere else
     # (BaseFireBlock.getState). Fire ages at a tick it asks for itself, burns what burns around it (the two maps
     # FireBlock.bootStrap fills: gen.py's fire::kOdds), spreads, and goes out - in the rain too; soul fire only
-    # stands. What either does to who is in it is physics' (gen_physics.HURTS_INSIDE); playerWillDestroy is heard
-    # (level event 1009: gen_mining.MINING_HOOKS). onPlace lights a portal in a frame of obsidian
-    # (server/blocks/portal_blocks.cpp). animateTick and spawnDestroyByEntityParticles (which does nothing) are the client's.
+    # stands. What either does to who is in it is physics' (gen_physics.HURTS_INSIDE). onPlace lights a portal in a
+    # frame of obsidian (server/blocks/portal_blocks.cpp). animateTick is the client's.
     "FireBlock": ("kFire", None, {
         "canSurvive", "entityInside", "getShape", "onPlace", "tick", "updateShape", "animateTick",
-        "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy", "spawnDestroyByEntityParticles"}),
+        "createBlockStateDefinition", "getStateForPlacement"}),
     "SoulFireBlock": ("kSoulFire", None, {
-        "canSurvive", "entityInside", "getShape", "onPlace", "updateShape", "animateTick", "getStateForPlacement",
-        "playerWillDestroy", "spawnDestroyByEntityParticles"}),
+        "canSurvive", "entityInside", "getShape", "onPlace", "updateShape", "animateTick", "getStateForPlacement"}),
     # ---- the sculk catalyst (server/blocks/sculk.cpp): it blooms where something dies within eight blocks of it that
     # would have left experience, and what that was worth spreads from there as sculk (SculkSpreader, in its block
     # entity: the cursors a Gadget keeps). Its tick ends the bloom. getMenuProvider and triggerEvent are
@@ -1027,7 +1045,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
                "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock",
                "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway", "kTrialSpawner", "kCreakingHeart",
-               "kSculkSensor", "kSculkShrieker", "kIce"]
+               "kSculkSensor", "kSculkShrieker", "kIce", "kIceCrystal", "kBrittleIce"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1053,7 +1071,10 @@ NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "Barr
                  "TrapDoorBlock", "ConduitBlock", "LightBlock", "CandleBlock", "LightningRodBlock", "BaseRailBlock", "ShelfBlock",
                  "CopperGolemStatueBlock", "DriedGhastBlock", "DecoratedPotBlock", "EnderChestBlock", "SculkSensorBlock",
                  "CalibratedSculkSensorBlock", "SculkShriekerBlock"}
-# Classes whose getSoundType says which sounds by the state, and whose placing is heard as the block's own all the
+# Classes whose blocks the general rule of gen.placement_kind would take for plain ones - their hooks are none it asks for - and which are not
+# ported yet.
+UNPORTED_BLOCKS: set[str] = set()
+# Classes whose getSounds says which sounds by the state, and whose placing is heard as the block's own all the
 # same: a decorated pot is cracked only as it breaks, which its client hears of the state it is shown.
 SOUND_BY_STATE = {"DecoratedPotBlock"}
 # What a block that holds water by itself (SimpleWaterloggedBlock) does when a fluid comes to it, or
@@ -1073,7 +1094,7 @@ LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlo
 # SpeleothemBlock, by class: getMaxGrowthLength() - how long a column that hangs grows - and
 # getStalactiteLandingSound(), the level event of one that broke where it fell. BlockInfo::alt of a kSpeleothem:
 # [0] the block it grows under (its field blockToGrowOn), [1] the length, [2] the event.
-SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045)}
+SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045), "IcicleBlock": (4, 1055)}
 
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
@@ -1107,6 +1128,7 @@ STATE_LAYOUTS = {
     "minecraft:medium_amethyst_bud": _CLUSTER,
     "minecraft:large_amethyst_bud": _CLUSTER,
     "minecraft:amethyst_cluster": _CLUSTER,
+    "minecraft:ice_crystal": _CLUSTER,
     "minecraft:bubble_column": [("drag", ["true", "false"])],
     "minecraft:fire": [("age", [str(i) for i in range(16)]), ("east", ["true", "false"]), ("north", ["true", "false"]),
                        ("south", ["true", "false"]), ("up", ["true", "false"]), ("west", ["true", "false"])],
@@ -1158,6 +1180,9 @@ STATE_LAYOUTS = {
     "minecraft:dried_ghast": [("facing", ["north", "south", "west", "east"]), ("hydration", ["0", "1", "2", "3"]),
                               ("waterlogged", ["true", "false"])],
     # SpeleothemBlock's: the sulfur spike and - which a spike beside one asks about (#speleothems) - the pointed dripstone
+    # ...and the icicle, whose `attached` comes ahead of what the class has.
+    "minecraft:icicle": [("attached", ["true", "false"]), ("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
+                         ("vertical_direction", ["up", "down"]), ("waterlogged", ["true", "false"])],
     "minecraft:sulfur_spike": [("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
                                ("vertical_direction", ["up", "down"]), ("waterlogged", ["true", "false"])],
     "minecraft:pointed_dripstone": [("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
@@ -1211,7 +1236,7 @@ FAMILY_LAYOUTS = {
     "chiseled_bookshelf": ({"ChiseledBookShelfBlock"}, [("facing", _HORIZONTAL)] +
                            [(f"slot_{i}_occupied", _BOOL) for i in range(6)]),
     "ender_chest": ({"EnderChestBlock"}, [("facing", _HORIZONTAL), _WET]),
-    "jukebox": ({"JukeboxBlock"}, [("has_record", _BOOL)]),
+    "jukebox": ({"JukeboxBlock"}, [("has_record", _BOOL), ("playlist_mode", _BOOL)]),
     "brewing_stand": ({"BrewingStandBlock"}, [(f"has_bottle_{i}", _BOOL) for i in range(3)]),
     "lectern": ({"LecternBlock"}, [("facing", _HORIZONTAL), ("has_book", _BOOL), ("powered", _BOOL)]),
     "campfire": ({"CampfireBlock"}, [("facing", _HORIZONTAL), ("lit", _BOOL), ("signal_fire", _BOOL), _WET]),
@@ -1596,7 +1621,7 @@ ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMea
               "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass",
               "kTrident", "kWindCharge", "kFishingRod", "kMobBucket",
               "kItemFrame", "kPainting", "kArmorStand", "kCushion", "kBoat", "kMinecart", "kFoodOnAStick", "kShears", "kLead",
-              "kKnowledgeBook"]
+              "kKnowledgeBook", "kIceBall"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1625,16 +1650,15 @@ PORTED_ITEMS = {
     # use: a map of where its holder stands (Game::use_empty_map).
     "EmptyMapItem": ("kEmptyMap", {"use"}),
     # interactLivingEntity: what the item does to something that lives, asked by the entity's handler for the item in
-    # the hand (server/mobs/interact.cpp, Game::interact_on) - a name tag names it (name_with_tag), a dye dyes a sheep
-    # (dye_sheep; what a dye does to a sign is the sign's, SignApplicator). No kind of their own: nothing else asks.
+    # the hand (server/mobs/interact.cpp, Game::interact_on) - a name tag names it (name_with_tag). No kind of its own: nothing else
+    # asks. (A dye has no hook: what it does to a sheep is the sheep's, to a sign the sign's, SignApplicator.)
     "NameTagItem": ("kPlain", {"interactLivingEntity"}),
-    "DyeItem": ("kPlain", {"interactLivingEntity"}),
     # useOn: whom its holder leads is tied to the fence (server/entities/leashes.cpp: Game::bind_led) - as a click on the fence
     # without it does (FenceBlock.useWithoutItem). That it puts a mob on a lead is the entity's (Entity.interact).
     "LeadItem": ("kLead", {"useOn"}),
     # use: its block is placed on the water its holder looks at - a source, nothing wet above (the lily pad,
     # frogspawn). useOn: nothing ("PASS"): it is not placed against a block.
-    "PlaceOnWaterBlockItem": ("kPlaceOnWater", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "use",
+    "PlaceOnFluidBlockItem": ("kPlaceOnWater", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "use",
                                                 "useOn"}),
     # updatePlacementContext: used on scaffolding, the piece goes to the end of the row, the way its holder looks
     # (or up); mustSurvive is false - one that nothing holds is placed, and falls (server/blocks/attached.cpp).
@@ -1651,8 +1675,9 @@ PORTED_ITEMS = {
     # about the way home (server/end/crystals.cpp).
     "EndCrystalItem": ("kEndCrystal", {"useOn"}),
     # use: thrown the way its holder looks (server/entities/projectiles.cpp: Game::throw_item) - a snowball, an egg of any
-    # colour, a pearl. Each is a ProjectileItem too but the pearl (asProjectile: what a dispenser makes of it).
+    # colour, a pearl, a ball of ice. Each is a ProjectileItem too but the pearl (asProjectile: what a dispenser makes of it).
     "SnowballItem": ("kSnowball", {"use"}),
+    "IceBallItem": ("kIceBall", {"use"}),
     "EggItem": ("kEgg", {"use"}),
     "EnderpearlItem": ("kEnderPearl", {"use"}),
     # use: drawn, for as long as the button is down (getUseDuration: an hour of ticks) - releaseUsing: and shot, as
@@ -1711,7 +1736,7 @@ PORTED_ITEMS = {
     "SpyglassItem": ("kSpyglass", {"finishUsingItem", "getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
     # use: held up; releaseUsing: thrown, or - in water and rain, of one with riptide - who holds it flies (server/entities/tridents.cpp).
     "TridentItem": ("kTrident", {"getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
-    # use: thrown (server/entities/wind_charges.cpp); a dispenser's is a row of DISPENSER_SHOTS.
+    # use: thrown (server/entities/wind_charges.cpp); a dispenser's: gen_dispense.SHOT_AS.
     "WindChargeItem": ("kWindCharge", {"use"}),
     # use: the hook is cast, or drawn in (server/entities/fishing.cpp).
     "FishingRodItem": ("kFishingRod", {"use"}),
@@ -1734,16 +1759,9 @@ PORTED_ITEMS = {
     # use: the recipes its component names are learnt (server/records/recipe_book.cpp: Game::use_knowledge_book).
     "KnowledgeBookItem": ("kKnowledgeBook", {"use"}),
 }
+# ...and those that are not ported yet: they do nothing.
+UNPORTED_ITEMS: set[str] = set()
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
-# ProjectileDispenseBehavior: the kinds of item a dispenser shoots, and as what (gen::dispenser::kShoot*) - all there are.
-# (The pearl is no ProjectileItem: a dispenser drops it.)
-DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg", "kSplashPotion": "kShootSplashPotion",
-                   "kLingeringPotion": "kShootLingeringPotion", "kExperienceBottle": "kShootExperienceBottle",
-                   "kFireworkRocket": "kShootRocket", "kWindCharge": "kShootWindCharge", "kFireCharge": "kShootFireCharge"}
-# ...and those whose DispenseConfig says more than how hard and how wide - the event that is heard, and (which the jar's
-# statics do not show: FireworkRocketItem.getEntityJustOutsideOfBlockPos, WindChargeItem.createDispenseConfig, FireChargeItem's) where it leaves:
-# server/redstone/dispensers.cpp has both.
-DISPENSER_EVENTS = {"kFireworkRocket": 1004, "kWindCharge": 1051, "kFireCharge": 1018}
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.
@@ -1785,7 +1803,7 @@ UNPORTED_BONEMEAL = {}
 # Item.useOn of an item with a BLOCK_TRANSFORMER component (26.x: an axe is no class any more, it
 # is this component naming data/minecraft/block_transformer/axe.json): the transformers whose
 # every transform the server has a word for (block_transforms below, server/items/transformers.cpp).
-PORTED_TRANSFORMERS = {"minecraft:axe", "minecraft:hoe", "minecraft:shovel"}
+PORTED_TRANSFORMERS = {"minecraft:axe", "minecraft:hoe", "minecraft:honeycomb", "minecraft:shovel"}
 # ...and the ones it leaves alone, with what they would take.
 UNPORTED_TRANSFORMERS: dict = {}
 # BuiltInLootTables that a click on a block runs (Block.dropFromBlockInteractLootTable), by the name the
@@ -1837,13 +1855,14 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
         for i, tr in enumerate(json.loads(vanilla.zip.read(f"data/minecraft/block_transformer/{short}.json"))):
             where = f"block transformer {name}, transform {i}"
             extra = set(tr) - {"block_state_provider", "item_damage_per_use", "sound", "particle", "transform_type",
-                               "update_from_neighbors", "disallowed_faces", "loot", "drop_strategy"}
-            if extra:  # consume_on_use
+                               "update_from_neighbors", "disallowed_faces", "loot", "drop_strategy", "consume_on_use"}
+            if extra:
                 die(f"{where}: {sorted(extra)} - server/items/transformers.cpp has no word for that")
             provider = tr["block_state_provider"]
             if provider.get("type") != "minecraft:rule_based" or set(provider) != {"type", "rules"}:
                 die(f"{where}: its provider is not rules alone")
-            if not isinstance(tr["sound"], str):
+            heard = tr.get("sound")     # (Optional: of one that says none nothing is heard, kNoSound)
+            if heard is not None and not isinstance(heard, str):
                 die(f"{where}: a sound that is no registered event")
             start = len(rules)
             for rule in provider["rules"]:
@@ -1885,7 +1904,7 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
             strategy = tr.get("drop_strategy", "from_middle")
             if strategy not in ("from_middle", "clicked_face") or ("loot" not in tr and "drop_strategy" in tr):
                 die(f"{where}: drop_strategy {strategy}")
-            flags |= 4 if strategy == "clicked_face" else 0
+            flags |= (4 if strategy == "clicked_face" else 0) | (0 if tr.get("consume_on_use", True) else 8)
             if "loot" in tr and tr["loot"] not in INTERACT_TABLES.values():
                 die(f"{where}: its loot table {tr['loot']} is not one of gen_game.INTERACT_TABLES")
             loot = 1 + list(INTERACT_TABLES.values()).index(tr["loot"]) if "loot" in tr else 0
@@ -1894,8 +1913,8 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
             damage = tr.get("item_damage_per_use", 0)
             if not isinstance(damage, int) or not 0 <= damage <= 255:
                 die(f"{where}: item_damage_per_use {damage}")
-            transforms.append((start, len(rules) - start, sound(tr["sound"]), particles[tr.get("particle", "none")],
-                               sum(1 << faces.index(f) for f in tr.get("disallowed_faces", [])), flags, tr["sound"], damage, loot))
+            transforms.append((start, len(rules) - start, 0xFFFF if heard is None else sound(heard), particles[tr.get("particle", "none")],
+                               sum(1 << faces.index(f) for f in tr.get("disallowed_faces", [])), flags, heard or "minecraft:nothing", damage, loot))
         transformer_first.append(len(transforms))
     if any(v >= 1 << 16 for tr in transforms for v in tr[:4]) or len(transforms) > 255:
         die("the block transforms do not fit their table")
@@ -1908,13 +1927,14 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
          "    unsigned short sound;              // sound_event id\n"
          "    unsigned short level_event;        // TransformParticle.levelEvent, 0 = none\n"
          "    unsigned char disallowed_faces;    // a bit a Direction\n"
-         "    unsigned char flags;               // kTransformFromNeighbors | kTransformCopperChest\n"
+         "    unsigned char flags;               // kTransform*, below\n"
          "    unsigned char item_damage;         // itemDamagePerUse: what the stack wears by (hurtAndBreak)\n"
          "    unsigned char loot;                // what the click gives besides: gen::loot::kInteractTables[loot], 0 = nothing\n"
          "};\n"
          "inline constexpr unsigned char kTransformFromNeighbors = 1;  // updateFromNeighbors: Block.updateFromNeighbourShapes first\n"
          "inline constexpr unsigned char kTransformCopperChest = 2;    // TransformType.COPPER_CHEST: the other half is shown too\n"
          "inline constexpr unsigned char kTransformDropAtFace = 4;     // DropStrategy.CLICKED_FACE: its loot comes out of the face clicked\n"
+         "inline constexpr unsigned char kTransformKeepsItem = 8;      // consumeOnUse is false: a stackable item is not used up\n"
          "// A rule: this block becomes that one with its properties (CopyPropertiesProvider) - `into` is the\n"
          "// first state of it, the offset stays - or (kRuleExact) the state `into` as it is. 0: a block the server\n"
          "// cannot simulate, nothing is done. kRuleAirAbove: only with air (#air) on the block.\n"
@@ -1958,7 +1978,7 @@ def ported_item(game_item: dict) -> str:
     """ItemInfo::kind of an item: its own class's in PORTED_ITEMS, the hook set checked; else kPlain."""
     cls = game_item["class"][0]
     if cls not in PORTED_ITEMS:
-        if "use" in game_item["hooks"]:
+        if "use" in game_item["hooks"] and cls not in UNPORTED_ITEMS:
             die(f"{game_item['name']}: {cls} has a `use` of its own and is not in PORTED_ITEMS: it would be used by its components")
         return "kPlain"
     kind, hooks = PORTED_ITEMS[cls]
@@ -2222,8 +2242,17 @@ class Recipes:
                 die(f"{where}: a result with components of its own, which item/recipes.cpp does not put on")
         return (name, kname, a, b, 0, ings, item, count, 0)
 
+    def dye_colors(self, cls: str, field: str) -> list[int]:
+        """A ColorCollection of numbers that a class makes as it is loaded: by DyeColor id, the order of the record's fields."""
+        from gen import pseudo_of
+        m = re.search(rf"^\s+{field} = new ColorCollection\((.*)\);$", pseudo_of(self.v["id"], [cls], r"static \{\}"), re.M)
+        found = [int(x) for x in re.findall(r"Integer\.valueOf\((-?\d+)\)", m.group(1))] if m else []
+        if len(found) != 16:
+            die(f"{cls}.{field}: not a ColorCollection of sixteen numbers")
+        return found
+
     def dye_tables(self) -> str:
-        """DyeColor's colours by id, and the colour of each BannerItem (AbstractBannerBlock.getColor)."""
+        """The dyes' colours by DyeColor's id, and the colour of each BannerItem (AbstractBannerBlock.getColor)."""
         colors = self.game["enums"]["net.minecraft.world.item.DyeColor"]
         if [c["id"] for c in colors] != list(range(16)):
             die("DyeColor is not sixteen colours by id")
@@ -2239,10 +2268,12 @@ class Recipes:
         if len(banners) != 16:
             die(f"{len(banners)} banner items: read ShieldDecorationRecipe and BannerDuplicateRecipe again")
         banners.sort()
-        return ("// DyeColor.textureDiffuseColor (what DyedItemColor.applyDyes mixes) and fireworkColor (what a firework star's\n"
-                "// colours are), by DyeColor id.\n"
-                "inline constexpr unsigned kDyeDiffuse[16] = {" + ", ".join(hex(c["textureDiffuseColor"] & 0xFFFFFFFF) for c in colors) + "};\n"
-                "inline constexpr unsigned kDyeFirework[16] = {" + ", ".join(hex(c["fireworkColor"]) for c in colors) + "};\n"
+        diffuse = self.dye_colors("net.minecraft.util.CommonColors", "TEXTURE_TINT_COLORS")
+        firework = self.dye_colors("net.minecraft.world.item.component.FireworkExplosion", "DEFAULT_COLOR_TINTS")
+        return ("// CommonColors.TEXTURE_TINT_COLORS (what DyedItemColor.applyDyes mixes) and FireworkExplosion.DEFAULT_COLOR_TINTS (what a\n"
+                "// firework star's colours are), by DyeColor id.\n"
+                "inline constexpr unsigned kDyeDiffuse[16] = {" + ", ".join(hex(c & 0xFFFFFFFF) for c in diffuse) + "};\n"
+                "inline constexpr unsigned kDyeFirework[16] = {" + ", ".join(hex(c) for c in firework) + "};\n"
                 "// BannerItem.getColor: each banner item's colour (DyeColor id), ascending by item.\n"
                 "struct BannerColor {\n    unsigned short item;\n    unsigned char color;\n};\n"
                 "inline constexpr BannerColor kBannerColors[16] = {\n"

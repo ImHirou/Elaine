@@ -1,10 +1,10 @@
 # What is kept on disk
 
 A chunk's bytes are `world/chunk_io.*`'s, the game's part of them `server/save/persist.cpp`'s;
-both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 5, its block
-entities 8, its entities 8, a player's file 22, a map's 4, `portals.bin` 1 or 2, `poi.bin` 1 or 2, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
+both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 7, its block
+entities 9, its entities 9, a player's file 23, its statistics 2, a map's 4, `portals.bin` 1 or 2, `poi.bin` 3, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
 declared: `world/chunk_io.cpp`, `server/save/persist.hpp`, `player_data.hpp`). Ids in them
-are this data version's (`world.json` says which); **what a data pack brought has the number the world has given it** (`world.json`: `registries`), which is not
+are those of the data version that wrote the file, which each file says ("Files of an older version", below); **what a data pack brought has the number the world has given it** (`world.json`: `registries`), which is not
 always the one of this run: who reads or writes one goes by `reg::from_file` and `reg::to_file` (`data-packs.md`, "Numbers"). A world that has any is of
 `format` 2, so that no server from before there were any opens it and takes such a chunk for a broken one; one that was made of a preset (`dimensions`: what each of its dimensions was made with, as
 the preset has it, and `null` for one of the three that it has not; `data-packs.md`, "Dimensions") is of 4, for a server that knows nothing of that would go on with other terrain (3 was such a one for a few days: it is read, and written as 4); every other stays of 1. Whom something names is kept as a UUID, and is looked for when
@@ -13,7 +13,7 @@ it is asked for, not only as it is read: that one's chunk may be the next to com
 log says so. Who sits on something is kept behind it, in the chunk of what they all sit on in the end - or in the file of the
 one player among them (`riding.md`, "Death, chunks, dimensions"). Anything that is read back goes through a reader that
 refuses what it does not know - a stack through `item::read_kept` (written by `write_kept`), a section through `Section::load` - and
-a chunk that cannot be read is generated anew and said so in the log, never half taken. New state that should
+a chunk that cannot be read is generated anew, never half taken, and what it was is kept ("What cannot be read"). New state that should
 survive a restart is written there, marked (`Dimension::mark_dirty`) when it changes, and gets a line in
 `the_world_is_kept` (run.py) - or, when it needs time to pass, a scenario of its own that stops the server and
 starts it again (`falling_block_survives_a_restart`, `a_tick_waits_for_its_chunk`). What an import cannot make
@@ -84,13 +84,99 @@ one of the three that is not as high as it always was, for the log alone (`note_
 is `false` in a world that was made without structures and has no list of them (a flat one): a pack's dimension has none either.
 
 **Where a file's heights begin.** What counts from a dimension's lowest section says where that is, unless it is where the game's own has it: a chunk by the flag 128 and
-the byte behind its count of sections (without it 24 sections begin at -4 and 16 at 0), `poi.bin` and `portals.bin` by being of version 2
-(`lowest_unsaid`). So the files of a world like the game's are byte for byte what they were, and a server from before reads them. **A dimension that lies otherwise than when a file was written** - a
+the byte behind its count of sections (without it 24 sections begin at -4 and 16 at 0), `portals.bin` by being of version 2
+(`lowest_unsaid`). `poi.bin` says it always, since version 3. **A dimension that lies otherwise than when a file was written** - a
 data pack came, or went - reads it to its own heights, as vanilla does (`SerializableChunkData.parse`): each section, tick and mark to where it was, what is outside of the
 world left out, what is new air and plains. The chunk is not written for that, so what is left out is there again with the pack, until something in the chunk
 changes. Who comes, goes or stands in it is no change: vanilla has entities in files of their own, and here such a chunk is written as the bytes it was read from, with
 other entities (`OtherHeight`, held beside the chunk for as long). (Vanilla keeps a heightmap of the old bottom if it is as many bits wide, and puts the marks of `PostProcessing` by their place in the list: both are off by the
 difference. Here the maps are made anew and the marks go with their blocks.) What is told by its own y - a block entity, an entity, a structure's box, a raid - needs none of this.
+
+## What cannot be read
+
+**It is somebody's all the same, and nothing is written over it.** Which way depends on what it is:
+
+- **Of a newer version of the game than this server, or of one that it does not know, it is whole**: a server of that version reads it. A chunk stays in its region and is not saved here (`ChunkStore::left_`): what stands there
+  meanwhile is the generator's, and nothing that is done there is kept - which the log says, with the first and with every tenfold. A player with such a file is not let in, and is told why (`Hub::route`, `player_is_newer`): in
+  a world whose `world.json` was put back from a copy of before that is everybody, and with their own version again everything is there. To set these aside as well would leave a world full of holes to be mended by hand.
+- **What is broken goes into a file of its own before anything takes its place.** A player's file is moved to `<file>.unreadable` (`set_aside`; `-2`, `-3` behind that: the first stays the first; vanilla's `_corrupted_`) and whose it was is new; of
+  one of which only a part cannot be read - its statistics, what it rode - a copy goes there, and the rest is taken (`MailKind::kNotRead`). `poi.bin`, `portals.bin`, `raids.bin`, `dragon_fight.bin`, `scoreboard.bin` and `storages.bin` are moved the
+  same way. A chunk's bytes, or a part's (its block entities, its entities: a stack that is none, a type there is not), go into `unreadable/<what>.<x>.<z>.<checksum>` beside the regions, by a worker and synced before the
+  region is written (`ChunkStore::put_aside`), the same bytes once. Up to 4096 files and 256 MB since the start; of what is more, or where that fails - the disk is full -, the chunk is left as it is and not saved.
+- **What the disk does not give is not there to be judged**: the player is not let in, a region that cannot be opened is not written.
+- A server that only reads the world touches none of it. The log names the file, always.
+
+Whoever adds a file, or a part of one: a reader that refuses says so to one of these, and never goes on in silence. A stack that is none is lost alone: `item::read_kept` stands behind it, whatever it was.
+
+## Files of an older version
+
+A file of ours has numbers where vanilla's has names, and every version of the game puts its own things in between. **A world is opened as the version left it that
+wrote it, and each of its files is this version's from when it is next written.** Nothing is converted ahead of time: a world of a hundred thousand chunks opens as
+fast as ever, and a chunk that nobody comes near stays what it was for years. (A chunk of 26.3 is written once it was read, as one that was just made is: "The biomes of a chunk of 26.3".)
+
+**Every file, and every part of one that is read by itself, says the data version whose numbers it holds** - a chunk behind its flags, its block entities and its
+entities each behind their version (`record::Of`: they are the game's, are read by it, and stand in a chunk whose other bytes may be an older version's: `OtherHeight`), what a
+player's file has of its vehicle by the same, the file itself behind the dimension, its statistics, `poi.bin`. What says none is of 26.3, for until 26.4 none did (`older::kUnsaid`). What has no
+number of a registry says nothing either: maps (their colours are the game's own table, which only grows), `portals.bin`, `raids.bin`, `dragon_fight.bin`, the
+scoreboard, the storages; an advancement is kept by a number made of its names, and so is a recipe - but for four days of December 2026 a known recipe was a bit in the order of 26.3's (`recipes_26_3`).
+
+**Whoever reads a number of a registry out of a file asks what it is now** (`world/older.hpp`):
+
+```cpp
+const older::Numbers* old;                                   // null: this version's
+if (!older::numbers_of(version, old)) ...                    // of none that this server reads
+const u32 type = older::now(old, Kind::kEntityType, r.varint());
+```
+
+- A file of this version pays the comparison of its data version, and one with null a number. (`older::now` of a registry that packs add to is `reg::from_file` in one with it.)
+- `kGone` is what is there no more, and what never was: `had` tells the two apart. **What was there and is gone takes nothing with it** - that effect, that sound, that point of
+  interest -; what never was is no file. Of an item, a block, an entity's type nothing has gone yet, and `older.py` stops where one does: a stack of no item is no stack, and a player's file
+  with one is a player who has lost everything. Whoever comes to that teaches the readers first.
+- A reader is new when a number is: what is added to a file goes through `now` where it is read, though no version has moved it yet.
+
+**The numbers of an older version are worked out, not written down.** `older_rows.hpp` has for each step from a version to the next which runs of the later one's list make the
+earlier one's, the few names that are gone and what became of them (read in the data fixes), and the blocks that got a property. `tools/mcgen/older.py` writes it out of the two versions' reports (`--write`), and says
+without a word of its own whether it is right. Of the older version's names the server knows one number more, made of all of them: what comes out has to come to that, or no file of that version is read and no world of it
+opened (`Making::all`). So nothing of the jar is committed, and a mistake is a server that does not start. Steps go one behind the other: 26.3 by way of 26.4 to 26.4.1.
+
+**When the server moves to another version**: enter it in `older.py`'s `RELEASES`, `--write`; until then nothing compiles (`has_a_step`). It stops for a registry that moved and has no `Kind`, for a block whose states changed
+in a way it does not know, and for what is gone and has no `BECOMES`. Then the forms: a component whose `STREAM_CODEC` changed is read as the older version laid it out for a file of before (`item/components.cpp`, "as 26.3 laid it
+out" - what a file has of a component is what a client was sent then), and what a data fix does for vanilla's files is done for ours:
+
+| What 26.4 changed | Here |
+|---|---|
+| a sound may be absent (`DefaultComponentSoundRemainderFix`: one that is not named was the default) | of a stack by its form: there always was one; `intentionally_empty` is none now. In a tag by the fix itself |
+| tags in files: what a mob wears, what an import kept, a chest's own | `nbt/upgrade` (`in_bytes`), as a template's (`old-versions.md`) |
+| `flowing_water`, `flowing_lava` are gone (`FluidRenameFix`) | the ticks a chunk has scheduled are of the fluid; where both stood in one place the first counts |
+| a biome is a block's, no cell's (`MoveNoiseBiomesFix`) | "The biomes of a chunk of 26.3", below |
+| a chunk of before is blended into the ground that is made beside it (`BlendingDataFix`, `Blender`) | not done, as it never was here: at the edge of what was explored there may be a step |
+| light, heightmaps, what else a fix clears (`ClearLevelChunkHeightmapsFix`) | not kept: they follow from the blocks |
+
+**The biomes of a chunk of 26.3** are of its cells of four blocks (versions before 7 of a chunk's file). What 26.3 told of a block was the biome of the nearest of eight cells, each moved a little by the
+world's seed, and at a chunk's edge four of them are the next chunk's. So a chunk with cells is made of nine: a worker finds that it has them and hands its bytes back, and is asked again with where those of the eight around it are
+(`ChunkStore::look_around`; a region that is not open is opened first). What is kept of them gives the ring of cells about the chunk (`cells_from`, `CellsAround`), of those that are not kept the generator does, and
+`blocks_of_cells` makes the blocks'. The chunk is then to be written (`Chunk::dirty`): it was asked for nine chunks' bytes once and is not again, and what somebody does with `/fillbiome` in the next chunk does not
+come to lie in this one. One of the eight that is of this version already has its blocks' biomes and no cells: the cell is found again in a block that went by it (`block_of_cell`). (Vanilla takes the cell's first block, which is
+as often a neighbour's: `ChunkStatusTasks.makeNoiseBiomeResolver`. There a border may move a little by which of two chunks was read first; here every block has what it was told to have.) An import writes such a chunk as 26.3 did
+(`encode_chunk`, `cells`), and it goes the same way.
+
+**A chunk of vanilla's from before the world went below y 0** (1.17 and older), upgraded by a newer version and not visited since, says `empty` and what it is to become (`retrogen`, `below_zero_retrogen` until 26.3; `finished` in
+`import.cpp`): everything that was built in it is there, and nothing beneath. An import takes it as it lies and marks what it keeps of it (`kNothingBeneath`, first byte of `Chunk::keep`); as it is first read the generator makes the chunk, and
+of that what lies below y 0 is put beneath (`put_beneath`): blocks, biomes, block entities, who is to be made, what is to flow. The old bottom's bedrock becomes deepslate, and a column that had none stays empty all the way down, as vanilla has it. (Vanilla goes through its
+statuses again with a chunk as high as that; here it is what the seed has there, and so goes on in the chunks around.) In a world without terrain it stays as it is, bedrock and all. The log says how many there were.
+
+**What goes wrong, and what then**:
+
+- *The server ends in the middle.* Every file is one version's or the other's, and says which. `world.json` is this version's and on the disk before anything else is written (`open_it`).
+- *An older server is started on the world afterwards.* It refuses it by `world.json`'s `data_version`, as this one refuses a newer world: what it does not know it would take for broken, and make anew.
+- *One file is put back from a copy of before.* It says what it is of, and is read so. (`world.json` as well: it is of the older version again, and is written once more.) What data packs brought is the one thing a file does not say itself: the names are in `world.json`, which has to be no older than the rest (`reg::from_file` says so once). Where they begin has moved with the jar's: in a file of
+  then they stand behind as many entries as there were then, in one of now behind as many as there are now, and `registries.jar` is set to that as the world opens (`packs/start.cpp`).
+- *The world is only read* (`saving.world`): it is read all the same, and stays what it was. Not while what is kept of players is written: an older server would take such a file for none.
+- *A file is of a version there never was* - of a snapshot, of one that is to come: "What cannot be read", above.
+- *This build is wrong* - a step that does not hold (`Making::all`) -: the server opens no world at all, whichever version it was last written by (`all_worked_out`), for files of every version may be in it.
+
+*Tested by*: `Older.*` (the numbers), `OlderFiles.*` (a file of each kind written out by hand), `OlderCells.*` (biomes), `Unread.*`; the scenarios `older_*` open two worlds that the server of 26.3 made (`tests/integration/data/world_26_3*.zip`, one
+with data packs) and ask them what that server was asked of them (`kept_world.py`: the next version gets two of 26.4 beside them) - as they are, after a restart, with a file of before put back, killed as it writes.
 
 **A world that is not written** (`WorldInfo::writes`, `saving.world`): everything is read as ever, and whatever would write asks first. The ways to the disk are
 few, and each knows by itself: `world::ChunkStore` keeps what is saved as bytes in memory, from which the chunk is read when it is asked for again - the

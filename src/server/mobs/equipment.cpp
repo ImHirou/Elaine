@@ -281,7 +281,7 @@ void Game::drop_preserved_equipment(u32 row) {
         const ItemStack stack = c->worn[s];
         const u32 now = ents_.by_slot(slot);
         set_mob_item(now, s, {});
-        spawn_item(stack, ents_.x[now], ents_.y[now], ents_.z[now], 10);  // spawnAtLocation
+        spawn_at_location(stack, ents_.x[now], ents_.y[now], ents_.z[now]);
     }
 }
 

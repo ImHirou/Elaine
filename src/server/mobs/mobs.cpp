@@ -295,7 +295,7 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.movement_speed = ents_.attrs.value(slot, attr::kMovementSpeed);
     s.on_ground = mv.body.on_ground;
     s.in_water = mv.body.in_water, s.eyes_in_water = mv.body.eyes_in_water;
-    s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
+    s.in_lava = phys::is_in_lava(mv.body);
     s.malus = mobs::kMalus[mobs::kMalusRow[type]];
     if (UNLIKELY(mob.classes & mobs::kClassTamableAnimal)) s.malus = malus_of(row, mind_of(slot));
     if (UNLIKELY(heart_bound(row))) {  // Creaking.setTransient, and what its navigation's search asks (HomeNodeEvaluator)
@@ -401,6 +401,9 @@ void Game::store_self(u32 row, const ai::Self& self) {
 void Game::think(MobTick& t) {
     ai::Mind& m = t.mind;
     const ClassHooks& own_code = hooks_of(m.type);
+    // Mob.isLookControlActive: not in the tick behind a command that turned it (Mob.tick forgets it at its end - of one that dies
+    // or has no thought as well).
+    if (UNLIKELY(m.bits & ai::kLookHeld)) m.bits &= static_cast<u8>(~ai::kLookHeld), t.self.look_held = true;
     const bool creaking = UNLIKELY(t.type.classes & mobs::kClassCreaking);
     if (creaking) creaking_looks(t);             // (the head of Creaking.aiStep, which comes before Monster's: mob_creaking.cpp)
     m.steer.xxa *= 0.98f, m.steer.zza *= 0.98f;  // applyInput
@@ -481,7 +484,7 @@ void Game::think(MobTick& t) {
     } else if (LIKELY(!frozen)) {
         ai::move_control(m, t.self, world_);
     }
-    if (UNLIKELY(frozen))
+    if (UNLIKELY(frozen || t.self.look_held))
         ;
     else if (UNLIKELY(own_code.look_control != nullptr))
         own_code.look_control(t);
@@ -1069,16 +1072,12 @@ void Game::tell_mind(u32 pi, u32 row, const ai::Mind& mind, u32 subscription, bo
             told.x = n.x, told.y = n.y, told.z = n.z, told.type = n.type;
         }
         const std::span<const cb::DebugNode> all{nodes};
-        const cb::DebugPath packed{p.reached,
-                                   static_cast<i32>(p.next),
-                                   p.target.x,
-                                   p.target.y,
-                                   p.target.z,
-                                   all.subspan(path_at, open_at - path_at),
-                                   all.subspan(open_at, closed_at - open_at),
-                                   all.subspan(closed_at, targets_at - closed_at),
-                                   all.subspan(targets_at),
-                                   mind.nav.max_distance_to_waypoint};
+        const cb::DebugPath packed{p.reached, static_cast<i32>(p.next), p.target.x, p.target.y, p.target.z,
+                                   all.subspan(path_at, open_at - path_at), all.subspan(open_at, closed_at - open_at),
+                                   all.subspan(closed_at, targets_at - closed_at), all.subspan(targets_at),
+                                   mind.nav.max_distance_to_waypoint,
+                                   // getStuckCountdown: "Math.max(100 - (this.tick - this.lastStuckCheck), 0)"
+                                   std::max(java_sub(100, java_sub(mind.nav.tick, mind.nav.last_stuck_check)), 0)};
         bytes.commit(packed.encode(bytes.reserve(packed.bound())));
     }
     send(pi, cb::DebugEntityValue{ents_.net_id(row), subscription, value, {bytes.data, bytes.len}});

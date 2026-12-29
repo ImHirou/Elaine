@@ -96,8 +96,8 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     take_spectators(ents_.handle(ents_.by_slot(slot)), dimension, a);  // Entity.teleportSpectators
     if (UNLIKELY(player != kNone)) {
         Departure& d = *departure_of(ents_.by_slot(player));
-        d.vehicle.resize(17);
-        put_uuid(put_u8(d.vehicle.data(), record::kEntitiesVersion), d.arrival.mount);
+        d.vehicle.resize(record::kOfBytes + 16);
+        put_uuid(record::put_of(d.vehicle.data(), record::kEntitiesVersion), d.arrival.mount);
         d.vehicle.insert(d.vehicle.end(), cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
     } else {
         Crossers::One& one = crossers_to(dimension, record::kEntitiesVersion)->list.emplace_back();
@@ -354,7 +354,8 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
             // EndPortalBlock.getPortalDestination, into the end: the platform under ServerLevel.END_SPAWN_POINT
             // (100, 50, 0), facing west; "if (entity instanceof ServerPlayer) spawnPos = spawnPos.subtract(0, 1, 0)".
             if (!chunks_here(98, -2, 102, 2, at_once, true)) return Found::kWaits;
-            create_end_platform({100, 49, 0});  // "BlockPos.containing(spawnPos).below()"
+            // "if (!entity.isSpectator()) createEndPlatform(newLevel, BlockPos.containing(spawnPos).below(), true)"
+            if (LIKELY(!who.spectator)) create_end_platform({100, 49, 0});
             out.x = 100.5, out.y = who.player ? 49.0 : 50.0, out.z = 0.5;
             settle_motion(who, 90.0f, 0.0f, kDelta | kRelXRot,
                           out);  // Direction.WEST.toYRot(); "Relative.union(DELTA, Set.of(X_ROT))"
@@ -529,7 +530,7 @@ void Game::place_crossers(bool at_once) {
         u32 slot = kNone;
         // (What a bounce brings back is of this game's own clock: it never left.)
         const i64 ahead = c.one.arrival.kind == Arrival::kBounce ? 0 : static_cast<i64>(time_ - c.one.time);
-        if (!read_group(r, c.version, at.as_saved ? nullptr : &at, slot, ahead))
+        if (!read_group(r, record::Of{c.version}, at.as_saved ? nullptr : &at, slot, ahead))
             LOG_ERROR("an entity came from another dimension and the world is full: lost");
         if (slot == kNone) continue;
         const u32 row = ents_.by_slot(slot);
@@ -1018,18 +1019,13 @@ constexpr u8 kPortalsVersion = 1, kPlacedPortalsVersion = 2;
 void Game::load_portals() {
     const std::string dir = info_.chunk_dir(dimension_);
     if (dir.empty()) return;
-    std::FILE* f = std::fopen((dir + "/portals.bin").c_str(), "rb");
-    if (!f) return;
+    const std::string path = dir + "/portals.bin";
     std::vector<u8> bytes;
-    u8 part[4096];
-    for (usize n; (n = std::fread(part, 1, sizeof part, f)) > 0 && bytes.size() < (64u << 20);)
-        bytes.insert(bytes.end(), part, part + n);
-    std::fclose(f);
+    if (!file_there(path, bytes, Files::kMaxSize)) return;
     Reader r(bytes.data(), bytes.size());
     const u8 version = r.u8v();
     if (version != kPortalsVersion && version != kPlacedPortalsVersion) {
-        LOG_WARN("%s/portals.bin is not a file this server wrote: no portal is known until it is used", dir.c_str());
-        return;
+        return set_aside(path, "no portal is known until it is used", info_.writes);
     }
     const u32 height = static_cast<u32>(world_.max_y() - world_.min_y() + 1);
     // (The dimension may begin elsewhere by now, or end: a data pack that came, or went.)
@@ -1046,7 +1042,10 @@ void Game::load_portals() {
         }
         if (r.ok && !list.empty()) portal_blocks_[chunk_key(cx, cz)] = std::move(list);
     }
-    if (!r.ok) LOG_WARN("%s/portals.bin ends too early: the portals behind that are known when they are used", dir.c_str());
+    if (!r.ok) {
+        set_aside(path, "the portals that it lacks are known when they are used", info_.writes);
+        portals_unsaved_ = true;
+    }
 }
 
 void Game::save_portals() {

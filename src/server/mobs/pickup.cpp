@@ -7,7 +7,7 @@
 //   LivingEntity (getEquipmentSlotForItem, isEquippableInSlot, canUseSlot, canEquipWithDispenser, setItemSlot,
 //   onEquipItem, onItemPickup, take), Zombie, ZombifiedPiglin, AbstractSkeleton and WitherSkeleton (canHoldItem, wantsToPickUp,
 //   getPreferredWeaponType), Pig, Strider, AbstractHorse and AbstractNautilus (canUseSlot, canDispenserEquipIntoSlot), Pig,
-//   Strider, AbstractNautilus and Camel (getEquipSound, getSaddleSound, isTamed), ArmorStand.canUseSlot,
+//   Strider, AbstractNautilus and Camel (getSaddleEquipSound, isTamed), ArmorStand.canUseSlot,
 //   EquipmentDispenseItemBehavior.dispenseEquipment.
 // Which mobs may (CanPickUpLoot) is drawn as they are made: Game::finalize_monster (server/mobs/mob_monsters.cpp) and
 // Game::egg_on_mob; one that becomes another takes it along (ConversionType: Game::convert_mob). What it leaves of all
@@ -159,19 +159,14 @@ constexpr bool wears_saddle(u32 type) {
     return type == entity_type::kPig || type == entity_type::kStrider || entity::is_camel(type);
 }
 
-// LivingEntity.getEquipSound(slot, stack, equippable): "equippable.equipSound()" - but of a saddle Pig's PIG_SADDLE,
-// Strider's STRIDER_SADDLE, and Camel's "getSaddleSound()": CAMEL_SADDLE, a camel husk's CAMEL_HUSK_SADDLE. (A nautilus' is
-// its hook's.)
-item::Sound equip_sound(u32 type, u32 slot, const ItemStack& stack) {
-    if (slot == eq::kSaddle) {
-        using item::Sound;
-        if (type == entity_type::kPig) return Sound::of(gen::sound::kEntityPigSaddle);
-        if (type == entity_type::kStrider) return Sound::of(gen::sound::kEntityStriderSaddle);
-        if (type == entity_type::kCamel) return Sound::of(gen::sound::kEntityCamelSaddle);
-        if (type == entity_type::kCamelHusk) return Sound::of(gen::sound::kEntityCamelHuskSaddle);
-        if (entity::is_horse(type)) return Sound::of(gen::sound::kEntityHorseSaddle);  // AbstractHorse's
-    }
-    return item::equip_sound(stack);
+// Saddleable.getSaddleEquipSound: how a saddle sounds on whom it is put - Pig's PIG_SADDLE, Strider's STRIDER_SADDLE, Camel's
+// CAMEL_SADDLE, a camel husk's CAMEL_HUSK_SADDLE, and AbstractHorse's, which is every saddle's own. (A nautilus' is its hook's.)
+u32 saddle_sound(u32 type) {
+    return type == entity_type::kPig         ? gen::sound::kEntityPigSaddle
+           : type == entity_type::kStrider   ? gen::sound::kEntityStriderSaddle
+           : type == entity_type::kCamel     ? gen::sound::kEntityCamelSaddle
+           : type == entity_type::kCamelHusk ? gen::sound::kEntityCamelHuskSaddle
+                                             : gen::sound::kEntityHorseSaddle;  // Saddleable.DEFAULT_EQUIP_SOUND
 }
 
 }  // namespace
@@ -203,7 +198,7 @@ bool Game::can_use_slot(u32 row, u32 slot) const {
 
 // LivingEntity.onEquipItem, behind the question whether it is another stack: "if (isSpectator() || ... || firstTick) return; if
 // (!isSilent() && equippable != null && slot == equippable.slot()) level().playSeededSound(null, getX(), getY(), getZ(),
-// getEquipSound(slot, stack, equippable), getSoundSource(), 1.0f, 1.0f, random.nextLong()); if (doesEmitEquipEvent(slot))
+// getEquipSound(slot, equippable), getSoundSource(), 1.0f, 1.0f, random.nextLong()); if (doesEmitEquipEvent(slot))
 // gameEvent(equippable != null ? EQUIP : UNEQUIP)" - any slot's, but of a player armor's alone.
 void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
     const bool player = row < players_.size();
@@ -213,10 +208,14 @@ void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
         return;
     const entity::Cold* c = ents_.cold(row);
     if (!(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
-        const u32 type = ents_.type[row];
-        item::Sound sound = equip_sound(type, slot, stack);
-        if (const auto fn = hooks_of(type).equip_sound; UNLIKELY(fn != nullptr)) sound = fn(*this, row, slot, sound);
-        play_sound(sound, row, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
+        // getEquipSound: "equippable.equipSound()" - none, or one; but where that is "Saddleable.DEFAULT_EQUIP_SOUND", of a
+        // saddle, it is the mob's.
+        item::Sound sound = item::equip_sound(stack);
+        if (slot == eq::kSaddle && sound.id == gen::sound::kEntityHorseSaddle) {
+            const auto fn = hooks_of(ents_.type[row]).saddle_sound;
+            sound = item::Sound::of(UNLIKELY(fn != nullptr) ? fn(*this, row) : saddle_sound(ents_.type[row]));
+        }
+        if (sound) play_sound(sound, row, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     }
     if (!player || item::humanoid_armor(slot))
         game_event_of(stack.equip_slot() != item::kNoEquipSlot ? events::kEquip : events::kUnequip, row);
@@ -408,7 +407,7 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Base
     if (const ItemStack current = equipment(row, where); !current.empty()) {
         const float chance = ents_.cold(row)->drop_chance[where];
         if (std::max(random_float() - 0.1f, 0.0f) < chance) {
-            spawn_item(current, ents_.x[row], ents_.y[row], ents_.z[row], 10);  // spawnAtLocation
+            spawn_at_location(current, ents_.x[row], ents_.y[row], ents_.z[row]);
             row = ents_.by_slot(slot);
         }
     }

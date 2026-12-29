@@ -14,8 +14,10 @@
 #include "nbt/snbt.hpp"
 #include "nbt_bytes.hpp"
 #include "proto/packets.hpp"
+#include "stack_bytes.hpp"
 #include "world/block.hpp"
 
+#include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_ITEMS_HPP
 
@@ -495,7 +497,7 @@ TEST(Components, PotionContents) {
 
 TEST(Components, StewFireworksAndLists) {
     expect_kept(comp::kSuspiciousStewEffects, vi(2) + vi(1) + vi(160) + vi(5) + vi(7), vi(2) + vi(1) + vi(160) + vi(5) + vi(7));
-    EXPECT_EQ(read_value(comp::kSuspiciousStewEffects, vi(1) + vi(40) + vi(1)), Verdict::kMalformed);
+    EXPECT_EQ(read_value(comp::kSuspiciousStewEffects, vi(1) + vi(proto::gen::effect::kCount) + vi(1)), Verdict::kMalformed);
 
     const Bytes star =
         vi(9) /* shape: out of range */ + vi(2) + be32(0xFF0000) + be32(0x00FF00) + vi(1) + be32(0x0000FF) + Bytes{5, 0};
@@ -507,11 +509,12 @@ TEST(Components, StewFireworksAndLists) {
     EXPECT_EQ(read_value(comp::kFireworks, vi(1) + vi(257)), Verdict::kMalformed);  // at most 256 explosions
     EXPECT_EQ(read_value(comp::kFireworkExplosion, vi(0) + vi(3) + be32(1)), Verdict::kMalformed);  // three colours promised
 
-    // tooltip_display: the hidden components are a set that keeps the order they came in
-    // (what a vanilla server sent back: tools/vanilla/component_probe.py).
-    expect_kept(comp::kTooltipDisplay, Bytes{1} + vi(3) + vi(comp::kLore) + vi(comp::kDamage) + vi(comp::kLore),
-                Bytes{1} + vi(2) + vi(comp::kLore) + vi(comp::kDamage));
-    EXPECT_EQ(read_value(comp::kTooltipDisplay, Bytes{0} + vi(1) + vi(comp::kCount)), Verdict::kMalformed);
+    // tooltip_display: whether long lines are split, whether there is a tooltip, and the hidden components, a set that keeps the
+    // order they came in (what a vanilla server sent back: tools/vanilla/component_probe.py).
+    expect_kept(comp::kTooltipDisplay, Bytes{0, 1} + vi(3) + vi(comp::kLore) + vi(comp::kDamage) + vi(comp::kLore),
+                Bytes{0, 1} + vi(2) + vi(comp::kLore) + vi(comp::kDamage));
+    expect_kept(comp::kTooltipDisplay, Bytes{7, 0} + vi(0), Bytes{1, 0} + vi(0));
+    EXPECT_EQ(read_value(comp::kTooltipDisplay, Bytes{1, 0} + vi(1) + vi(comp::kCount)), Verdict::kMalformed);
 }
 
 TEST(Components, HoldersAreReferencesOnly) {
@@ -657,24 +660,33 @@ TEST(Components, CustomDataIsACompound) {
 
 TEST(ItemStack, ASpawnEggNamesWhatItMakes) {
     // SpawnEggItem.getType reads the ENTITY_DATA of the stack, its item's by default; byId is the
-    // other way round. Every egg names a type /summon may make, and that type's egg is the egg.
+    // other way round. Every egg names a type /summon may make, and that type's egg is the egg. (Since 26.4 a boat and a minecart
+    // name theirs as well: "new Item.Properties().spawns(type)".)
     namespace et = proto::gen::entity_type;
-    u32 eggs = 0;
+    namespace kinds = proto::gen::item_kind;
+    u32 eggs = 0, vehicles = 0;
     for (u32 i = 0; i < world::item_count(); ++i) {
-        if (world::item_info(i).kind != proto::gen::item_kind::kSpawnEgg) {
+        const auto kind = world::item_info(i).kind;
+        if (kind != kinds::kSpawnEgg && kind != kinds::kBoat && kind != kinds::kMinecart) {
             EXPECT_EQ(item::default_of(i, comp::kEntityData).has, false) << world::item_name(i);
             continue;
         }
-        ++eggs;
         const item::Patches::Found data = item::effective(ItemStack(i, 1), comp::kEntityData);
         ASSERT_EQ(data.state, item::Patches::State::kSet) << world::item_name(i);
         Reader r(data.value);
         const u32 type = r.varint();
         EXPECT_TRUE(r.ok && world::summonable(type)) << world::item_name(i);
-        EXPECT_EQ(world::spawn_egg_of(type), i) << world::item_name(i);
         EXPECT_EQ(r.bytes(r.remaining()).size(), 2u) << world::item_name(i);  // and an empty tag: {id} alone
+        if (kind == kinds::kSpawnEgg) {
+            ++eggs;
+            EXPECT_EQ(world::spawn_egg_of(type), i) << world::item_name(i);
+        } else {
+            ++vehicles;
+            EXPECT_EQ(et::kNames[type], world::item_name(i)) << "of the same name, each of them";
+        }
     }
     EXPECT_GT(eggs, 80u);
+    EXPECT_GT(vehicles, 20u);
     EXPECT_EQ(world::spawn_egg_of(et::kPig), it::kPigSpawnEgg);
     EXPECT_EQ(world::spawn_egg_of(et::kArmorStand), 0u);
     EXPECT_EQ(world::spawn_egg_of(et::kCount), 0u);
@@ -1153,6 +1165,8 @@ TEST(ComponentCodec, Records) {
     EXPECT_EQ(through(comp::kTooltipDisplay, "{}"), "{}");
     EXPECT_EQ(through(comp::kTooltipDisplay, "{hide_tooltip:1b,hidden_components:[\"damage\",\"minecraft:lore\"]}"),
               "{hidden_components:[\"minecraft:damage\",\"minecraft:lore\"],hide_tooltip:1b}");
+    EXPECT_EQ(through(comp::kTooltipDisplay, "{split_lines:1b,hide_tooltip:0b,hidden_components:[]}"), "{}");
+    EXPECT_EQ(through(comp::kTooltipDisplay, "{split_lines:0b}"), "{split_lines:0b}");
     EXPECT_EQ(through(comp::kPotionContents, "\"swiftness\""), "{potion:\"minecraft:swiftness\"}");
     EXPECT_EQ(
         through(
@@ -1364,12 +1378,12 @@ TEST(ComponentCodec, StacksInStacksAndTheRestOfTheData) {
     EXPECT_EQ(through(comp::kVillagerFood, "{nutrition:4}"), "{nutrition:4}");
     EXPECT_EQ(through(comp::kVillagerFood, "{nutrition:0}"), "malformed");
     EXPECT_EQ(through(comp::kVillagerFood, "{}"), "malformed");
-    // How many of the 122 are read (docs/architecture.md says so too).
+    // How many of the 123 are read (docs/architecture.md says so too).
     {
         base::ByteBuf scratch;
         u32 read = 0;
         for (u32 type = 0; type < comp::kCount; ++type) read += item::check_value(type, {}, scratch) != Verdict::kUnsupported;
-        EXPECT_EQ(read, 122u);
+        EXPECT_EQ(read, 123u);
     }
     // The three that only travel are no part of a tag.
     EXPECT_FALSE(item::has_codec(comp::kCreativeSlotLock) || item::has_codec(comp::kAdditionalTradeCost) ||
@@ -1582,6 +1596,28 @@ TEST(ComponentCodec, WhatAFailedDecodeLeavesAndStacksOutOfTemplates) {
     EXPECT_EQ(item::find_nested(inside[0].patch, comp::kDamage).state, item::Patches::State::kInherit);
     s = {};
     EXPECT_EQ(item::patches().live(), held + 1);  // the sword's
+}
+
+// ItemStack.validateStrict: what a line, a pack, a container may not make a stack of - in vanilla's words.
+TEST(ComponentCodec, WhatNoStackMayBe) {
+    const auto why = [](const char* snbt) {
+        std::string said;
+        const bool valid = item::valid_stack(stack_bytes::stack(snbt), &said);
+        EXPECT_EQ(valid, said.empty()) << snbt;
+        return said;
+    };
+    for (const char* good :
+         {"{id:stone,count:64}", "{id:iron_sword}", "{id:iron_sword,components:{damage:249}}", "{id:stone,components:{damage:9}}",
+          "{id:iron_sword,components:{damage:250,unbreakable:{}}}", "{id:iron_sword,components:{damage:250,\"!max_damage\":{}}}"})
+        EXPECT_EQ(why(good), "") << good;
+    EXPECT_EQ(why("{id:iron_sword,count:2}"), "Item stack with stack size of 2 was larger than maximum: 1");
+    EXPECT_EQ(why("{id:iron_sword,components:{max_stack_size:2}}"), "Item cannot be both damageable and stackable");
+    // One that is worn down to its end is broken, and there is none (26.4).
+    EXPECT_EQ(why("{id:iron_sword,components:{damage:250}}"), "Item stack damage 250 was equal to or greater than maximum: 250");
+    EXPECT_EQ(why("{id:iron_sword,components:{damage:7,max_damage:5}}"),
+              "Item stack damage 5 was equal to or greater than maximum: 5");
+    EXPECT_EQ(why("{id:bundle,components:{bundle_contents:[{id:stone,count:65}]}}"),
+              "Item stack with count of 65 was larger than maximum: 64");
 }
 
 // JukeboxSong.fromStack: a disc's own jukebox_playable names its song - by its id in the registry a client is

@@ -27,7 +27,7 @@ Sampler& begun(Sampler& s, const Beard* beard) {
 }
 
 // Whether vanilla's answer to who asks for an ore vein's density or richness at a block by itself - of a pillar over the highest
-// section of a chunk, which none of the volumes that the veins were asked for goes up to (build_surface) - is anybody's: so it
+// block of a chunk, which none of the volumes that the veins were asked for goes up to (ChunkSurface) - is anybody's: so it
 // is where the caches it goes through hold no other volumes, either way of making the chunk. They are the veins' own then, and
 // nothing with one of them in it is sampled.
 bool veins_alone(const wg::Preset& p, const Bounds& bounds, const CellPlans& cells) {
@@ -68,12 +68,13 @@ bool veins_alone(const wg::Preset& p, const Bounds& bounds, const CellPlans& cel
 
 // Whether a world's chunks may be made the quick ways (NoiseWorld::quick): "", or what stands against it.
 std::string_view why_not_quick(const wg::Preset& p, const Noises& noises, const CellPlans& cells, const Generation& of) {
-    // What doFill leaves in a chunk is the settings' block, their sea, lava and air, and the quick ways tell them apart by what
-    // the first two are: stone for both of the heightmaps, and a fluid - or nothing - that counts for the surface alone.
+    // What the noise leaves in a chunk is ground - written down as what the material rule makes of it where it has nothing else
+    // to say -, the settings' sea, lava and air, and the quick ways tell them apart by what the first two are: stone for both of
+    // the heightmaps, and a fluid - or nothing - that counts for the surface alone.
     constexpr u8 kBoth = wg::kWorldSurfaceWg | wg::kOceanFloorWg;
     const auto fluid = [](u16 state) { return (world::flags_of(state) & world::state::kHasFluid) != 0; };
     const u16 block = p.default_block, sea = p.default_fluid;
-    if (world::is_air(block) || fluid(block) || (wg::kHeightmaps[block] & kBoth) != kBoth) return "its block is no stone";
+    if (world::is_air(block) || fluid(block) || (wg::kHeightmaps[block] & kBoth) != kBoth) return "its ground is no stone";
     if (sea != world::kAir && (!fluid(sea) || (wg::kHeightmaps[sea] & kBoth) != wg::kWorldSurfaceWg))
         return "its sea is no fluid";
     if (!cells.whole) return cells.why;
@@ -100,6 +101,9 @@ std::string_view why_not_quick(const wg::Preset& p, const Noises& noises, const 
     for (u32 i = 0; i < p.veins; ++i) {
         const wg::OreVein& v = wg::kOreVeins[p.first_vein + i];
         if (!over(v.density) || !over(v.richness) || !at(v.filler_gap)) return "its veins hang on what was asked before";
+        // (One that no height has a say in is sampled as one layer: MaterialRuleContext.getDensitiesInChunk.)
+        for (const u32 node : {v.density, v.richness})
+            if (bounds.level(node) && bounds.layered(node)) return "its veins are the same at every height";
     }
     if (!veins_alone(p, bounds, cells)) return "its veins hang on what was asked before";
     // (MaterialSystem.getSurfaceDepth; and StoneDepthCondition's secondary depth, for which Rules has room as long as the noise
@@ -157,21 +161,6 @@ NoiseWorld::NoiseWorld(i64 seed, u32 preset, bool plain, std::shared_ptr<const F
     }
 }
 
-i32 Terrain::highest_filled_section() const {
-    for (i32 s = static_cast<i32>(sections) - 1; s >= 0; --s) {
-        // (A section over the ground is air from end to end: seen by its bits, sixteen blocks at a time.)
-        const u16* const states = &blocks[static_cast<u32>(s) * 4096];
-        static_assert(world::kAir == 0);
-        __m256i any = _mm256_setzero_si256();
-        for (u32 i = 0; i < 4096; i += 16)
-            any = _mm256_or_si256(any, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(states + i)));
-        if (_mm256_testz_si256(any, any)) continue;
-        for (u32 i = 0; i < 4096; ++i)
-            if (!world::is_air(states[i])) return s;
-    }
-    return -1;
-}
-
 void Terrain::have_room() {
     if (UNLIKELY(room_ < sections)) {
         own_ = std::make_unique_for_overwrite<u16[]>(usize{sections} * 4096);
@@ -200,35 +189,72 @@ void Terrain::begin(const NoiseWorld& world, i32 cx, i32 cz) {
     std::fill_n(blocks, usize{sections} * 4096, world::kAir);
     std::fill(std::begin(world_surface_wg), std::end(world_surface_wg), min_y);
     std::fill(std::begin(ocean_floor_wg), std::end(ocean_floor_wg), min_y);
-    for (std::vector<u16>& marks : post_process) marks.clear();
+    for (std::vector<u16>& of : post_process) of.clear();
+    marks.begin(sections), given.begin(sections);
+    top = 0;
 }
 
-// Heightmap.update: a block that counts raises the column to above itself; one that does not,
-// set where the column's top was, lets the column fall to the next that does.
-void Terrain::update_heightmap(i32* map, u8 bit, i32 x, i32 y, i32 z, u16 state) {
-    i32& first = map[x + z * 16];
-    if (y <= first - 2) return;
-    if (wg::kHeightmaps[state] & bit) {
-        if (y >= first) first = y + 1;
-    } else if (first - 1 == y) {
-        for (i32 below = y - 1; below >= min_y; --below) {
-            if (wg::kHeightmaps[block(x, below, z)] & bit) {
-                first = below + 1;
-                return;
+void BlockMarks::write(Terrain& terrain) const {
+    for (u32 section = 0; section < sections_; ++section) {
+        if (!some_[section]) continue;
+        for (u32 w = 0; w < 64; ++w)
+            for (u64 m = bits_[section][w]; m; m &= m - 1) {
+                const u32 at = w * 64 + static_cast<u32>(std::countr_zero(m));
+                terrain.post_process[section].push_back(static_cast<u16>(at >> 8 | (15 - (at & 15)) << 4 | (at >> 4 & 15) << 8));
             }
-        }
-        first = min_y;
     }
 }
 
-void Terrain::set_block(i32 x, i32 y, i32 z, u16 state) {
-    blocks[index(x, y, z)] = state;
-    update_heightmap(ocean_floor_wg, wg::kOceanFloorWg, x, y, z, state);
-    update_heightmap(world_surface_wg, wg::kWorldSurfaceWg, x, y, z, state);
+namespace {
+
+// Which of a row's sixteen blocks are air: a bit each.
+u32 air_of(const u16* row) {
+    static_assert(world::kAir == 0);
+    const __m256i air = _mm256_cmpeq_epi16(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(row)), _mm256_setzero_si256());
+    return static_cast<u32>(_mm_movemask_epi8(_mm_packs_epi16(_mm256_castsi256_si128(air), _mm256_extracti128_si256(air, 1))));
 }
 
-void Terrain::mark_post_process(i32 x, i32 y, i32 z) {
-    post_process[static_cast<u32>(y - min_y) >> 4].push_back(static_cast<u16>(x | (y & 15) << 4 | z << 8));
+}  // namespace
+
+void Terrain::find_tops(i32 none, i32 (&out)[256]) const {
+    std::fill(std::begin(out), std::end(out), none);
+    u16 open[16];  // the columns still looked for, by row
+    std::fill_n(open, 16, u16{0xFFFF});
+    u32 rows = 0xFFFF;
+    for (i32 up = top - 1; up >= 0 && rows; --up)
+        for (u32 left = rows; left; left &= left - 1) {
+            const u32 z = static_cast<u32>(std::countr_zero(left));
+            const u32 air = air_of(&blocks[static_cast<usize>(up) << 8 | z << 4]);
+            for (u32 m = ~air & open[z]; m; m &= m - 1) out[static_cast<u32>(std::countr_zero(m)) + z * 16] = min_y + up + 1;
+            open[z] = static_cast<u16>(open[z] & air);
+            if (!open[z]) rows &= ~(1u << z);
+        }
+}
+
+void Terrain::finish() {
+    marks.write(*this);
+    constexpr u8 kSurface = wg::kWorldSurfaceWg, kFloor = wg::kOceanFloorWg;
+    std::fill(std::begin(world_surface_wg), std::end(world_surface_wg), min_y);
+    std::fill(std::begin(ocean_floor_wg), std::end(ocean_floor_wg), min_y);
+    // Layer by layer from the top, a row of sixteen columns at a time: those that are still looked for.
+    u16 open[16], floorless[16];
+    std::fill_n(open, 16, u16{0xFFFF});
+    std::fill_n(floorless, 16, u16{0xFFFF});
+    u32 rows = 0xFFFF;
+    for (i32 up = top - 1; up >= 0 && rows; --up)
+        for (u32 left = rows; left; left &= left - 1) {
+            const u32 z = static_cast<u32>(std::countr_zero(left));
+            const u16* const row = &blocks[static_cast<usize>(up) << 8 | z << 4];
+            for (u32 m = ~air_of(row) & (open[z] | floorless[z]); m; m &= m - 1) {
+                const u32 x = static_cast<u32>(std::countr_zero(m));
+                const u8 counts = wg::kHeightmaps[row[x]];
+                if ((counts & kSurface) && (open[z] >> x & 1))
+                    world_surface_wg[x + z * 16] = min_y + up + 1, open[z] = static_cast<u16>(open[z] & ~(1u << x));
+                if ((counts & kFloor) && (floorless[z] >> x & 1))
+                    ocean_floor_wg[x + z * 16] = min_y + up + 1, floorless[z] = static_cast<u16>(floorless[z] & ~(1u << x));
+            }
+            if (!(open[z] | floorless[z])) rows &= ~(1u << z);
+        }
 }
 
 void TerrainArea::begin(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, i32 side) {
@@ -277,71 +303,6 @@ NoiseChunk::NoiseChunk(const NoiseWorld& world, Sampler& sampler, i32 chunk_x, i
     if (world.quick()) area_.begin_chunk(world, sampler_, chunk_x, chunk_z, beard_);
 }
 
-namespace {
-
-// The marks of a chunk (ProtoChunk.markPosForPostProcessing) while its blocks are gone through by cells: vanilla goes through
-// them column by column - along x, then z -, each from the top down, and that is the order a section's marks are in.
-class Marks {
-  public:
-    explicit Marks(u32 sections) : sections_(sections) { std::fill_n(any_, sections, false); }
-    void add(i32 x, i32 up, i32 z) {
-        const u32 section = static_cast<u32>(up) >> 4;
-        if (!any_[section]) {
-            any_[section] = true;
-            std::fill_n(bits_[section], 64, u64{0});
-        }
-        const u32 at = static_cast<u32>(z << 8 | x << 4 | (15 - (up & 15)));
-        bits_[section][at >> 6] |= u64{1} << (at & 63);
-    }
-    void write(Terrain& terrain) const {
-        for (u32 section = 0; section < sections_; ++section) {
-            if (!any_[section]) continue;
-            for (u32 w = 0; w < 64; ++w)
-                for (u64 m = bits_[section][w]; m; m &= m - 1) {
-                    const u32 at = w * 64 + static_cast<u32>(std::countr_zero(m));
-                    terrain.post_process[section].push_back(
-                        static_cast<u16>((at >> 4 & 15) | (15 - (at & 15)) << 4 | (at >> 8) << 8));
-                }
-        }
-    }
-
-  private:
-    const u32 sections_;
-    bool any_[world::kMostSections];
-    u64 bits_[world::kMostSections][64];  // (of those that have any: the others are not touched)
-};
-
-// Heightmap's WORLD_SURFACE_WG and OCEAN_FLOOR_WG of a chunk that doFill has filled: the first free block over whatever
-// is no air, and over the terrain's own. (Of what there is by then - that block, the sea, lava, air - these are the ones that
-// count.)
-void find_surfaces(Terrain& t, u16 stone, i32 top) {
-    u16 open[16], floorless[16];  // the columns still looked for, by row
-    std::fill_n(open, 16, u16{0xFFFF});
-    std::fill_n(floorless, 16, u16{0xFFFF});
-    const __m256i air = _mm256_setzero_si256(), ground = _mm256_set1_epi16(static_cast<i16>(stone));
-    const auto columns = [](__m256i same) {
-        return static_cast<u32>(
-            _mm_movemask_epi8(_mm_packs_epi16(_mm256_castsi256_si128(same), _mm256_extracti128_si256(same, 1))));
-    };
-    u32 rows = 0xFFFF;
-    for (i32 up = top - 1; up >= 0 && rows; --up)
-        for (u32 left = rows; left; left &= left - 1) {
-            const u32 z = static_cast<u32>(std::countr_zero(left));
-            const __m256i row =
-                _mm256_loadu_si256(reinterpret_cast<const __m256i*>(&t.blocks[static_cast<usize>(up) << 8 | z << 4]));
-            for (u32 m = ~columns(_mm256_cmpeq_epi16(row, air)) & open[z]; m; m &= m - 1)
-                t.world_surface_wg[static_cast<u32>(std::countr_zero(m)) + z * 16] = t.min_y + up + 1;
-            const u32 found = columns(_mm256_cmpeq_epi16(row, ground)) & floorless[z];
-            for (u32 m = found; m; m &= m - 1)
-                t.ocean_floor_wg[static_cast<u32>(std::countr_zero(m)) + z * 16] = t.min_y + up + 1;
-            open[z] = static_cast<u16>(open[z] & columns(_mm256_cmpeq_epi16(row, air)));
-            floorless[z] = static_cast<u16>(floorless[z] & ~found);
-            if (!(open[z] | floorless[z])) rows &= ~(1u << z);
-        }
-}
-
-}  // namespace
-
 void TerrainArea::begin_chunk(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, const Beard* beard) {
     const CellPlans& plans = world.cells();
     const i32 xz = plans.cell_xz, ys = plans.cell_y, across = 16 / xz, min_x = x * 16, min_z = z * 16;
@@ -381,8 +342,8 @@ void TerrainArea::begin_chunk(const NoiseWorld& world, Sampler& sampler, i32 x, 
 
 namespace {
 
-// fill_from_noise, of one piece of the chunk's columns. `top`: the first layer over everything that is no air.
-void fill_slab(NoiseChunk& chunk, ChunkCells& cells, Terrain& terrain, Marks& marks, i32& top) {
+// fill_from_noise, of one piece of the chunk's columns.
+void fill_slab(NoiseChunk& chunk, ChunkCells& cells, Terrain& terrain) {
     const NoiseWorld& world = chunk.world();
     const CellPlans& plans = world.cells();
     const Volume& v = chunk.volume();
@@ -391,6 +352,7 @@ void fill_slab(NoiseChunk& chunk, ChunkCells& cells, Terrain& terrain, Marks& ma
     const u16 stone = world.default_block();
     const i32 count = cells.cells(), across = cells.across(), shift_xz = std::countr_zero(static_cast<u32>(xz));
     const i32 min_y = cells.min_y();
+    i32& top = terrain.top;
 
     // Which side of nothing each cell lies on - an open one has to be known for what it is only where aquifers ask.
     u64 every[ChunkCells::kMostColumns];
@@ -450,7 +412,7 @@ void fill_slab(NoiseChunk& chunk, ChunkCells& cells, Terrain& terrain, Marks& ma
                                                           static_cast<double>(density[y * layer + at + static_cast<i32>(i)]));
                             if (substance != Aquifer::kSolid) state = static_cast<u16>(substance);
                             if (aquifer.should_schedule_fluid_update() && (world::flags_of(state) & world::state::kHasFluid))
-                                marks.add(bx, y0 + y - terrain.min_y, z0 + z);
+                                terrain.marks.add(bx, y0 + y - terrain.min_y, z0 + z);
                         }
                         row[i] = state;
                         if (state != world::kAir) top = std::max(top, y0 + y + 1 - terrain.min_y);
@@ -464,49 +426,67 @@ void fill_slab(NoiseChunk& chunk, ChunkCells& cells, Terrain& terrain, Marks& ma
 }  // namespace
 
 void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
-    const NoiseWorld& world = chunk.world();
-    if (UNLIKELY(!world.quick())) return fill_from_every_density(chunk, terrain);
-    Marks marks(terrain.sections);
-    i32 top = 0;
+    DCHECK(chunk.world().quick());
     std::vector<TerrainArea::Slab>& slabs = chunk.area().slabs;
-    for (usize i = slabs.size(); i-- > 0;) fill_slab(chunk, slabs[i].cells, terrain, marks, top);
-    marks.write(terrain);
-    find_surfaces(terrain, world.default_block(), top);
+    for (usize i = slabs.size(); i-- > 0;) fill_slab(chunk, slabs[i].cells, terrain);
 }
 
-void fill_from_every_density(NoiseChunk& chunk, Terrain& terrain) {
+NoiseColumns::NoiseColumns(const NoiseWorld& world, Sampler& sampler, Aquifer& aquifer, const Volume& volume)
+    : column(static_cast<usize>(volume.size_y)),
+      flows(static_cast<usize>(volume.size_y)),
+      volume_(volume),
+      aquifer_(aquifer),
+      density_(volume.size()),
+      tops_(static_cast<usize>(volume.size_x * volume.size_z), -1) {
+    sampler.volume(world.preset().final_density, density_.data(), volume_);
+    for (i32 z = 0; z < volume_.size_z; ++z)
+        for (i32 x = 0; x < volume_.size_x; ++x) {
+            const float* const density = &density_[volume_.index(x, 0, z)];
+            i32 y = volume_.size_y - 1;
+            while (y >= 0 && aquifer_.compute_substance(volume_.block_x(x), volume_.block_y(y), volume_.block_z(z),
+                                                        static_cast<double>(density[y])) == world::kAir)
+                --y;
+            tops_[static_cast<usize>(x + z * volume_.size_x)] = y;
+        }
+}
+
+void NoiseColumns::prepare(i32 x, i32 z) {
+    std::fill(column.begin(), column.end(), world::kAir);
+    std::fill(flows.begin(), flows.end(), false);
+    column_top = top(x, z);
+    const float* const density = &density_[volume_.index(x, 0, z)];
+    for (i32 y = 0; y <= column_top; ++y) {
+        const u32 substance = aquifer_.compute_substance(volume_.block_x(x), volume_.block_y(y), volume_.block_z(z),
+                                                         static_cast<double>(density[y]));
+        if (substance == world::kAir) continue;
+        const usize at = static_cast<usize>(y);
+        column[at] = substance == Aquifer::kSolid ? kSolid : static_cast<u16>(substance);
+        flows[at] = substance != Aquifer::kSolid && aquifer_.should_schedule_fluid_update();
+    }
+}
+
+void fill_from_every_density(NoiseChunk& chunk, Terrain& terrain, u16 solid) {
     const Volume& v = chunk.volume();
-    Sampler& sampler = chunk.sampler();
-    Aquifer& aquifer = chunk.aquifer();
-    Scratch& scratch = sampler.scratch();
-    const Scratch::Mark mark = scratch.mark();
-    float* density = scratch.take(v.size());
-    sampler.volume(chunk.world().preset().final_density, density, v);
-    const u16 default_block = chunk.world().default_block();
-    // Column by column, from the top down - the order the aquifer is asked in, which is the
-    // order its cells and the context's caches come to hold what they hold.
-    for (i32 z = 0; z < v.size_z; ++z) {
-        const i32 block_z = v.block_z(z);
-        for (i32 x = 0; x < v.size_x; ++x) {
-            const i32 block_x = v.block_x(x);
-            for (i32 y = v.size_y - 1; y >= 0; --y) {
-                const i32 block_y = v.block_y(y);
-                const u32 substance =
-                    aquifer.compute_substance(block_x, block_y, block_z, static_cast<double>(density[v.index(x, y, z)]));
-                const u16 state = substance == Aquifer::kSolid ? default_block : static_cast<u16>(substance);
-                if (state == world::kAir) continue;
-                terrain.set_block(x, block_y, z, state);
-                if (aquifer.should_schedule_fluid_update() && (world::flags_of(state) & world::state::kHasFluid))
-                    terrain.mark_post_process(x, block_y, z);
+    NoiseColumns noise(chunk.world(), chunk.sampler(), chunk.aquifer(), v);
+    terrain.top = std::max(terrain.top, v.min_y + noise.highest() + 1 - terrain.min_y);
+    for (i32 x = 0; x < v.size_x; ++x)
+        for (i32 z = 0; z < v.size_z; ++z) {
+            noise.prepare(x, z);
+            for (i32 y = 0; y <= noise.column_top; ++y) {
+                const u16 state = noise.column[static_cast<usize>(y)];
+                terrain.set_block(x, v.block_y(y), z, state == NoiseColumns::kSolid ? solid : state);
+                if (noise.flows[static_cast<usize>(y)]) terrain.marks.add(x, v.block_y(y) - terrain.min_y, z);
             }
         }
-    }
-    scratch.release(mark);
 }
 
 namespace {
 
-// iterateNoiseColumn: `block(y, state)` for every block from the top down, until it says to stop.
+Filled filled_by(u32 substance) {
+    return substance == Aquifer::kSolid ? Filled::kSolid : substance == world::kAir ? Filled::kEmpty : Filled::kFluid;
+}
+
+// getBaseColumn: `block(y, ground)` for every block from the top down, until it says to stop.
 template <class F>
 void iterate_every_density(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, F&& block) {
     if (world.height() <= 0) return;
@@ -515,16 +495,12 @@ void iterate_every_density(const NoiseWorld& world, Sampler& sampler, i32 x, i32
     thread_local AquiferCells cells;
     cells.begin(world, v);
     Aquifer aquifer(sampler, world, v, cells);
-    Scratch& scratch = sampler.scratch();
-    const Scratch::Mark mark = scratch.mark();
-    float* density = scratch.take(v.size());
-    sampler.volume(world.preset().final_density, density, v);
+    NoiseColumns noise(world, sampler, aquifer, v);
+    noise.prepare(0, 0);
     for (i32 y = v.size_y - 1; y >= 0; --y) {
-        const i32 block_y = v.block_y(y);
-        const u32 substance = aquifer.compute_substance(x, block_y, z, static_cast<double>(density[y]));
-        if (block(block_y, substance == Aquifer::kSolid ? world.default_block() : static_cast<u16>(substance))) break;
+        const u16 its = noise.column[static_cast<usize>(y)];
+        if (block(v.block_y(y), its == NoiseColumns::kSolid ? Filled::kSolid : filled_by(its))) break;
     }
-    scratch.release(mark);
 }
 
 // ...by the cells of the chunk the column stands in (fill_from_noise), from the top as far down as it is asked for: whoever wants
@@ -567,15 +543,13 @@ void iterate_column(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, F&&
                 const bool open = cell >= open_from && bounds[column].most[cell] < -ChunkCells::kPlain;
                 const float* const density = solid || open ? nullptr : cells.values(plans.density, column, cell);
                 for (i32 y = ys - 1; y >= 0; --y) {
-                    u16 state = world.default_block();
-                    if (open) {
-                        state = aquifer.open_above(y0 + y);
-                    } else if (!solid) {
-                        const u32 substance =
-                            aquifer.compute_substance(x, y0 + y, z, static_cast<double>(density[y * xz * xz + in_layer]));
-                        if (substance != Aquifer::kSolid) state = static_cast<u16>(substance);
-                    }
-                    if (block(y0 + y, state)) return;
+                    Filled ground = Filled::kSolid;
+                    if (open)
+                        ground = filled_by(aquifer.open_above(y0 + y));
+                    else if (!solid)
+                        ground = filled_by(
+                            aquifer.compute_substance(x, y0 + y, z, static_cast<double>(density[y * xz * xz + in_layer])));
+                    if (block(y0 + y, ground)) return;
                 }
             }
         }
@@ -585,19 +559,19 @@ void iterate_column(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, F&&
 }  // namespace
 
 i32 base_height(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, u8 heightmap) {
-    // (ChunkGenerator.getBaseHeight: "orElse(heightAccessor.getMinY())" - the dimension's.)
-    i32 height = world.level_min_y();
-    iterate_column(world, sampler, x, z, [&](i32 y, u16 state) {
-        if (!(wg::kHeightmaps[state] & heightmap)) return false;
+    i32 height = world.min_y();
+    const Filled least = heightmap & (wg::kWorldSurfaceWg | wg::kWorldSurface) ? Filled::kFluid : Filled::kSolid;
+    iterate_column(world, sampler, x, z, [&](i32 y, Filled ground) {
+        if (ground < least) return false;
         height = y + 1;
         return true;
     });
     return height;
 }
 
-void base_column(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, u16* out) {
-    iterate_column(world, sampler, x, z, [&](i32 y, u16 state) {
-        out[y - world.min_y()] = state;
+void base_column(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, Filled* out) {
+    iterate_column(world, sampler, x, z, [&](i32 y, Filled ground) {
+        out[y - world.min_y()] = ground;
         return false;
     });
 }

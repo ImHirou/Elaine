@@ -4,8 +4,7 @@
 //   getBlockSupportShape, getAnalogOutputSignal, affectNeighborsAfterRemoval)
 //   ShulkerBoxBlockEntity (startOpen, stopOpen, triggerEvent, tick / updateAnimation, doNeighborUpdates,
 //   getBoundingBox, moveCollidedEntities, canPlaceItemThroughFace, collectImplicitComponents of its bases)
-//   Shulker.getProgressAabb / getProgressDeltaAabb, ShulkerBoxMenu, ShulkerBoxSlot,
-//   ShulkerBoxDispenseBehavior + DirectionalPlaceContext
+//   Shulker.getProgressAabb / getProgressDeltaAabb, ShulkerBoxMenu, ShulkerBoxSlot
 //
 // A shulker box is a chest's 27 stacks (a Chest entry: what a hopper reads and fills, what is written with its
 // chunk) that do not spill when the block goes: the block drops as its item, and the item carries them
@@ -19,7 +18,6 @@
 // It opens only where the half block before its lid is free.
 //
 // What is NOT here:
-//   * a dispenser places it into what `is_replaceable` alone (a single layer of snow stays);
 //   * the lid's state is not kept with the chunk - vanilla's is not either: a box is shut when it is read.
 #include <algorithm>
 #include <cmath>
@@ -290,36 +288,6 @@ void Game::shulker_will_be_destroyed(u32 pi, BlockPos pos, BlockState state) {
                 types.push_back(static_cast<u16>(type));
     copy_block_entity_components(stack, pos, types);
     spawn_item(std::move(stack), pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 10);  // setDefaultPickUpDelay
-}
-
-// ---------------------------------------------------------------------------- a dispenser places one
-
-// ShulkerBoxDispenseBehavior: the box in the stack is placed before the dispenser - as BlockItem.place does it
-// for nobody (DirectionalPlaceContext) - with its lid the dispenser's way, or up where it has something under it.
-// True: it was, and the stack is one smaller.
-bool Game::dispense_shulker_box(BlockPos pos, u32 facing, ItemStack& stack) {
-    const world::ItemInfo& item = stack.info();
-    if (item.block == gen::kNoBlock) return false;
-    const world::BlockInfo& block = world::block_info(item.block);
-    const BlockPos at{pos.x + world::kStepX[facing], pos.y + world::kStepY[facing], pos.z + world::kStepZ[facing]};
-    if (at.y < world_.min_y() || at.y > world_.max_y()) return false;
-    // "level.isEmptyBlock(relativePos.below()) ? facing : Direction.UP"
-    const u32 clicked = world::is_air(state_for_client({at.x, at.y - 1, at.z})) ? facing : u32{world::kUp};
-    // DirectionalPlaceContext.canPlace: what is there gives way (BlockState.canBeReplaced, of a block that asks
-    // nothing of who places).
-    const BlockState there = world_.block(at.x, at.y, at.z);
-    if (!world::is_replaceable(there) || (world::block_info_of(there).flags & gen::block_flag::kCustomReplace)) return false;
-    const BlockState state = static_cast<BlockState>(
-        block.first_state + static_cast<u32>(std::find(std::begin(kFacing), std::end(kFacing), clicked) - std::begin(kFacing)));
-    if (!can_apply_item_to_block(item.block, stack) || obstructed(state, at) || !set_block(at, state)) return false;
-    if (stack.has_patch() && world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state))
-        apply_item_to_block(at, stack, kNone);
-    play_sound(block.place_sound, cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5,
-               (block.sound_volume + 1.0f) / 2.0f, block.sound_pitch * 0.8f);
-    game_event(events::kBlockPlace, at, kNone, world_.block(at.x, at.y, at.z));  // (BlockItem.place, by nobody)
-    stack.shrink(1);
-    if (stack.empty()) stack = {};
-    return true;
 }
 
 }  // namespace server

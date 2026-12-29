@@ -57,7 +57,7 @@ u32 connected(BlockState s, const BlockInfo& info) {
 BlockState Game::bell_for_placement(u32 pi, const sb::UseItemOn& u, const BlockInfo& block, BlockPos at) const {
     const u32 face = u.direction;
     if (face == world::kUp || face == world::kDown) {
-        const BlockState s = made(block, face == world::kDown ? kCeiling : kFloor, horizontal_direction(ents_.yaw[pi]), false);
+        const BlockState s = made(block, face == world::kDown ? kCeiling : kFloor, placer_looks(pi), false);
         return can_survive(s, at) ? s : world::Section::kNoState;
     }
     const bool double_attached =

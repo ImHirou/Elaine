@@ -12,10 +12,11 @@
 //                sequences on one context with caches, where an answer depends on the questions before
 //   climate.bin  which biome a climate is: searches one after the other - an answer depends on
 //                the one before where two biomes are equally near - and the biomes of whole chunks
-//   terrain.bin  whole chunks as vanilla's `terrain` status makes them, after each of its steps:
-//                the blocks (a few chunks whole, the rest as a hash), the heightmaps generation
-//                goes by, and what is marked to be let flow
-//   dimensions.bin the same of the nether and of the end, each chunk with its biomes first
+//   terrain.bin  whole chunks as vanilla's `terrain` status makes them, and what is on the way there (make):
+//                the biomes of the blocks as a hash, then the noise alone, the surface with nothing carved
+//                out of it, and the chunk - the blocks (a few chunks whole, the rest as a hash), the
+//                heightmaps generation goes by, and what is marked to be let flow
+//   dimensions.bin the same of the nether and of the end, each chunk with the biomes of its cells first
 //   features.bin what a chunk's decoration is made of (WorldgenFeatures.golden): numbers as their
 //                providers draw them, the block states a predicate holds for, and where the placed
 //                features of the biomes come to be placed on real terrain
@@ -38,39 +39,42 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
-import net.minecraft.world.level.biome.BiomeResolver;
+import net.minecraft.world.level.biome.CachedChunkBiomeResolver;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainerFactory;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
-import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.Beardifier;
+import net.minecraft.world.level.levelgen.ChunkTerrainBuilder;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseChunk;
+import net.minecraft.world.level.levelgen.NoiseColumn;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.NoiseSettings;
 import net.minecraft.world.level.levelgen.RandomState;
-import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.carver.WorldCarver;
 import net.minecraft.world.level.chunk.CarvingMask;
 import net.minecraft.world.level.biome.Biomes;
-import net.minecraft.world.level.levelgen.material.rule.MaterialRule;
 import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.PositionalRandomFactory;
 import net.minecraft.world.level.levelgen.RandomSupport;
+import net.minecraft.world.level.levelgen.VerticalAnchor;
 import net.minecraft.world.level.levelgen.SingleThreadedRandomSource;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
@@ -560,6 +564,28 @@ final class WorldgenGolden {
         if (failed[0] != null) throw failed[0];
     }
 
+    /** A climate that two biomes are equally near to, and nobody nearer: null if none of some hundred is one. */
+    static float[] asNear(Climate.ParameterList<Holder<Biome>> list, Random script) {
+        for (int tries = 0; tries < 400; ++tries) {
+            float[] c = new float[6];
+            for (int i = 0; i < 6; ++i) c[i] = script.nextFloat() * 2.8f - 1.4f;
+            c[4] = script.nextFloat() * 1.4f - 0.2f;
+            Climate.TargetPoint target = Climate.target(c[0], c[1], c[2], c[3], c[4], c[5]);
+            long least = Long.MAX_VALUE;
+            Holder<Biome> nearest = null;
+            boolean two = false;
+            for (var pair : list.values()) {
+                long far = pair.getFirst().fitness(target);
+                if (far > least) continue;
+                two = far == least && (two || pair.getSecond() != nearest);
+                if (far < least) nearest = pair.getSecond();
+                least = far;
+            }
+            if (two) return c;
+        }
+        return null;
+    }
+
     static int climate(Path file, WorldgenRef.World world) throws Exception {
         Out o = new Out();
         o.magic("WGCLIM01");
@@ -568,7 +594,7 @@ final class WorldgenGolden {
         Holder<MultiNoiseBiomeSourceParameterList> preset =
             world.registries().lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD);
         Climate.ParameterList<Holder<Biome>> list = preset.value().parameters();
-        // The values the faces of the boxes lie at: a climate exactly on one is in two boxes.
+        // The values the faces of the boxes lie at: a climate exactly on one is in the box that begins there.
         java.util.TreeSet<Long> faces = new java.util.TreeSet<>();
         for (var pair : list.values())
             for (Climate.Parameter p : new Climate.Parameter[] {pair.getFirst().temperature(), pair.getFirst().humidity(), pair.getFirst().continentalness(),
@@ -585,8 +611,10 @@ final class WorldgenGolden {
         for (String name : names) o.str(name);
 
         // Searches one after the other, each sequence on a thread that has searched nothing: a
-        // climate that wanders, and lands on a face now and then.
+        // climate that wanders, and lands on a face now and then - and on one that two biomes are as near to, time and
+        // again from beside it: there the one the search before found stays.
         final int sequences = 24, steps = 96;
+        final int[] between = new int[1];
         o.i32(sequences);
         for (int s = 0; s < sequences; ++s) {
             o.i32(steps);
@@ -594,10 +622,22 @@ final class WorldgenGolden {
                 float[] c = new float[6];
                 for (int i = 0; i < 6; ++i) c[i] = script.nextFloat() * 2.4f - 1.2f;
                 c[4] = script.nextFloat() * 1.2f - 0.1f;  // depth: from above the ground to far below it
+                float[] tied = null;
+                int again = 0;
                 for (int step = 0; step < steps; ++step) {
-                    for (int i = 0; i < 6; ++i) {
-                        c[i] += (script.nextFloat() - 0.5f) * (script.nextInt(8) == 0 ? 0.3f : 0.01f);
-                        if (script.nextInt(5) == 0) c[i] = (float) face[script.nextInt(face.length)] / 10000.0f;
+                    if (again == 0 && script.nextInt(10) == 0 && (tied = asNear(list, script)) != null) {
+                        again = 8;
+                        ++between[0];
+                    }
+                    if (again > 0) {
+                        c = tied.clone();
+                        if (again-- % 2 == 0)
+                            for (int i = 0; i < 6; ++i) c[i] += (script.nextFloat() - 0.5f) * 0.02f;
+                    } else {
+                        for (int i = 0; i < 6; ++i) {
+                            c[i] += (script.nextFloat() - 0.5f) * (script.nextInt(8) == 0 ? 0.3f : 0.01f);
+                            if (script.nextInt(5) == 0) c[i] = (float) face[script.nextInt(face.length)] / 10000.0f;
+                        }
                     }
                     for (float v : c) o.f32(v);
                     o.u8(names.indexOf(list.findValue(Climate.target(c[0], c[1], c[2], c[3], c[4], c[5])).getRegisteredName()));
@@ -605,7 +645,7 @@ final class WorldgenGolden {
             });
         }
 
-        // The biomes of whole chunks, asked as a chunk asks (ChunkGenerator.doCreateBiomes): the six
+        // The biomes of whole chunks, asked as a chunk asks (ChunkGenerator.doCreateNoiseBiomes): the six
         // functions over the chunk's cells on a context of their own, then cell by cell.
         MultiNoiseBiomeSource source = MultiNoiseBiomeSource.createFromPreset(preset);
         final int chunks = 40, sections = 24, minSection = -4;
@@ -619,7 +659,7 @@ final class WorldgenGolden {
             o.i32(cz);
             fresh(unused -> {
                 Climate.Sampler sampler = world.state().createClimateSampler(SamplerContext.builder().enableCaches().build());
-                BiomeResolver resolver = source.createResolverForChunk(sampler, cx * 4, minSection * 4, cz * 4, 4, sections * 4, 4);
+                NoiseBiomeResolver resolver = source.createResolverForChunk(sampler, cx * 4, minSection * 4, cz * 4, 4, sections * 4, 4);
                 for (int section = minSection; section < minSection + sections; ++section)
                     for (int x = 0; x < 4; ++x)
                         for (int y = 0; y < 4; ++y)
@@ -630,20 +670,133 @@ final class WorldgenGolden {
                             }
             });
         }
-        System.err.println("worldgen: golden climate: " + seen.size() + " biomes in " + chunks + " chunks");
+        System.err.println("worldgen: golden climate: " + seen.size() + " biomes in " + chunks + " chunks, " + between[0] + " climates between two");
         return o.save(file);
     }
 
     // ------------------------------------------------------------------------------- terrain
 
-    /** A chunk made the way ChunkStatus.TERRAIN makes it, step by step - with vanilla's own methods. */
+    /**
+     * What the statuses `noise_biomes`, `biomes` and `terrain` do to a chunk, with vanilla's own methods and one after the
+     * other (ChunkStatusTasks). A terrain is made in one go there: a column of noise, its surface and what is carved out
+     * of it, block by block. What can be looked at beside the whole of it is the noise alone (`columns`) and the surface
+     * of a chunk that nothing carves (`fill` without a mask).
+     */
+    static final class Steps {
+        final NoiseBasedChunkGenerator generator;
+        final NoiseGeneratorSettings settings;
+        final RandomState state;
+        final LevelHeightAccessor level;
+        final PalettedContainerFactory containers;
+        private final java.lang.reflect.Method doCreateNoiseBiomes, createNoiseChunk, generateCarvingMask;
+
+        Steps(net.minecraft.core.RegistryAccess registries, NoiseBasedChunkGenerator generator, RandomState state, LevelHeightAccessor level) throws Exception {
+            this.generator = generator;
+            this.state = state;
+            this.level = level;
+            settings = generator.generatorSettings().value();
+            containers = PalettedContainerFactory.create(registries);
+            doCreateNoiseBiomes = net.minecraft.world.level.chunk.ChunkGenerator.class.getDeclaredMethod("doCreateNoiseBiomes", Blender.class, RandomState.class,
+                ProtoChunk.class, PalettedContainerFactory.class);
+            createNoiseChunk = NoiseBasedChunkGenerator.class.getDeclaredMethod("createNoiseChunk", RandomState.class, DensityVolume.class, ContextMap.class);
+            generateCarvingMask = NoiseBasedChunkGenerator.class.getDeclaredMethod("generateCarvingMask", ChunkAccess.class, Blender.class, RandomState.class,
+                net.minecraft.server.level.WorldGenRegion.class, NoiseBiomeResolver.class, LevelHeightAccessor.class, VerticalAnchor.Context.class);
+            for (java.lang.reflect.Method m : new java.lang.reflect.Method[] {doCreateNoiseBiomes, createNoiseChunk, generateCarvingMask}) m.setAccessible(true);
+        }
+
+        ProtoChunk chunk(int cx, int cz) {
+            return new ProtoChunk(new ChunkPos(cx, cz), UpgradeData.EMPTY, level, containers, null);
+        }
+
+        /** The biome of every cell of four blocks: `noise_biomes`. (To be asked on a thread that has searched for none: `fresh`.) */
+        void noiseBiomes(ProtoChunk chunk) throws Exception {
+            doCreateNoiseBiomes.invoke(generator, Blender.empty(), state, chunk, containers);
+            chunk.setPersistedStatus(ChunkStatus.NOISE_BIOMES);
+        }
+
+        /** The biome of every block, by the cells of the chunk and of the eight around it (`cells`, [dx + 1][dz + 1]): `biomes`. */
+        void biomes(ProtoChunk chunk, ProtoChunk[][] cells) {
+            int cx = chunk.getPos().x(), cz = chunk.getPos().z();
+            NoiseBiomeResolver resolver = (qx, qy, qz) -> cells[(qx >> 2) - cx + 1][(qz >> 2) - cz + 1].getNoiseBiomeChunk().getNoiseBiome(qx, qy, qz);
+            chunk.fillBiomes(new CachedChunkBiomeResolver(chunk, resolver, BiomeManager.obfuscateSeed(state.seed())));
+            chunk.setPersistedStatus(ChunkStatus.BIOMES);
+        }
+
+        /** The chunk at (cx, cz) and the eight around it, each with the biomes of its cells. [dx + 1][dz + 1]. */
+        ProtoChunk[][] cells(int cx, int cz) throws Exception {
+            ProtoChunk[][] chunks = new ProtoChunk[3][3];
+            for (int dx = -1; dx <= 1; ++dx)
+                for (int dz = -1; dz <= 1; ++dz) {
+                    ProtoChunk chunk = chunk(cx + dx, cz + dz);
+                    fresh(unused -> noiseBiomes(chunk));
+                    chunks[dx + 1][dz + 1] = chunk;
+                }
+            return chunks;
+        }
+
+        /** A chunk with nothing in it but its biomes, as the `terrain` status finds it. */
+        ProtoChunk withBiomes(ProtoChunk[][] cells) {
+            ChunkPos pos = cells[1][1].getPos();
+            ProtoChunk chunk = chunk(pos.x(), pos.z());
+            biomes(chunk, cells);
+            return chunk;
+        }
+
+        /** NoiseBasedChunkGenerator.createNoiseChunk over a chunk that has no old one to blend with, and these structures. */
+        NoiseChunk noiseChunk(ProtoChunk chunk, Beardifier beardifier) throws Exception {
+            NoiseSettings noise = settings.noiseSettings().clampToHeightAccessor(level);
+            DensityVolume volume = new DensityVolume(16, noise.height(), 16, chunk.getPos().getMinBlockX(), noise.minY(), chunk.getPos().getMinBlockZ());
+            return (NoiseChunk) createNoiseChunk.invoke(generator, state, volume, ContextMap.builder().set(Beardifier.CONTEXT_KEY, beardifier).build());
+        }
+
+        /**
+         * What is carved out of a chunk (null: nothing), as buildTerrain has it made. There is no region of chunks here
+         * to remember the carvers of the chunks around in, so each is asked for its biome.
+         */
+        CarvingMask carved(ProtoChunk chunk, NoiseChunk noise) throws Exception {
+            NoiseBiomeResolver resolver = generator.getBiomeSource().createResolver(settings.noiseRouter().createClimateSampler(noise.cachingSamplers()));
+            return (CarvingMask) generateCarvingMask.invoke(generator, chunk, Blender.empty(), state, null, resolver, chunk.getHeightAccessorForGeneration(),
+                state.verticalAnchors());
+        }
+
+        /** The columns of noise as they are before anything is made of them: stone where they are solid. */
+        void columns(ProtoChunk chunk, NoiseChunk noise) {
+            BlockState stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
+            for (int x = 0; x < 16; ++x)
+                for (int z = 0; z < 16; ++z) {
+                    NoiseColumn column = noise.prepareColumn(x, z);
+                    for (int i = column.topIndexY(); i >= 0; --i) {  // (from the top down, as ChunkTerrainBuilder goes: so the marks lie)
+                        BlockState block = column.getBlockForIndex(i);
+                        if (block == NoiseColumn.AIR) continue;
+                        net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(chunk.getPos().getBlockX(x), column.blockY(i), chunk.getPos().getBlockZ(z));
+                        chunk.getSection(chunk.getSectionIndex(pos.getY())).setBlockState(x, pos.getY() & 15, z, block == NoiseColumn.SOLID ? stone : block, false);
+                        if (block != NoiseColumn.SOLID && column.scheduleFluidUpdateForIndex(i)) chunk.markPosForPostProcessing(pos);
+                    }
+                }
+            heights(chunk);
+        }
+
+        /** The terrain (ChunkTerrainBuilder), and the heightmaps `terrain` leaves. */
+        void fill(ProtoChunk chunk, NoiseChunk noise, CarvingMask mask) {
+            java.util.Set<Holder<Biome>> biomes = chunk.collectBiomesInPalette(new java.util.HashSet<>());
+            new ChunkTerrainBuilder(state, noise.cachingSamplers(), noise.volumeWithBlocks(), settings.materialRule().value(), chunk, biomes).fillChunk(chunk, noise, mask);
+            heights(chunk);
+        }
+
+        static void heights(ProtoChunk chunk) {
+            Heightmap.primeHeightmaps(chunk, ChunkStatus.FINAL_HEIGHTMAPS);
+            Heightmap.copyHeightmap(chunk, Heightmap.Types.WORLD_SURFACE, Heightmap.Types.WORLD_SURFACE_WG);
+            Heightmap.copyHeightmap(chunk, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.OCEAN_FLOOR_WG);
+        }
+    }
+
+    /** The chunks of a world, by the steps above. */
     static final class ChunkMaker {
         final WorldgenRef.World world;
         final NoiseBasedChunkGenerator generator;
-        final java.lang.reflect.Method doFill, doCreateBiomes, buildSurface, generateCarvers;
-        final Aquifer.FluidPicker fluidPicker;
-        final PalettedContainerFactory containers;
         final net.minecraft.world.level.biome.BiomeSource biomeSource;
+        final PalettedContainerFactory containers;
+        final Steps steps;
         /** The dimension's own height (DimensionType): a chunk's, which in the nether and the end is twice the noise's. */
         final LevelHeightAccessor level;
 
@@ -658,88 +811,8 @@ final class WorldgenGolden {
             }).value();
             level = LevelHeightAccessor.create(type.minY(), type.height());
             generator = new NoiseBasedChunkGenerator(biomeSource, settings);
-            doFill = NoiseBasedChunkGenerator.class.getDeclaredMethod("doFill", NoiseChunk.class, ChunkAccess.class);
-            doFill.setAccessible(true);
-            doCreateBiomes = net.minecraft.world.level.chunk.ChunkGenerator.class.getDeclaredMethod("doCreateBiomes", Blender.class, RandomState.class, ChunkAccess.class);
-            doCreateBiomes.setAccessible(true);
-            buildSurface = NoiseBasedChunkGenerator.class.getDeclaredMethod("buildSurface", ChunkAccess.class, NoiseChunk.class, RandomState.class,
-                BiomeManager.class, java.util.Set.class, MaterialRule.class);
-            buildSurface.setAccessible(true);
-            generateCarvers = NoiseBasedChunkGenerator.class.getDeclaredMethod("generateCarvers", ChunkAccess.class, Blender.class, NoiseChunk.class,
-                RandomState.class, BiomeManager.class, net.minecraft.server.level.WorldGenRegion.class, MaterialRule.class);
-            generateCarvers.setAccessible(true);
-            fluidPicker = (Aquifer.FluidPicker) ((java.util.function.Supplier<?>) WorldgenRef.field(generator, "globalFluidPicker")).get();
-            containers = PalettedContainerFactory.create(world.registries());
-        }
-
-        ProtoChunk chunk(int cx, int cz) {
-            return new ProtoChunk(new ChunkPos(cx, cz), UpgradeData.EMPTY, level, containers, null);
-        }
-
-        /**
-         * The chunk at (cx, cz) and the eight around it, each with its biomes as the `biomes` status
-         * fills them - on a thread that has searched for no biome before. [dx + 1][dz + 1].
-         */
-        ProtoChunk[][] neighbourhood(int cx, int cz) throws Exception {
-            ProtoChunk[][] chunks = new ProtoChunk[3][3];
-            for (int dx = -1; dx <= 1; ++dx)
-                for (int dz = -1; dz <= 1; ++dz) {
-                    ProtoChunk chunk = chunk(cx + dx, cz + dz);
-                    fresh(unused -> doCreateBiomes.invoke(generator, Blender.empty(), world.state(), chunk));
-                    chunk.setPersistedStatus(ChunkStatus.BIOMES);  // (what a chunk is while its terrain is made)
-                    chunks[dx + 1][dz + 1] = chunk;
-                }
-            return chunks;
-        }
-
-        /** What a WorldGenRegion over those nine is to the biome of a block, and the biomes that are in them. */
-        BiomeManager biomeManager(ProtoChunk[][] chunks, int cx, int cz) {
-            return new BiomeManager((qx, qy, qz) -> chunks[(qx >> 2) - cx + 1][(qz >> 2) - cz + 1].getNoiseBiome(qx, qy, qz),
-                BiomeManager.obfuscateSeed(world.seed()));
-        }
-
-        java.util.Set<Holder<Biome>> possibleBiomes(ProtoChunk[][] chunks) {
-            java.util.Set<Holder<Biome>> biomes = new java.util.HashSet<>();
-            for (ProtoChunk[] row : chunks)
-                for (ProtoChunk chunk : row)
-                    for (LevelChunkSection section : chunk.getSections()) section.getBiomes().getAll(biomes::add);
-            return biomes;
-        }
-
-        /**
-         * What the carvers mark in a chunk, found as generateCarvers finds it: every carver of every chunk
-         * within eight, each from the seed of its chunk. (The carvers are the same for every biome of a
-         * preset; gen_worldgen.py stops when they are not.)
-         */
-        CarvingMask carved(int cx, int cz) {
-            WorldGenerationContext context = new WorldGenerationContext(generator, level);
-            CarvingMask mask = new CarvingMask(context.getMinGenY() + 1, context.getMinGenY() + context.getGenDepth() - 1 - 7);
-            WorldgenRandom random = new WorldgenRandom(new LegacyRandomSource(0L));
-            ChunkPos pos = new ChunkPos(cx, cz);
-            Iterable<Holder<WorldCarver>> carvers = biomeSource.possibleBiomes().iterator().next().value().getGenerationSettings().getCarvers();
-            for (int dx = -8; dx <= 8; ++dx)
-                for (int dz = -8; dz <= 8; ++dz) {
-                    ChunkPos source = new ChunkPos(cx + dx, cz + dz);
-                    int index = 0;
-                    for (Holder<WorldCarver> carver : carvers) {
-                        random.setLargeFeatureSeed(world.seed() + index, source.x(), source.z());
-                        if (carver.value().isStartChunk(random)) carver.value().carve(context, random, pos, source, mask);
-                        ++index;
-                    }
-                }
-            return mask;
-        }
-
-        /** NoiseBasedChunkGenerator.createNoiseChunk, where no structure is near and no old chunk to blend with. */
-        NoiseChunk noiseChunk(ProtoChunk chunk) {
-            return noiseChunk(chunk, Beardifier.EMPTY);
-        }
-
-        /** ...and where structures are: with what Beardifier.forStructuresInChunk made of them. */
-        NoiseChunk noiseChunk(ProtoChunk chunk, Beardifier beardifier) {
-            NoiseSettings noise = world.settings().noiseSettings();
-            DensityVolume volume = new DensityVolume(16, noise.height(), 16, chunk.getPos().getMinBlockX(), noise.minY(), chunk.getPos().getMinBlockZ());
-            return new NoiseChunk(world.state(), beardifier, world.settings(), fluidPicker, Blender.empty(), volume);
+            steps = new Steps(world.registries(), generator, world.state(), level);
+            containers = steps.containers;
         }
     }
 
@@ -806,7 +879,7 @@ final class WorldgenGolden {
 
     /** Chunks that have each of the preset's biomes somewhere in them - on the ground or below it - as they are found on a grid, nearest first. */
     static java.util.Map<String, java.util.List<int[]>> chunksOfEveryBiome(ChunkMaker maker) {
-        BiomeResolver resolver = maker.biomeSource.createResolver(maker.world.state().createClimateSampler(SamplerContext.EMPTY_UNCACHED));
+        NoiseBiomeResolver resolver = maker.biomeSource.createResolver(maker.world.state().createClimateSampler(SamplerContext.EMPTY_UNCACHED));
         java.util.Map<String, java.util.List<int[]>> found = new java.util.TreeMap<>();
         int wanted = maker.biomeSource.possibleBiomes().size();
         for (int ring = 0; ring <= 96; ++ring)
@@ -832,39 +905,56 @@ final class WorldgenGolden {
         return heights;
     }
 
+    /** The biomes of a chunk's blocks, as a hash of their names' hashes: x, then z, then y, section by section. */
+    static long blockBiomes(ProtoChunk chunk) {
+        long hash = 0xcbf29ce484222325L;
+        java.util.Map<Holder<Biome>, Integer> names = new java.util.IdentityHashMap<>();
+        for (LevelChunkSection section : chunk.getSections())
+            for (int y = 0; y < 16; ++y)
+                for (int z = 0; z < 16; ++z)
+                    for (int x = 0; x < 16; ++x) hash = fnv(hash, names.computeIfAbsent(section.getBiome(x, y, z), b -> b.getRegisteredName().hashCode()));
+        return hash;
+    }
+
     /**
-     * A chunk through the steps of the `terrain` status, each written as it ends; before the last, what the
-     * carvers mark. Returns in how many columns the surface step put blocks on top of the terrain: icebergs,
-     * the pillars of the eroded badlands.
+     * What the `terrain` status makes of a chunk, looked at three times: the noise alone; its surface, with nothing
+     * carved out of it; and - behind what the carvers mark - the chunk as it is. Each is made from the start, by a
+     * NoiseChunk of its own: what one asked is no answer to the next. Returns in how many columns the surface put
+     * blocks on top of the noise: icebergs, the pillars of the eroded badlands.
      */
     static int make(ChunkMaker maker, Out o, int cx, int cz, boolean whole) throws Exception {
-        MaterialRule rule = maker.world.settings().materialRule().value();
-        ProtoChunk[][] around = maker.neighbourhood(cx, cz);
-        ProtoChunk chunk = around[1][1];
-        NoiseChunk noiseChunk = maker.noiseChunk(chunk);
-        maker.doFill.invoke(maker.generator, noiseChunk, chunk);
-        if (o != null) stage(o, chunk, whole);
-        int[] before = surface(chunk);
-        maker.buildSurface.invoke(maker.generator, chunk, noiseChunk, maker.world.state(), maker.biomeManager(around, cx, cz), maker.possibleBiomes(around), rule);
-        if (o != null) stage(o, chunk, whole);
-        int[] after = surface(chunk);
+        Steps steps = maker.steps;
+        ProtoChunk[][] cells = steps.cells(cx, cz);
+        ProtoChunk noise = steps.withBiomes(cells), surface = steps.withBiomes(cells);
+        if (o != null) o.i64(blockBiomes(noise));
+        try (NoiseChunk n = steps.noiseChunk(noise, Beardifier.EMPTY)) {
+            steps.columns(noise, n);
+        }
+        try (NoiseChunk n = steps.noiseChunk(surface, Beardifier.EMPTY)) {
+            steps.fill(surface, n, null);
+        }
         if (o != null) {
-            long[] words = ((java.util.BitSet) WorldgenRef.field(maker.carved(cx, cz), "mask")).toLongArray();
-            int bits = 0;
-            long hash = 0xcbf29ce484222325L;
-            for (long word : words) {
-                bits += Long.bitCount(word);
-                hash = fnv(fnv(hash, (int) word), (int) (word >>> 32));
-            }
-            o.i32(bits);
-            o.i64(hash);
-            // The step itself, on a thread that has searched for no biome: it asks the biome of every chunk
-            // around (there is no region of chunks here to remember them in), then that of blocks it lays bare.
-            BiomeManager biomes = maker.biomeManager(around, cx, cz);
-            fresh(unused -> maker.generateCarvers.invoke(maker.generator, chunk, Blender.empty(), noiseChunk, maker.world.state(), biomes, null, rule));
+            stage(o, noise, whole);
+            stage(o, surface, whole);
+            // (on a thread that has searched for no biome: the carvers ask the biome of every chunk around)
+            ProtoChunk chunk = steps.withBiomes(cells);
+            fresh(unused -> {
+                try (NoiseChunk n = steps.noiseChunk(chunk, Beardifier.EMPTY)) {
+                    CarvingMask mask = steps.carved(chunk, n);
+                    int bits = 0;
+                    long hash = 0xcbf29ce484222325L;
+                    for (long word : mask == null ? new long[0] : ((java.util.BitSet) WorldgenRef.field(mask, "mask")).toLongArray()) {
+                        bits += Long.bitCount(word);
+                        hash = fnv(fnv(hash, (int) word), (int) (word >>> 32));
+                    }
+                    o.i32(bits);
+                    o.i64(hash);
+                    steps.fill(chunk, n, mask);
+                }
+            });
             stage(o, chunk, whole);
         }
-        noiseChunk.close();
+        int[] before = surface(noise), after = surface(surface);
         int raised = 0;
         for (int i = 0; i < 256; ++i) raised += after[i] > before[i] ? 1 : 0;
         return raised;
@@ -872,7 +962,7 @@ final class WorldgenGolden {
 
     static int terrain(Path file, WorldgenRef.World world) throws Exception {
         Out o = new Out();
-        o.magic("WGTERR03");
+        o.magic("WGTERR04");
         o.i64(world.seed());
         terrain(o, world, new String[] {"minecraft:frozen_ocean", "minecraft:deep_frozen_ocean", "minecraft:eroded_badlands"}, false);
         return o.save(file);
@@ -885,7 +975,7 @@ final class WorldgenGolden {
      */
     static int dimensions(Path file, WorldgenRef.World overworld) throws Exception {
         Out o = new Out();
-        o.magic("WGDIMS01");
+        o.magic("WGDIMS02");
         o.i32(WorldgenRef.PRESETS.size() - 1);
         for (String preset : WorldgenRef.PRESETS) {
             if (preset.equals("overworld")) continue;
@@ -930,23 +1020,23 @@ final class WorldgenGolden {
             for (String name : names) o.str(name);
         }
         o.i32(chunks.size());
-        o.i32(3);  // stages: after doFill, after buildSurface, after generateCarvers
+        o.i32(3);  // the noise, the surface, the chunk (make)
         for (int n = 0; n < chunks.size(); ++n) {
             int cx = chunks.get(n)[0], cz = chunks.get(n)[1];
             o.i32(cx);
             o.i32(cz);
             o.u8(n < whole ? 1 : 0);
             if (withBiomes) {
-                // As the `biomes` status fills a chunk, on a thread that has searched for none before.
-                ProtoChunk chunk = maker.chunk(cx, cz);
-                fresh(unused -> maker.doCreateBiomes.invoke(maker.generator, Blender.empty(), world.state(), chunk));
+                // As the `noise_biomes` status fills a chunk, on a thread that has searched for none before.
+                ProtoChunk chunk = maker.steps.chunk(cx, cz);
+                fresh(unused -> maker.steps.noiseBiomes(chunk));
                 o.i32(chunk.getMinY());
                 o.i32(chunk.getSectionsCount());
                 for (int section = 0; section < chunk.getSectionsCount(); ++section)
                     for (int x = 0; x < 4; ++x)
                         for (int y = 0; y < 4; ++y)
                             for (int z = 0; z < 4; ++z)
-                                o.u8(names.indexOf(chunk.getSection(section).getNoiseBiome(x, y, z).getRegisteredName()));
+                                o.u8(names.indexOf(chunk.getNoiseBiomeChunk().getSection(chunk.getMinSectionY() + section).get(x, y, z).getRegisteredName()));
             }
             make(maker, o, cx, cz, n < whole);
         }

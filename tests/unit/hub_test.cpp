@@ -23,6 +23,7 @@
 #include "server/mail.hpp"
 #include "server/note.hpp"
 #include "server/save/files.hpp"
+#include "server/save/player_data.hpp"
 #include "server/save/world_info.hpp"
 #include "server/setting.hpp"
 #include "server/shared.hpp"
@@ -794,8 +795,11 @@ std::vector<u8> frame(std::span<const u8> body) {  // a packet as it is on the w
 }
 std::vector<u8> frame(std::string_view body) { return frame({reinterpret_cast<const u8*>(body.data()), body.size()}); }
 
-// The key of whoever logs in with a "cipher" (Sink).
-constexpr u8 kKey[16] = {7, 1, 8, 2, 8, 1, 8, 2, 8, 4, 5, 9, 0, 4, 5, 2};
+// The keys of whoever logs in with a "cipher" (Sink): of what it sends, and of what it is sent.
+constexpr crypto::StreamKey kToServer{{7, 1, 8, 2, 8, 1, 8, 2, 8, 4, 5, 9, 0, 4, 5, 2},
+                                      {3, 5, 3, 6, 0, 2, 8, 7, 4, 7, 1, 3, 5, 2, 6, 6}};
+constexpr crypto::StreamKey kToClient{{1, 6, 1, 8, 0, 3, 3, 9, 8, 8, 7, 4, 9, 8, 9, 4},
+                                      {3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3}};
 
 struct Client {
     int fd = -1;
@@ -822,8 +826,8 @@ struct Client {
         fd = -1;
     }
     void encipher() {
-        enc = std::make_unique<Cfb8Ref>(kKey, true);
-        dec = std::make_unique<Cfb8Ref>(kKey, false);
+        enc = std::make_unique<Cfb8Ref>(kToServer, true);
+        dec = std::make_unique<Cfb8Ref>(kToClient, false);
     }
     void send(std::vector<u8> bytes) const {
         if (enc) enc->run(bytes.data(), bytes.size());
@@ -887,7 +891,7 @@ struct Sink final : net::PreSink {
             return r.send_raw_frames(c, body);
         }
         if (said == "deflate") r.set_compression(c, kThreshold);
-        if (said == "cipher") r.enable_encryption(c, kKey);
+        if (said == "cipher") r.enable_encryption(c, kToServer, kToClient);
         EXPECT_TRUE(r.promote_to_play(c, body));
     }
     void on_close(net::Reactor&, net::Conn&) override {}
@@ -1092,6 +1096,31 @@ TEST(ReactorPorts, WhatFollowsTheLoginInOnePieceIsTheHubs) {
         EXPECT_EQ(rec.h.kind, net::InKind::Packet);
         EXPECT_EQ(rec.text(), packet);
     }
+}
+
+// ...and what comes in one piece with the frame that has both sides encipher, behind it, is deciphered; what comes later goes on
+// where that ended.
+TEST(ReactorPorts, WhatIsBehindTheKeyInOnePieceIsDeciphered) {
+    Net net(2);
+    Client client(net.r().port());
+    std::vector<u8> bytes = frame("cipher"), behind = frame("one");
+    const std::vector<u8> two = frame("two");
+    behind.insert(behind.end(), two.begin(), two.end());
+    client.encipher();
+    client.enc->run(behind.data(), behind.size());
+    bytes.insert(bytes.end(), behind.begin(), behind.end());
+    client.try_to_send(bytes);  // (as it stands)
+    Record rec;
+    ASSERT_TRUE(net.next(net::kHubOwner, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Join);
+    for (const std::string_view packet : {"one", "two"}) {
+        ASSERT_TRUE(net.next(net::kHubOwner, rec));
+        EXPECT_EQ(rec.h.kind, net::InKind::Packet);
+        EXPECT_EQ(rec.text(), packet);
+    }
+    client.send(frame("three"));
+    ASSERT_TRUE(net.next(net::kHubOwner, rec));
+    EXPECT_EQ(rec.text(), "three");
 }
 
 // A connection that has closed is routed like any other: the hub read that it left, the game is
@@ -1784,6 +1813,24 @@ const Uuid kAlice{1, 1}, kBob{2, 2};
 
 }  // namespace
 
+// What a client has said of itself in the configuration (ClientSays) is its game's to know: it may not say it again there.
+TEST(HubJoins, WhatItSaidOfItselfGoesAlong) {
+    JoinInfo info, out;
+    info.name = "alice";
+    info.remote = "127.0.0.1";
+    info.said.branded = true;
+    info.said.properties = 70000;
+    info.said.named = {1, 5, ~0ull};
+    base::ByteBuf blob;
+    encode_join(blob, info);
+    ASSERT_TRUE(decode_join(blob.data, blob.len, out));
+    EXPECT_EQ(out.remote, "127.0.0.1");
+    EXPECT_TRUE(out.said.branded);
+    EXPECT_EQ(out.said.properties, 70000u);
+    EXPECT_EQ(out.said.named, info.said.named);
+    EXPECT_FALSE(decode_join(blob.data, blob.len - 1, out = {}));
+}
+
 TEST(HubJoins, APlayerIsHandedToItsGameWithItsSeatAndWhatItSent) {
     Server server;
     Client client(server.net.r().port());
@@ -1850,7 +1897,7 @@ TEST(HubJoins, ASecondLoginWaitsForTheFirstToLeave) {
     // The game puts the first out, and says what is kept of it.
     server.net.post(kGame, {one->conn.slot, one->conn.gen, net::OutKind::SendClose, 0, nullptr});
     auto kept = std::make_unique<Bytes>();
-    kept->data = {'o', 'l', 'd'};
+    kept->data = {1, 'o', 'l', 'd'};  // (the first byte is its version's)
     server.game.send_as(kHub, MailKind::kLeft, Left{one->seat, one->conn}, {}, std::move(kept));
     server.game.flush();
     const std::unique_ptr<Traveller> two = server.arrival();
@@ -1858,7 +1905,7 @@ TEST(HubJoins, ASecondLoginWaitsForTheFirstToLeave) {
     EXPECT_FALSE(two->conn == one->conn);
     EXPECT_EQ(two->seat, one->seat);
     EXPECT_TRUE(two->has_file);
-    EXPECT_EQ(std::string(two->file.begin(), two->file.end()), "old");
+    EXPECT_EQ(std::string(two->file.begin(), two->file.end()), "\x01old");
     EXPECT_EQ(server.online.load(), 1u);
 }
 
@@ -1892,6 +1939,46 @@ TEST(HubJoins, OfTwoThatWaitForOneProfileTheLaterStays) {
     third.send(frame("it is me"));
     ASSERT_TRUE(server.net.next(kGame, rec));
     EXPECT_EQ(rec.text(), "it is me");
+}
+
+// Whose file a newer version of the game wrote is not let in, and the file is what it was; what no version of ours can read of
+// one is its game's to say (kNotRead): then it is moved aside - or, where the game has read a part of it, copied.
+TEST(HubJoins, WhoseFileIsNewerIsTurnedAway) {
+    Server server;
+    const std::string alices = server.info.player_dir + "/00000000-0000-0001-0000-000000000001.bin";
+    const u32 later = proto::gen::kWorldVersion + 1;
+    const std::string newer{static_cast<char>(record::kPlayerVersion), 0, static_cast<char>(later >> 8), static_cast<char>(later),
+                            'x'};
+    const auto put = [&](const std::string& bytes) { std::ofstream(alices, std::ios::binary) << bytes; };
+    put(newer);
+    {
+        Client client(server.net.r().port());
+        client.send(login(kAlice, "alice"));
+        std::string said;
+        EXPECT_TRUE(client.read_to_the_end(said));
+        EXPECT_NE(said.find("saved by a newer version of the game"), std::string::npos) << said;
+    }
+    EXPECT_EQ(server.online.load(), 0u);
+    EXPECT_EQ(slurp(alices), newer);
+    put("\x01 is none");
+    Client client(server.net.r().port());
+    client.send(login(kAlice, "alice"));
+    const std::unique_ptr<Traveller> t = server.arrival();
+    ASSERT_TRUE(t);
+    EXPECT_EQ(std::string(t->file.begin(), t->file.end()), "\x01 is none");
+    auto part = std::make_unique<Bytes>();
+    part->data = {'p', 'a', 'r', 't'};
+    server.game.send_as(kHub, MailKind::kNotRead, Save{kAlice.hi, kAlice.lo});
+    server.game.send_as(kHub, MailKind::kNotRead, Save{kAlice.hi, kAlice.lo}, {}, std::move(part));
+    auto kept = std::make_unique<Bytes>();
+    kept->data = {'n', 'e', 'w'};
+    server.game.send_as(kHub, MailKind::kLeft, Left{t->seat, t->conn}, {}, std::move(kept));
+    server.game.flush();
+    ASSERT_TRUE(server.wait_online(0));
+    server.end();
+    EXPECT_EQ(slurp(alices), "new");
+    EXPECT_EQ(slurp(alices + ".unreadable"), "\x01 is none");
+    EXPECT_EQ(slurp(alices + ".unreadable-2"), "part");
 }
 
 TEST(HubJoins, AFullServerTurnsANewcomerAway) {

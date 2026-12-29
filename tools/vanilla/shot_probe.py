@@ -90,7 +90,7 @@ MOVES = {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_po
 LOGGED = MOVES | {"add_entity", "remove_entities", "set_entity_data", "entity_event", "take_item_entity", "swing_animation",
                   "damage_event", "hurt_animation", "sound", "level_event", "cooldown", "set_health", "player_position", "sound_entity",
                   "container_set_slot", "container_set_content", "game_event", "update_mob_effect", "remove_mob_effect",
-                  "block_update", "section_blocks_update", "disconnect", "projectile_power", "level_particles", "explode"}
+                  "block_update", "section_blocks_update", "disconnect", "projectile_power", "level_particles", "explode", "add_entity_motion"}
 # The entities a recording is about, by type: what flies, who throws, and what is hit.
 KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (
     ("kArrow", "arrow"), ("kSpectralArrow", "spectral"), ("kSnowball", "ball"), ("kEgg", "egg"), ("kEnderPearl", "pearl"),
@@ -1047,9 +1047,8 @@ class Seen:
         self.own_data: dict = {}
         self.own_attributes: dict = {}
         self.own_velocity = None
+        self.pushes: list = []
         self.permission_level = 0
-        self.vanished: set = set()
-        self.left_behind: set = set()
 
     apply = mc._apply_entity_packet
 
@@ -1132,6 +1131,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                             gone.append(("remove_entities", names[eid]))
                         touched.discard(eid)
                         names.pop(eid)
+            elif name == "add_entity_motion":   # (what an explosion throws whom it is told by: itself, or what it steers. One of ENTITY_PACKETS)
+                eid, push = r.varint(), mc.read_lp_vec3(r)
+                if st["part"] == "wind":
+                    happened.append((name, f"{names.get(eid, 'another')} thrown by {push!r}"))
             elif name in mc.ENTITY_PACKETS:
                 eid = r.i32() if name == "entity_event" else r.varint()
                 if eid not in seen.entities and eid != own:
@@ -1246,13 +1249,11 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if kind == mc.PARTICLE["kSplash"] and st["part"] != "hook":     # (how often it splashes about a hook is drawn)
                     happened.append((name, f"{kind}"))
             elif name == "explode":     # (how many blocks its rays reached is drawn; whom else's part has one says nothing of it)
-                centre, radius, _ = (r.f64(), r.f64(), r.f64()), r.f32(), r.i32()
-                push = (r.f64(), r.f64(), r.f64()) if r.bool() else None
-                particle, sound = r.varint(), sounds.get(r.varint() - 1)
-                blocks = [(r.varint(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
+                e = mc.read_explosion(r)
+                centre = e["center"]
                 if st["part"] == "wind" and near(centre[0], centre[2]):
-                    happened.append((name, f"{radius:g} at {rel(centre)} throws {push!r} particle {particle} {sound} "
-                                           f"{'heard' if r.bool() else 'unheard'} {len(blocks)} kinds of blocks' particles"))
+                    happened.append((name, f"{e['radius']:g} at {rel(centre)} particle {e['particle']} {sounds.get(e['sound'], e['sound'])} "
+                                           f"{len(e['block_particles'])} kinds of blocks' particles"))
             elif name == "game_event":
                 event = r.u8()
                 if event == 6:      # PLAY_ARROW_HIT_SOUND: its arrow hit a player

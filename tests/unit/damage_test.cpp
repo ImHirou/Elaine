@@ -61,9 +61,10 @@ TEST(Damage, WithinTenTicksAHitTakesWhatItAdds) {
     // A hit of nothing is a hit.
     for (int i = 0; i < 20; ++i) tick(v);
     EXPECT_EQ(hit(0.0f), Hit::kFull);
-    // What gets by the cooldown is a hit whenever it comes (no type of 26.3 does: the tag is empty).
+    // What gets by the cooldown is a hit whenever it comes: /kill's alone.
     EXPECT_EQ(take_hit(v, 0.0f, true).hit, Hit::kFull);
-    for (const dmg::Type& type : dmg::kTypes) EXPECT_FALSE(type.tags & dmg::kTagBypassesCooldown) << type.name;
+    for (u32 type = 0; type < std::size(dmg::kTypes); ++type)
+        EXPECT_EQ((dmg::kTypes[type].tags & dmg::kTagBypassesCooldown) != 0, type == dmg::kGenericKill) << dmg::kTypes[type].name;
 }
 
 TEST(Damage, WhatIsNoNumberIsAllThereIs) {

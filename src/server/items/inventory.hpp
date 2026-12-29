@@ -203,8 +203,9 @@ struct Containers {
     ItemStack* chest[2] = {nullptr, nullptr};  // ChestMenu: 27 stacks each; [1] is the second half of a double chest
     Furnace* furnace = nullptr;                // FurnaceMenu
     Chest* crafter = nullptr;                  // CrafterMenu: the crafter whose nine stacks chest[0] is
-    // BrewingStandMenu, LecternMenu, BeaconMenu: the numbers the menu shows - of the block entity whose stacks chest[0]
-    // is (Chest::num: a brewing stand's four, a lectern's page), of a beacon (Beacon::data: its levels and effects).
+    // BrewingStandMenu, LecternMenu, BeaconMenu, JukeboxMenu: the numbers the menu shows - of the block entity whose stacks
+    // chest[0] is (Chest::num: a brewing stand's four, a lectern's page), of a beacon (Beacon::data: its levels and effects), of
+    // the jukebox under the chest (Chest::num: the slot of its playlist).
     const i32* numbers = nullptr;
     const item::CraftWorld* world = nullptr;  // CrafterMenu: the level whose maps a crafter's grid may extend
     // HorseInventoryMenu: whose it is - chest[0] is what it carries, if anything -, what it wears, by EquipmentSlot
@@ -292,9 +293,13 @@ class Menu {
     // CrafterMenu: a ChestMenu of nine slots in all but a slot behind the inventory's that shows what the nine make,
     // slots that can be shut, and ten numbers (CrafterBlockEntity.containerData).
     bool crafter() const { return kind_ == Kind::kChest && crafter_; }
+    // JukeboxMenu: the ChestMenu of three rows of a chest that stands on a jukebox, which shows one number more - the slot its
+    // playlist has come to. Said of a menu that has just been opened.
+    void over_jukebox() { jukebox_ = true; }
+    bool jukebox() const { return kind_ == Kind::kChest && jukebox_; }
     // How many of Containers::numbers' numbers the open menu shows (ContainerData.getCount).
     u32 numbers_shown() const {
-        return kind_ == Kind::kBrewing ? 4 : kind_ == Kind::kLectern ? 1 : kind_ == Kind::kBeacon ? 3 : 0;
+        return kind_ == Kind::kBrewing ? 4 : kind_ == Kind::kLectern || jukebox() ? 1 : kind_ == Kind::kBeacon ? 3 : 0;
     }
     // BeaconMenu.paymentSlot: what was paid with, while the menu is open.
     ItemStack& payment() { return table_[0]; }
@@ -603,6 +608,7 @@ class Menu {
     u8 slots_ = 0;  // ...and how many slots its container has: rows of nine, or a hopper's five
     bool crafter_ = false;
     bool shulker_ = false;
+    bool jukebox_ = false;
     ItemStack shown_;         // the last slot of a CrafterMenu
     ItemStack shown_of_[9];   // ...and what the nine held when it was worked out
     Containers c_;            // of the operation in progress, or of the last one

@@ -21,18 +21,18 @@ _NPC, _TRADING = "net.minecraft.world.entity.npc.", "net.minecraft.world.item.tr
 # The classes src/item/trading.cpp, server/items/trades.cpp and server/mobs/merchants.cpp - and the menu, server/items/merchant_menu.cpp -
 # are ports of to the jar: a digest a class.
 PORTED = {
-    _TRADING + "VillagerTrade": "f83e4e849026",
-    _TRADING + "TradeCost": "8f0d0bbe2dc7",
+    _TRADING + "VillagerTrade": "f7a2c4cb32ad",
+    _TRADING + "TradeCost": "087ea9abb4e4",
     _TRADING + "TradeSet": "343215f2b4de",
     _TRADING + "ItemCost": "d71bd1e46384",
-    _TRADING + "MerchantOffer": "d91433974d9f",
+    _TRADING + "MerchantOffer": "d7166b03e11f",
     _TRADING + "MerchantOffers": "80d4ee05b9b0",
     _TRADING + "Merchant": "adf167df4592",
     "net.minecraft.world.inventory.MerchantContainer": "f1217841e690",
-    "net.minecraft.world.inventory.MerchantMenu": "2ad293b5bb57",
-    "net.minecraft.world.inventory.MerchantResultSlot": "1e422b3fdd8f",
-    _NPC + "villager.AbstractVillager": "d4e949efdf22",
-    _NPC + "villager.VillagerProfession": "e002e4c7fc8e",      # (which sets a profession sells: its own five, by name)
+    "net.minecraft.world.inventory.MerchantMenu": "1133587b58f2",
+    "net.minecraft.world.inventory.MerchantResultSlot": "6807aa84624f",
+    _NPC + "villager.AbstractVillager": "82376578bb80",
+    _NPC + "villager.VillagerProfession": "f0f80e7645c6",      # (which sets a profession sells: its own five, by name)
 }
 
 TRADE = {"wants", "additional_wants", "gives", "max_uses", "xp", "reputation_discount", "merchant_predicate", "given_item_modifier",

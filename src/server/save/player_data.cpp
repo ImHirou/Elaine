@@ -7,11 +7,15 @@
 
 #include "entity/attributes.hpp"
 #include "nbt/nbt.hpp"
+#include "nbt/upgrade/upgrade.hpp"
 #include "proto/identifier.hpp"
 #include "proto/wire.hpp"
 #include "server/dimensions.hpp"
+#include "world/older.hpp"
 
 namespace server {
+
+namespace older = world::older;
 
 namespace {
 constexpr double kMaxHorizontal = 3.0E7, kMaxVertical = 2.0E7;  // where handleMovePlayer clamps a player to
@@ -35,9 +39,10 @@ bool inside(const proto::BlockPos& at) {
 // Whatever is written here read_player has to take: a file it refuses is a player who has lost everything. What may be more than
 // it takes is left out - a pearl that a blast threw faster than one may be loaded with, a tag that is too long, whoever gave it.
 void write_player(base::ByteBuf& out, const PlayerData& d) {
-    u8* p = out.reserve(5 + 24 + 8 + 1 + proto::kVarIntMaxBytes);
+    u8* p = out.reserve(7 + 24 + 8 + 1 + proto::kVarIntMaxBytes);
     p = proto::put_u8(p, record::kPlayerVersion);
     p = proto::put_u8(p, dimension_in_file(d.dimension));
+    p = proto::put_be16(p, static_cast<u16>(proto::gen::kWorldVersion));
     p = proto::put_u8(p, static_cast<u8>((d.on_ground ? record::kPlayerOnGround : 0) | (d.flying ? record::kPlayerFlying : 0) |
                                          (d.glides ? record::kPlayerGlides : 0)));
     p = proto::put_u8(p, static_cast<u8>(d.mode < 0 ? 0 : d.mode));
@@ -170,6 +175,8 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
     // (Before there was more than one: the overworld. One that the world knows nothing of is none, as one that is gone: it comes
     // to the world's spawn - Game::begin_at_spawn.)
     out.dimension = version >= 12 ? static_cast<u8>(dimension_from_file(r.u8v())) : 0;
+    const older::Numbers* old = nullptr;
+    if (!(version >= 23 ? older::numbers_of(r.be16(), old) : older::numbers_unsaid(old))) return false;
     const u8 flags = r.u8v();
     if (flags & ~(record::kPlayerOnGround | record::kPlayerFlying | (version >= 14 ? record::kPlayerGlides : 0))) return false;
     out.on_ground = flags & record::kPlayerOnGround;
@@ -195,14 +202,16 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         return false;
     if (!std::isfinite(out.yaw) || !(out.pitch >= -90.0f && out.pitch <= 90.0f)) return false;
     for (u32 i = 0; i < n; ++i) {
-        const item::Verdict v = item::read_kept(r, out.items[i]);
+        const item::Verdict v = item::read_kept(r, out.items[i], old);
         if (v == item::Verdict::kMalformed) return false;
         if (v == item::Verdict::kUnsupported) out.items[i] = {};
     }
     for (u32 i = n; i < inv::kSize; ++i) out.items[i] = {};
     out.attributes.clear();
     if (version >= 3) {
-        const std::span<const u8> attributes = r.byte_array(record::kPlayerAttributeBytes);
+        std::span<const u8> attributes = r.byte_array(record::kPlayerAttributeBytes);
+        base::ByteBuf now;
+        if (UNLIKELY(r.ok && old) && entity::Attributes::now(attributes, *old, now)) attributes = {now.data, now.len};
         if (!r.ok || (!attributes.empty() && !entity::Attributes::readable(attributes))) return false;
         out.attributes.assign(attributes.begin(), attributes.end());
     }
@@ -234,14 +243,18 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
     if (version >= 6) {
         out.absorption = r.f32();
         const u32 k = r.u8v();
-        if (!r.ok || k > entity::fx::kCount || !(out.absorption >= 0.0f && out.absorption <= 2048.0f)) return false;
+        if (!r.ok || k > (old ? old->count(older::Kind::kEffect) : u32{entity::fx::kCount}) ||
+            !(out.absorption >= 0.0f && out.absorption <= 2048.0f))
+            return false;
         u64 seen = 0;
         const auto shown = [](u8 how) {
             return (how & ~(entity::Effect::kAmbient | entity::Effect::kVisible | entity::Effect::kShowIcon)) == 0;
         };
         for (u32 i = 0; i < k; ++i) {
             entity::Active a;
-            a.now.effect = r.u8v();
+            const u32 number = r.u8v(), effect = older::now(old, older::Kind::kEffect, number);
+            const bool gone = effect == older::kGone && old->had(older::Kind::kEffect, number);  // (it is over, then)
+            a.now.effect = static_cast<u8>(gone ? 0 : std::min(effect, 0xffu));
             a.now.amplifier = r.u8v();
             a.now.flags = r.u8v();
             a.now.duration = static_cast<i32>(r.be32());
@@ -249,10 +262,10 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             // An effect there is, once, shown as an effect can be - for whatever time, as MobEffectInstance's codec has it: one
             // of less than none (a potion's custom one, a spectral arrow's) is there until its bearer's next tick, and a file
             // written in between is a file.
-            if (!r.ok || a.now.effect >= entity::fx::kCount || ((seen >> a.now.effect) & 1) || !shown(a.now.flags) ||
+            if (!r.ok || a.now.effect >= entity::fx::kCount || (!gone && ((seen >> a.now.effect) & 1)) || !shown(a.now.flags) ||
                 hidden > record::kPlayerHiddenEffects)
                 return false;
-            seen |= 1ull << a.now.effect;
+            if (!gone) seen |= 1ull << a.now.effect;
             for (u32 h = 0; h < hidden; ++h) {
                 entity::Effect& below = a.hidden.emplace_back();
                 below.effect = a.now.effect;
@@ -261,7 +274,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
                 below.duration = static_cast<i32>(r.be32());
                 if (!r.ok || !shown(below.flags)) return false;
             }
-            out.effects.push_back(std::move(a));
+            if (LIKELY(!gone)) out.effects.push_back(std::move(a));
         }
     }
     out.sleep_counter = 0;
@@ -306,7 +319,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             for (double& v : pearl.velocity) v = r.f64();
             pearl.yaw = r.f32(), pearl.pitch = r.f32();
             pearl.flags = r.u8v();
-            const item::Verdict v = item::read_kept(r, pearl.item);
+            const item::Verdict v = item::read_kept(r, pearl.item, old);
             if (!r.ok || v == item::Verdict::kMalformed) return false;
             if ((pearl.flags & ~(record::kPearlLeftOwner | record::kPearlHasBeenShot | record::kPearlNoGravity)) ||
                 !can_fly(pearl))
@@ -321,7 +334,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
     for (ItemStack& s : out.ender) s = {};
     if (version >= 10) {
         for (ItemStack& s : out.ender) {
-            const item::Verdict v = item::read_kept(r, s);
+            const item::Verdict v = item::read_kept(r, s, old);
             if (!r.ok || v == item::Verdict::kMalformed) return false;
             if (v == item::Verdict::kUnsupported) s = {};
         }
@@ -379,7 +392,10 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound ||
                 doc.size() != tag.size())
                 return false;
-            who.assign(tag.begin(), tag.end());
+            base::ByteBuf now;
+            const bool other = old && nbt::upgrade::in_bytes(nbt::upgrade::What::kEntity, {}, tag, old->version(), now);
+            const std::span<const u8> it = other ? std::span<const u8>{now.data, now.len} : tag;
+            who.assign(it.begin(), it.end());
         }
     }
     out.since_rest = 0;
@@ -464,6 +480,13 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
 u32 player_dimension(std::span<const u8> bytes) {
     if (bytes.size() < 2 || bytes[0] < 12 || bytes[0] > record::kPlayerVersion) return kOverworldDimension;
     return dimension_from_file(bytes[1]);
+}
+
+bool player_is_newer(std::span<const u8> bytes) {
+    constexpr u8 kSaysDataVersion = 23;  // ...and of no version before
+    if (bytes.empty() || bytes[0] < kSaysDataVersion) return false;
+    if (bytes[0] > record::kPlayerVersion) return true;
+    return bytes.size() >= 4 && (u32{bytes[2]} << 8 | bytes[3]) > u32{proto::gen::kWorldVersion};
 }
 
 }  // namespace server

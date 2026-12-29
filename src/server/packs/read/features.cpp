@@ -52,6 +52,7 @@ bool FeatureRows::feature_row(Record& in, ft::Feature& out) {
                                       {"minecraft:chorus_plant", Type::kChorusPlant},
                                       {"minecraft:coral_claw", Type::kCoralClaw},
                                       {"minecraft:coral_tree", Type::kCoralTree},
+                                      {"minecraft:crevasse", Type::kCrevasse},
                                       {"minecraft:delta_feature", Type::kDelta},
                                       {"minecraft:disk", Type::kDisk},
                                       {"minecraft:end_gateway", Type::kEndGateway},
@@ -69,7 +70,7 @@ bool FeatureRows::feature_row(Record& in, ft::Feature& out) {
                                       {"minecraft:huge_red_mushroom", Type::kHugeRedMushroom},
                                       {"minecraft:iceberg", Type::kIceberg},
                                       {"minecraft:lake", Type::kLake},
-                                      {"minecraft:large_dripstone", Type::kLargeDripstone},
+                                      {"minecraft:large_speleothem", Type::kLargeSpeleothem},
                                       {"minecraft:monster_room", Type::kMonsterRoom},
                                       {"minecraft:multiface_growth", Type::kMultifaceGrowth},
                                       {"minecraft:netherrack_replace_blobs", Type::kReplaceBlobs},
@@ -368,11 +369,36 @@ void FeatureRows::Features::read(ft::Feature& f, std::string_view type) {
             c.chance_at_max_distance_from_center = in.number("chance_of_speleothem_at_max_distance_from_center", 0.0f, 1.0f);
             c.max_distance_from_edge = in.whole("max_distance_from_edge_affecting_chance_of_speleothem", 1, 64);
             c.max_distance_from_center = in.whole("max_distance_from_center_affecting_height_bias", 1, 64);
+            c.placement = ft::SpeleothemPlacement::kFloorAndCeiling, c.attached_base = false, c.in_water = true;
+            if (in.good() && in.has("placement_options"))
+                in.within("placement_options", [&](Record& of) {
+                    static constexpr std::string_view kModes[] = {"floor_and_ceiling", "floor_only", "ceiling_only"};
+                    static constexpr std::string_view kTransformers[] = {"none", "set_attached"};
+                    c.placement = static_cast<ft::SpeleothemPlacement>(of.one_of("placement_mode", kModes));
+                    c.attached_base = of.one_of("base_block_transformer", kTransformers) == 1;
+                    c.in_water = of.flag("allow_water_placement");
+                });
             f.a = row(t.speleothem_clusters, c, "features");
             break;
         }
-        case Type::kLargeDripstone: {
-            ft::LargeDripstone d{};
+        case Type::kCrevasse: {
+            ft::Crevasse c{};
+            c.max_width = in.whole("max_width", 2, 8), c.max_length = in.whole("max_length", 4, 16);
+            c.min_footprint = in.whole("min_footprint", 1, 32);
+            c.cursor_surface_search_range = in.whole("cursor_surface_search_range", 1);  // ExtraCodecs.POSITIVE_INT
+            c.column_surface_search_range = in.whole("column_surface_search_range", 1);
+            c.twistiness = in.number("twistiness", 0.0f, 16.0f), c.tapering = in.number("tapering", 0.0f, 1.0f);
+            c.turn_factor = in.number("turn_factor", 0.0f, 1.0f);
+            c.carve_depth = rows.ints(in, "carve_depth", 1), c.fill_depth = rows.ints(in, "fill_depth", 1);
+            c.surface_block = rows.provider(in, "surface_block"), c.fill_block = rows.provider(in, "fill_block");
+            c.carvable_blocks = rows.predicate(in, "carvable_blocks");
+            c.acceptable_barrier = rows.predicate(in, "acceptable_barrier");
+            f.a = row(t.crevasses, c, "features");
+            break;
+        }
+        case Type::kLargeSpeleothem: {
+            ft::LargeSpeleothem d{};
+            d.base_block = block_of("base_block");
             d.replaceable = rows.blocks(in, "replaceable_blocks");
             d.floor_to_ceiling_search_range = in.whole_or("floor_to_ceiling_search_range", 30, 1, 512);
             const auto [least, most] = bounds("column_radius", 1, 16);  // (it is asked how far it goes, and never drawn)
@@ -384,7 +410,7 @@ void FeatureRows::Features::read(ft::Feature& f, std::string_view type) {
             d.wind_speed = rows.floats(in, "wind_speed", 0.0f, 2.0f);
             d.min_radius_for_wind = in.whole("min_radius_for_wind", 0, 100);
             d.min_bluntness_for_wind = in.number("min_bluntness_for_wind", 0.0f, 5.0f);
-            f.a = row(t.large_dripstones, d, "features");
+            f.a = row(t.large_speleothems, d, "features");
             break;
         }
         case Type::kGeode: geode(f); break;
@@ -596,7 +622,7 @@ void FeatureRows::Features::templates(ft::Feature& f) {
                         const std::string_view said = yyjson_is_str(way.json) ? text_of(way.json) : std::string_view();
                         const auto* const at = std::ranges::find(kRotations, said);
                         if (at == std::end(kRotations))
-                            return void(its.no("Unknown element name:" + std::string(said) + " (rotations)"));
+                            return void(its.no("Unknown element name: " + std::string(said) + " (rotations)"));
                         list.push_back(static_cast<u8>(at - kRotations));
                     }
                     if (list.size() > 256)

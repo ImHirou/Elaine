@@ -360,10 +360,10 @@ def test_sites_body_lightning_is_seen_and_called(srv: Server):
 
 @test()
 def test_sites_body_every_change_of_its_effects_is_told(srv: Server):
-    """ServerPlayer.onEffectAdded: EFFECTS_CHANGED with every effect that comes. An advancement asks for seventeen at once: it is done with the
-    last, and not with sixteen of them and one that went again."""
+    """ServerPlayer.onEffectAdded: EFFECTS_CHANGED with every effect that comes. An advancement asks for eighteen at once: it is done with the
+    last, and not with seventeen of them and one that went again."""
     a = wet_start(srv)
-    names = ("fire_resistance", "infested", "invisibility", "jump_boost", "night_vision", "oozing", "poison", "regeneration", "resistance",
+    names = ("fire_resistance", "freezing", "infested", "invisibility", "jump_boost", "night_vision", "oozing", "poison", "regeneration", "resistance",
              "slow_falling", "slowness", "speed", "strength", "water_breathing", "weakness", "weaving", "wind_charged")
     run_command(a, "effect give @s minecraft:wind_charged 1000")
     run_command(a, "effect clear @s minecraft:wind_charged")
@@ -380,7 +380,7 @@ def test_sites_body_every_change_of_its_effects_is_told(srv: Server):
 def test_sites_body_how_far_it_rose_and_fell(srv: Server):
     """ServerPlayer.tick and resetFallDistance: LEVITATION every tick it levitates, from where it began to; FALL_FROM_HEIGHT as a fall ends, from
     where a tick found it falling. Fifty blocks up are an advancement, and forty-five none; from the top of the world to its bottom is
-    one, and from twenty blocks lower none - on the ground, and as well in water, which ends a fall with no landing."""
+    one, and from twenty blocks lower none. Water leaves nothing of a fall and does not end it: that is told where he stands on its bottom."""
     a = wet_start(srv)
     x, y, z = SPAWN
 
@@ -417,10 +417,10 @@ def test_sites_body_how_far_it_rose_and_fell(srv: Server):
     run_command(a, f"setblock {int(x) + 4} {int(y)} {int(z)} water")
     run_command(a, f"tp Bob {x + 4} 320 {z}")
     run_command(b, "list")                      # (his client takes the teleport)
-    for to in (319.5, y):
-        b.go(x + 4, to, z, ground=False)
+    for to, stands in ((319.5, False), (y, False), (y, True)):
+        b.go(x + 4, to, z, ground=stands)
         settle(a, b)
-        assert _sites_body_done(b, "adventure/fall_from_world_height") == (to == y), to
+        assert _sites_body_done(b, "adventure/fall_from_world_height") == stands, (to, stands)
 
 
 @test(gamemode="survival")

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The path search against paths a vanilla server found, and the type of a cell against itself.
 //
-// tests/unit/data/paths.bin is what tools/vanilla/mob_probe.py recorded on a vanilla 26.3 server (`compare.py
+// tests/unit/data/paths.bin is what tools/vanilla/mob_probe.py recorded on a vanilla 26.4 server (`compare.py
 // mob_probe -k paths --keep <dir>`, then `mob_probe.py emit`): some sixty fixtures on a plot of a flat world -
 // a wall, a fence, water, a drop - each with a mob at one end and something that leads it at the other, and
 // the first path the mob's navigation asked for, as the server tells it to an operator who is subscribed to
@@ -228,12 +228,14 @@ TEST(Path, FindsWhatAVanillaServerFound) {
         const u32 type = find_entity_type(sc.mob);
         ASSERT_NE(type, kNoId) << sc.mob;
         ai::Walker who = walker_of(type, sc.pos, sc.on_ground, sc.floats, sc.max_fall, sc.in_water);
-        // (A frog's navigation makes a Frog.FrogNodeEvaluator that prefers the shallows; a flat world's sea is at -63.)
+        // (An axolotl's navigation makes an AmphibiousNodeEvaluator; a frog's a Frog.FrogNodeEvaluator, that prefers the
+        // shallows. A flat world's sea is at -63.)
         float swimming[path::kTypeCount];
-        if (type == entity_type::kFrog) {
+        if (type == entity_type::kFrog || type == entity_type::kAxolotl) {
             ai::swimming_malus(who.malus, swimming);
             who.malus = swimming;
-            who.amphibious = who.shallow = who.frog = true;
+            who.amphibious = true;
+            who.shallow = who.frog = type == entity_type::kFrog;
             who.sea_level = -63;
         }
         ai::Path* found = ai::find_path(dim, who, std::span(&sc.target, 1), sc.ask, scratch, pool, &debug);
@@ -328,7 +330,7 @@ TEST(Path, ACellIsTheTypeTheLongWayGives) {
     // (The worlds were of the kind that asks: every type a cell can be by itself or by its neighbours came up.)
     for (const u32 t :
          {path::kWalkable, path::kOpen, path::kBlocked, path::kDamagingInNeighbor, path::kFireInNeighbor, path::kWaterBorder,
-          path::kDamageCautious, path::kOnTopOfPowderSnow, path::kOnTopOfTrapdoor, path::kStickyHoney})
+          path::kDamageCautious, path::kOnTopOfPowderSnow, path::kOnTopOfDropDown, path::kSticky})
         EXPECT_GT(typed[t], 0u) << path::kTypeNames[t];
     EXPECT_GT(cells, 100000u);
 }
@@ -395,6 +397,17 @@ TEST(Path, SeveralTargets) {
     EXPECT_FALSE(p->same_as(q));
     pool.drop(p);
     pool.drop(q);
+
+    // Two of four that are reached at once, by ways of as many nodes - from (4, -60, 0) either is two off -: the first of "new
+    // HashSet(4)", whose four buckets have the one at -60 (196, in the first) ahead of the one at -61 (195, in the last). In a
+    // table of eight, as it was with room for so many (26.3), it was the other way round.
+    const proto::BlockPos four[4] = {{5, -61, 0}, {6, -60, 0}, {60, -60, 0}, {-60, -60, 0}};
+    ai::Path* both = ai::find_path(dim, cow, four, ai::PathAsk{16.0f, 2, 256}, scratch, pool);
+    ASSERT_NE(both, nullptr);
+    EXPECT_TRUE(both->reached);
+    EXPECT_EQ(both->count, 5u);
+    EXPECT_EQ(both->target, (proto::BlockPos{6, -60, 0}));
+    pool.drop(both);
 
     EXPECT_EQ(ai::find_path(dim, cow, {}, ask, scratch, pool), nullptr);  // nothing asked for: no path
 }
