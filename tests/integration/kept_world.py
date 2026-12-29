@@ -164,9 +164,12 @@ if __name__ == "__main__":
     from run import Server, join  # noqa: E402 (of that checkout)
     with tempfile.TemporaryDirectory() as world:
         srv = Server(exe, world=world, generate_nether_and_end="false", view_distance=2, simulation_distance=2, level_seed="Glacier")
-        there = make(srv, join)     # (who is there stays until all is asked)
-        said = ask(srv, questions())
-        assert srv.stop() == 0 and there
+        try:
+            there = make(srv, join)     # (who is there stays until all is asked)
+            said = ask(srv, questions())
+        finally:
+            code = srv.stop()
+        assert code == 0 and there
         with zipfile.ZipFile(to + ".zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             for at, _, files in sorted(os.walk(world)):
                 for name in sorted(files):
