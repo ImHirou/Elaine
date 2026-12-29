@@ -1047,9 +1047,8 @@ class Seen:
         self.own_data: dict = {}
         self.own_attributes: dict = {}
         self.own_velocity = None
+        self.pushes: list = []
         self.permission_level = 0
-        self.vanished: set = set()
-        self.left_behind: set = set()
 
     apply = mc._apply_entity_packet
 
@@ -1132,6 +1131,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                             gone.append(("remove_entities", names[eid]))
                         touched.discard(eid)
                         names.pop(eid)
+            elif name == "add_entity_motion":   # (what an explosion throws whom it is told by: itself, or what it steers. One of ENTITY_PACKETS)
+                eid, push = r.varint(), mc.read_lp_vec3(r)
+                if st["part"] == "wind":
+                    happened.append((name, f"{names.get(eid, 'another')} thrown by {push!r}"))
             elif name in mc.ENTITY_PACKETS:
                 eid = r.i32() if name == "entity_event" else r.varint()
                 if eid not in seen.entities and eid != own:
@@ -1251,10 +1254,6 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if st["part"] == "wind" and near(centre[0], centre[2]):
                     happened.append((name, f"{e['radius']:g} at {rel(centre)} particle {e['particle']} {sounds.get(e['sound'], e['sound'])} "
                                            f"{len(e['block_particles'])} kinds of blocks' particles"))
-            elif name == "add_entity_motion":   # (what an explosion throws whom it is told by: itself, or what it steers)
-                eid, push = r.varint(), mc.read_lp_vec3(r)
-                if st["part"] == "wind":
-                    happened.append((name, f"{names.get(eid, 'another')} thrown by {push!r}"))
             elif name == "game_event":
                 event = r.u8()
                 if event == 6:      # PLAY_ARROW_HIT_SOUND: its arrow hit a player

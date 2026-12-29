@@ -30298,7 +30298,8 @@ def who_builds_past_the_world_is_told_how_far_one_may(srv: Server):
     put((stack[0], high - 1, stack[2]), "stone")
     put(stack, "scaffolding")
     for item, count, builds in (("kStick", 1, False), ("kBucket", 1, False), ("kWaterBucket", 1, True), ("kPowderSnowBucket", 1, True),
-                                ("kStone", 64, True), ("kFlintAndSteel", 1, True), ("kFireCharge", 1, True)):     # (what lights a fire, since 26.4)
+                                ("kFlintAndSteel", 1, True), ("kFireCharge", 1, True),      # (what lights a fire, since 26.4)
+                                ("kStone", 64, True)):
         hold(0, item, count)
         said, got = click_on(top)
         assert said == ([HIGH, HIGH] if builds else []), (item, said)
