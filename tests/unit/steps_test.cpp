@@ -326,7 +326,8 @@ TEST(Steps, TheBlocksAStepAsksAbout) {
     EXPECT_NE(sounds("minecraft:decorated_pot[cracked=true]").broken, sounds("minecraft:decorated_pot").broken);
     EXPECT_EQ(sounds("minecraft:cactus_flower").step, proto::gen::kNoSound);
     EXPECT_NE(sounds("minecraft:cactus_flower").place, proto::gen::kNoSound);
-    EXPECT_EQ(sounds("minecraft:air").place, proto::gen::kNoSound);
+    EXPECT_EQ(sounds("minecraft:water").place, proto::gen::kNoSound);
+    EXPECT_EQ(sounds("minecraft:air").place, sounds("minecraft:stone").place);  // (as of whatever says nothing of its sounds)
     EXPECT_EQ(sounds("minecraft:anvil").volume, 0.3f);
 }
 

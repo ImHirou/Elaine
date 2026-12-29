@@ -1095,25 +1095,25 @@ constexpr u8 kFallWater = 1, kFallLadder = 2, kFallVines = 3, kFallWeepingVines 
 
 // LivingEntity.causeFallDamage: a fall of so far hurts by the blocks past what is safe
 // (calculateFallDamage), with the thud of its kind - a small one, or a big one for more than
-// four points - and with the sound of the block it fell on (playBlockFallSound).
-void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type) {
+// four points - and with the sound of the block it fell on (playBlockFallSound). True: it hurts - whether that hurt anybody or not.
+bool Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type) {
     const u32 kind = ents_.type[row], slot = ents_.slot[row];
     const dmg::Entity& e = dmg::kEntity[kind];
-    if (UNLIKELY(kind == entity_type::kTntMinecart) && tnt_cart_fell(row, distance)) return;  // MinecartTNT.causeFallDamage
-    if (const auto fn = hooks_of(kind).fell; UNLIKELY(fn != nullptr) && !fn(*this, row, distance)) return;
+    if (UNLIKELY(kind == entity_type::kTntMinecart) && tnt_cart_fell(row, distance)) return false;  // MinecartTNT.causeFallDamage
+    if (const auto fn = hooks_of(kind).fell; UNLIKELY(fn != nullptr) && !fn(*this, row, distance)) return false;
     if (UNLIKELY(kind == entity_type::kCreeper))
         creeper_fell(row, distance);  // Creeper.causeFallDamage: its fuse is shorter for it
-    if (e.flags & dmg::kFallImmune) return;
+    if (e.flags & dmg::kFallImmune) return false;
     if (UNLIKELY(entity::is_horse(kind))) return horse_fell(row, distance, modifier, type);  // AbstractHorse.causeFallDamage
     // Entity.causeFallDamage: who sits on it falls as far, and is hurt first - which of what does not live, a cart, is all.
     if (UNLIKELY(ents_.mounted(row))) {
         const entity::Handle self = ents_.handle(row);
         fall_to_passengers(row, distance, modifier, type);
-        if ((row = ents_.resolve(self)) == kNone) return;
+        if ((row = ents_.resolve(self)) == kNone) return false;
     }
-    if (UNLIKELY(!living(row))) return;
+    if (UNLIKELY(!living(row))) return false;
     // Player.causeFallDamage: "if (abilities.mayfly) return false" - not even the thud.
-    if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return;
+    if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return false;
     // ..."if (fallDistance >= 2.0) awardStat(Stats.FALL_ONE_CM, (int) Math.round(fallDistance * 100.0))": whatever comes of it.
     if (row < players_.size() && distance >= 2.0) award_stat(row, stat::gen::kFallOneCm, stat::hundredths(distance));
     // LivingEntity.causeFallDamage: under an impulse - a mace's blow, a burst of wind - a fall counts
@@ -1130,7 +1130,7 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
     // Goat.calculateFallDamage: "super.calculateFallDamage(fallDistance, damageModifier) - 10"; Frog's: "... - 5"
     if (UNLIKELY(kind == entity_type::kGoat)) damage = java_sub(damage, 10);
     if (UNLIKELY(kind == entity_type::kFrog)) damage = java_sub(damage, 5);
-    if (damage <= 0) return;
+    if (damage <= 0) return false;
     if (row < players_.size()) reset_impulse(row);
     const entity::Cold* cold = ents_.cold(row);
     if (!(cold && (cold->bits & entity::cold::kSilent))) {
@@ -1140,6 +1140,7 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
         play_block_fall_sound(row, but);
     }
     hurt(row, entity::damage_of(type), static_cast<float>(damage));
+    return true;
 }
 
 // LivingEntity.playBlockFallSound: the block under it, as that sounds when it is landed on. (Of what is silent, nothing:
@@ -1195,10 +1196,24 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             break;
         }
         case gp::kFallHay: cause_fall_damage(row, distance, 0.2f, dmg::kFall); break;
-        case gp::kFallHoney:  // (its slide sound is not sent)
+        case gp::kFallHoney: {
+            // HoneyBlock.fallOn: the slide first, and of a fall that hurts the block's own sound behind it - which playBlockFallSound
+            // has made once already.
+            const auto heard = [&](u32 sound, float volume, float pitch) {  // Entity.playSound; Player's: to all but itself
+                const bool player = row < players_.size();
+                const entity::Cold* cold = ents_.cold(row);
+                if (player || !(cold && (cold->bits & entity::cold::kSilent)))
+                    play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], volume, pitch,
+                               player ? row : kNone);
+            };
+            heard(gen::sound::kBlockHoneyBlockSlide, 1.0f, 1.0f);
             entity_event(row, kEventHoneyFall);
-            cause_fall_damage(row, distance, 0.2f, dmg::kFall);
+            const entity::Handle self = ents_.handle(row);
+            if (!cause_fall_damage(row, distance, 0.2f, dmg::kFall) || (row = ents_.resolve(self)) == kNone) break;
+            const world::BlockSounds& its = world::sounds_of(state);
+            heard(its.fall, its.volume * 0.5f, its.pitch * 0.75f);
             break;
+        }
         case gp::kFallSlime:  // "if (!entity.isSuppressingBounce()) entity.causeFallDamage(fallDistance, 0.0f, fall())"
             // (Of everybody: it hurts nobody, but a horse and a breeze are heard to land, a creeper's fuse is shorter for it, a
             // cart of TNT goes off - and who rides falls as far.)

@@ -769,12 +769,12 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     // that says where the piece goes.)
     const bool on_water = item.kind == gen::item_kind::kPlaceOnWater, scaffolding = item.kind == gen::item_kind::kScaffolding;
     if (on_water != from_use) return false;
-    // (Its components become the block entity's.)
-    if (kind != block_flag::kPlaceNone && !(pi == kNone ? dispenser_may_use(held) : may_use(pi, held))) return false;
+    // (Its components become the block entity's. Nobody's is asked, and pays, behind all that refuses it: below.)
+    if (kind != block_flag::kPlaceNone && pi != kNone && !may_use(pi, held)) return false;
     if (kind == block_flag::kPlaceNone ||
         !((item.flags & (item_flag::kPlainBlockItem | item_flag::kStandingAndWall | item_flag::kDoubleHigh)) || solid_bucket ||
           on_water || scaffolding) ||
-        !can_apply_item_to_block(item.block, held)) {
+        (pi != kNone && !can_apply_item_to_block(item.block, held))) {
         LOG_DEBUG("%s: placing %.*s is not implemented yet", pi == kNone ? "a dispenser" : players_[pi].name.c_str(),
                   static_cast<int>(world::block_name(item.block).size()), world::block_name(item.block).data());
         return false;
@@ -785,8 +785,10 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     BlockPos at = u.pos;
     const bool replacing = replaceable(world_.block(at.x, at.y, at.z), true);
     if (!replacing) {
-        if (pi == kNone) return false;  // DirectionalPlaceContext.canPlace: the block before it gives way, or nothing is placed
-        at = {at.x + world::kStepX[u.direction], at.y + world::kStepY[u.direction], at.z + world::kStepZ[u.direction]};
+        // DirectionalPlaceContext.canPlace: the block before it gives way, or nothing is placed. (It asks it once more, and by then
+        // `replacingClickedOnBlock()` is the no of the first time: of whatever half a slab is there another makes a whole one.)
+        if (pi != kNone)
+            at = {at.x + world::kStepX[u.direction], at.y + world::kStepY[u.direction], at.z + world::kStepZ[u.direction]};
         if (!replaceable(state_for_client(at), false)) return false;
     }
     if (scaffolding && !scaffolding_place_at(pi, u, held, at)) return false;  // ScaffoldingBlockItem.updatePlacementContext
@@ -811,6 +813,11 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     // mustSurvive is false - a piece nothing holds is placed, and falls - and to a block that is being placed
     // scaffolding has no collision shape: "context.isPlacement()".)
     if (scaffolding ? false : (!can_survive(state, at) || obstructed(state, at))) return false;
+    if (pi == kNone) {
+        // (And what a stack has that cannot be read is not read again for the next that would place it: nobody_places_.over.)
+        nobody_places_.over = !dispenser_may_use(held) || !can_apply_item_to_block(item.block, held);
+        if (nobody_places_.over) return false;
+    }
     if (item.flags & item_flag::kDoubleHigh) clear_for_upper_half(at);  // DoubleHighBlockItem.placeBlock
     if (!set_block(at, state)) return false;                            // above or below the build height
     // What the stack carries for the block and its block entity: its components, a tag.
@@ -850,22 +857,23 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
 
 // PlaceBlockDispenseBehavior: whatever a block item places, before the dispenser at `pos` - as BlockItem.place does it for
 // nobody (DirectionalPlaceContext): turned the dispenser's way, on the block's floor where there is something under it, else on
-// its face. True: it was placed, and the stack is one smaller.
-bool Game::dispense_block(BlockPos pos, u32 facing, ItemStack& stack) {
+// its face. kDone: it was placed, and the stack is one smaller. (kStopped: the dispensers' purse is empty.)
+Game::Dispensed Game::dispense_block(BlockPos pos, u32 facing, ItemStack& stack) {
     const BlockPos front{pos.x + world::kStepX[facing], pos.y + world::kStepY[facing], pos.z + world::kStepZ[facing]};
-    if (front.y < world_.min_y() || front.y > world_.max_y()) return false;
+    if (front.y < world_.min_y() || front.y > world_.max_y()) return Dispensed::kFailed;
     sb::UseItemOn u{};
     u.pos = front;
     // "level.isEmptyBlock(relativePos.below()) ? facing : Direction.UP", clicked at Vec3.atBottomCenterOf(pos)
     u.direction = world::is_air(state_for_client({front.x, front.y - 1, front.z})) ? facing : u32{world::kUp};
     u.cursor_x = 0.5f, u.cursor_y = 0.0f, u.cursor_z = 0.5f;
-    const ItemStack held = stack;
-    nobody_places_ = {facing, &held};
+    nobody_places_ = {facing, &stack, false};
     // (PlaceOnFluidBlockItem.place is BlockItem's: that a hand's click on a block places none is its useOn's.)
-    const bool placed = place_block(kNone, u, held, held.info().kind == gen::item_kind::kPlaceOnWater);
+    const bool placed = place_block(kNone, u, stack, stack.info().kind == gen::item_kind::kPlaceOnWater);
+    const bool over = nobody_places_.over;
     nobody_places_ = {};
-    if (placed) stack.shrink(1);
-    return placed;
+    if (!placed) return over ? Dispensed::kStopped : Dispensed::kFailed;
+    stack.shrink(1);
+    return Dispensed::kDone;
 }
 
 // BlockPlaceContext.getRotation; DirectionalPlaceContext's: "direction.get2DDataValue() * 90", which of up and down is -1.
@@ -924,7 +932,7 @@ void Game::nearest_looking_directions(u32 pi, u32 out[6]) const {
 // first - but against a face, into that face comes first.
 void Game::placement_directions(u32 pi, u32 face, bool replacing_clicked, u32 out[6]) const {
     nearest_looking_directions(pi, out);
-    if (replacing_clicked) return;
+    if (replacing_clicked || pi == kNone) return;  // (DirectionalPlaceContext's: whatever gives way)
     const u32 into = world::opposite(face);
     u32 index = 0;
     while (index < 6 && out[index] != into) ++index;

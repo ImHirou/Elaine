@@ -1200,8 +1200,11 @@ class Game {
     bool count_copy(Player& p, u64 bytes);
     void pay_copy(Player& p, u64 bytes);
     bool may_use(u32 pi, const ItemStack& held);
+    // One purse for all dispensers of a dimension, and what is paid is paid for what is done: it is asked behind everything that
+    // refuses for nothing, and whoever has paid is `kDone` or `kStopped`, never `kFailed` - one shot pays once.
     bool dispenser_may_use(const ItemStack& held);
     bool dispensers_may(u64 bytes);
+    void dispensers_take_back(const ItemStack& held);
     bool crafters_look_long_ = false;  // Menu::looks_long, of the crafters of this dimension: they pay out of the same purse
     u64 dispensed_bytes_ = 0, dispensed_tick_ = 0;  // Player::copied and copied_tick, of all dispensers here
     // ...a click on this slot of the open menu (a button, a name: -1), which is paid for with its effects (Menu::worked).
@@ -2912,7 +2915,10 @@ class Game {
     double dry_below(u32 vehicle) const;                        // modifyPassengerFluidInteractionBox: phys::World::fluid_from
     void boat_moved(u32 row);                                   // checkFallDamage's "lastYd", where its tick has not said it
     Used use_boat(u32 pi, const ItemStack& held, u32 hand);     // BoatItem.use
-    bool dispense_boat(proto::BlockPos pos, u32 facing, const ItemStack& stack);  // BoatDispenseItemBehavior; false: dropped
+    // DispenseBehavior.DispenseResult: a behaviour did nothing, and the next is tried; it did nothing, and that is that (it
+    // clicks); it is done.
+    enum class Dispensed : u8 { kFailed, kStopped, kDone };
+    Dispensed dispense_boat(proto::BlockPos pos, u32 facing, const ItemStack& stack);  // PlaceBoatDispenseBehavior
     u32 make_boat(u32 type, const double at[3], float yaw, const ItemStack& stack);
     bool boat_fits(const world::Aabb& box, u32 slot);
     static void read_boat_tag(u32 type, nbt::Tag tag, EntityTag& out);
@@ -2932,7 +2938,7 @@ class Game {
     bool cart_destroyed(u32 row, const entity::DamageSource& source);  // destroy, of who has its own (TNT); true: that was all
     Used use_minecart_on(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);  // MinecartItem.useOn
     // MinecartDispenseItemBehavior; false: dropped
-    bool dispense_minecart(proto::BlockPos pos, u32 facing, const ItemStack& stack);
+    Dispensed dispense_minecart(proto::BlockPos pos, u32 facing, const ItemStack& stack);
     static void read_cart_tag(u32 type, nbt::Tag tag, EntityTag& out);
     void take_cart_tag(u32 slot, CartTag&& tag);
     void write_cart_tag(u32 row, nbt::Writer& w, bool all) const;
@@ -3074,7 +3080,7 @@ class Game {
     i32 horse_gallops(u32 row);
     u32 horse_wades(u32 row);
     bool horse_hurt(u32 row, const entity::DamageSource& source, float damage);
-    void horse_fell(u32 row, double distance, float modifier, u32 type);
+    bool horse_fell(u32 row, double distance, float modifier, u32 type);
     void horse_drops(u32 row);
     u32 horse_voice(u32 row, u32 sound) const;
     void stand_if_possible(u32 row);
@@ -3900,7 +3906,7 @@ class Game {
     bool gasp(u32 row, i32 before, bool dry);
     void raise_dust(u32 row, world::BlockState on, proto::BlockPos at, double fell);
     void fall_on(u32 row, world::BlockState state, proto::BlockPos at, double distance, bool carefully);
-    void cause_fall_damage(u32 row, double distance, float modifier, u32 type);
+    bool cause_fall_damage(u32 row, double distance, float modifier, u32 type);
     void play_block_fall_sound(u32 row, u32 but);
     // LivingEntity.knockback(power, xd, zd, source, damage, comesFromEffect): what it is thrown for, which a class of its own
     // asks (ClassHooks::knockback).
@@ -5283,9 +5289,6 @@ class Game {
         u32 facing, chest, slot;
         ItemStack stack;
     };
-    // DispenseBehavior.DispenseResult: a behaviour did nothing, and the next is tried; it did nothing, and that is that (it
-    // clicks); it is done.
-    enum class Dispensed : u8 { kFailed, kStopped, kDone };
     bool dispenser_there(const Dispensing& d) const;
     void dispense(Dispensing& d, const proto::gen::dispense::List& list);
     void dispense(Dispensing& d, std::span<const item::DispenseBehavior> own);
@@ -6510,6 +6513,7 @@ class Game {
     struct NobodyPlaces {
         u32 direction = 0;
         const ItemStack* stack = nullptr;
+        bool over = false;  // the dispensers' purse was empty, or what the stack says is nothing that can be done here
     } nobody_places_;
     u32 placer_looks(u32 pi) const {
         if (LIKELY(pi != kNone)) return horizontal_direction(ents_.yaw[pi]);
@@ -6518,7 +6522,7 @@ class Game {
     float placer_turn(u32 pi) const;
     bool placer_sneaks(u32 pi) const { return pi != kNone && players_[pi].shift; }
     const ItemStack& placer_holds(u32 pi, u32 hand) const;
-    bool dispense_block(proto::BlockPos pos, u32 facing, ItemStack& stack);  // PlaceBlockDispenseBehavior
+    Dispensed dispense_block(proto::BlockPos pos, u32 facing, ItemStack& stack);  // PlaceBlockDispenseBehavior
     // ---- mining (server/blocks/mining.cpp)
     bool has_correct_tool(u32 pi, world::BlockState state) const;
     float destroy_progress(u32 pi, world::BlockState state);
