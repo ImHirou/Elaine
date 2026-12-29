@@ -17,6 +17,7 @@
 #include "stack_bytes.hpp"
 #include "world/block.hpp"
 
+#include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_ITEMS_HPP
 
@@ -496,7 +497,7 @@ TEST(Components, PotionContents) {
 
 TEST(Components, StewFireworksAndLists) {
     expect_kept(comp::kSuspiciousStewEffects, vi(2) + vi(1) + vi(160) + vi(5) + vi(7), vi(2) + vi(1) + vi(160) + vi(5) + vi(7));
-    EXPECT_EQ(read_value(comp::kSuspiciousStewEffects, vi(1) + vi(40) + vi(1)), Verdict::kMalformed);
+    EXPECT_EQ(read_value(comp::kSuspiciousStewEffects, vi(1) + vi(proto::gen::effect::kCount) + vi(1)), Verdict::kMalformed);
 
     const Bytes star =
         vi(9) /* shape: out of range */ + vi(2) + be32(0xFF0000) + be32(0x00FF00) + vi(1) + be32(0x0000FF) + Bytes{5, 0};
@@ -1368,12 +1369,12 @@ TEST(ComponentCodec, StacksInStacksAndTheRestOfTheData) {
     EXPECT_EQ(through(comp::kVillagerFood, "{nutrition:4}"), "{nutrition:4}");
     EXPECT_EQ(through(comp::kVillagerFood, "{nutrition:0}"), "malformed");
     EXPECT_EQ(through(comp::kVillagerFood, "{}"), "malformed");
-    // How many of the 122 are read (docs/architecture.md says so too).
+    // How many of the 123 are read (docs/architecture.md says so too).
     {
         base::ByteBuf scratch;
         u32 read = 0;
         for (u32 type = 0; type < comp::kCount; ++type) read += item::check_value(type, {}, scratch) != Verdict::kUnsupported;
-        EXPECT_EQ(read, 122u);
+        EXPECT_EQ(read, 123u);
     }
     // The three that only travel are no part of a tag.
     EXPECT_FALSE(item::has_codec(comp::kCreativeSlotLock) || item::has_codec(comp::kAdditionalTradeCost) ||
@@ -1592,7 +1593,8 @@ TEST(ComponentCodec, WhatAFailedDecodeLeavesAndStacksOutOfTemplates) {
 TEST(ComponentCodec, WhatNoStackMayBe) {
     const auto why = [](const char* snbt) {
         std::string said;
-        EXPECT_EQ(item::valid_stack(stack_bytes::stack(snbt), &said), said.empty()) << snbt;
+        const bool valid = item::valid_stack(stack_bytes::stack(snbt), &said);
+        EXPECT_EQ(valid, said.empty()) << snbt;
         return said;
     };
     for (const char* good :

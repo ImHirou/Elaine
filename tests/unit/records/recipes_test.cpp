@@ -135,7 +135,7 @@ void expect_shown(std::string_view name, const Bytes& display, u8 category, std:
 // ---------------------------------------------------------------------------- the tables
 
 TEST(Recipes, HaveANumberByTheirIdAndByTheRowThatMakesThem) {
-    ASSERT_EQ(server::recipe_count(), 2042u);  // the files of data/minecraft/recipe
+    ASSERT_EQ(server::recipe_count(), 2107u);  // the files of data/minecraft/recipe
     for (u32 n = 0; n < server::recipe_count(); ++n) {
         const auto number = static_cast<RecipeNumber>(n);
         ASSERT_EQ(server::find_recipe(server::recipe_id(number)), number);
