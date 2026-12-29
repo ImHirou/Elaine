@@ -118,12 +118,12 @@ bool BiomeSources::climate(Record& in, yyjson_val* json, wg::Preset& preset) {
     if (!r_.files.may().step(points.size() * points.size())) return in.no(r_.files.may().why());
     for (usize a = 0; a < points.size(); ++a)
         for (usize b = a + 1; b < points.size(); ++b) {
-            const worldgen::ClimatePoint &one = points[a], &other = points[b];
-            if (one.biome == other.biome || one.min[6] != other.min[6]) continue;
+            const worldgen::ClimatePoint &its = points[a], &other = points[b];
+            if (its.biome == other.biome || its.min[6] != other.min[6]) continue;
             bool apart = false;
             for (usize k = 0; k < std::size(kParameters) && !apart; ++k)
-                apart = (one.min[k] != other.min[k] || one.max[k] != other.max[k]) &&
-                        std::max(one.min[k], other.min[k]) >= std::min(one.max[k], other.max[k]);
+                apart = (its.min[k] != other.min[k] || its.max[k] != other.max[k]) &&
+                        std::max(its.min[k], other.min[k]) >= std::min(its.max[k], other.max[k]);
             if (!apart)
                 return in.no("Two biomes have the same climate: the entries " + std::to_string(a) + " and " + std::to_string(b) +
                              " (biomes)");

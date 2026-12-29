@@ -92,7 +92,7 @@ inline u64 volume(worldgen::Sampler& sampler, u32 node, u32 shape, i32 x, i32 y,
     std::vector<float> values(v.size());
     sampler.volume(node, values.data(), v);
     u64 h = kFnv;
-    for (const float f : values) h = fnv(h, bits(f));
+    terrain_steps::in_vanillas_order(v, [&](u32 at) { h = fnv(h, bits(values[at])); });
     return h;
 }
 
