@@ -566,10 +566,10 @@ TEST(Components, StringsAreUtf8OfLimitedLength) {
 }
 
 // A text with a part this server does not read: a shadow's colour in four parts (text/component.hpp says which there are).
-Bytes not_read() {
-    Bytes colour = Bytes{9} + n::str("shadow_color") + Bytes{5} + n::be32(4);
-    for (int part = 0; part < 4; ++part) colour = colour + n::be32(0x3F00'0000);  // 0.5f
-    return n::root(10, n::compound({n::s("text", "x"), colour}));
+Bytes not_read() {  // (an address that java.net.URI takes and we do not)
+    const Bytes click =
+        Bytes{10} + n::str("click_event") + n::compound({n::s("action", "open_url"), n::s("url", "https://[::1]/")});
+    return n::root(10, n::compound({n::s("text", "x"), click}));
 }
 
 TEST(Components, NamesAreTextComponents) {
