@@ -933,11 +933,15 @@ TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
     ASSERT_TRUE(p.run);
     EXPECT_EQ(p.steps[2].value.text, "minecraft:village_plains");
     EXPECT_FALSE(p.steps[2].value.flag);
-    r.parse("locate structure #other:things/of_mine", cmd::kOwners, p);
+    r.parse("locate structure #village", cmd::kOwners, p);
     ASSERT_TRUE(p.run);
-    EXPECT_EQ(p.steps[2].value.text, "other:things/of_mine");
+    EXPECT_EQ(p.steps[2].value.text, "minecraft:village");
     EXPECT_TRUE(p.steps[2].value.flag);
-    EXPECT_EQ(read(r, "locate structure #"), "ok");  // (Identifier.read of nothing: "minecraft:")
+    // One that there is not is found out as it is read (ResourceOrTagArgument), and nothing is a name: Identifier.read makes
+    // "minecraft:" of it.
+    EXPECT_EQ(read(r, "locate structure #other:things/of_mine"),
+              "Can't find tag 'other:things/of_mine' of type 'minecraft:worldgen/structure' @38");
+    EXPECT_EQ(read(r, "locate structure #"), "Can't find tag 'minecraft:' of type 'minecraft:worldgen/structure' @18");
     EXPECT_EQ(read(r, "locate structure a:b:c"), "Invalid ID @17");
     EXPECT_EQ(read(r, "locate structure #a:b:c"), "Invalid ID @18");  // behind the '#'
     EXPECT_EQ(read(r, "locate structure Village"), "Expected whitespace to end one argument, but found trailing data @17");
