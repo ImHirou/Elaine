@@ -1178,12 +1178,12 @@ class Client:
         elif name in MOVES and len(payload) != MOVES[name] or name == "accept_teleportation" and len(payload) < 33:
             pass
         elif name in MOVES:
-            if payload[-1] & 1 and self.feet:
-                x, y, z = self.feet            # (as wide as it stands: 0.6f)
+            place = struct.unpack(">ddd", payload[:24]) if name in PLACES else self.feet
+            if payload[-1] & 1 and place and all(abs(v) < 3.2e7 for v in place):
+                x, y, z = place                # (26.4: the server has moved it before it looks - and as wide as it stands: 0.6f)
                 for px in (x - 0.30000001192092896, x + 0.30000001192092896):
                     for pz in (z - 0.30000001192092896, z + 0.30000001192092896):
                         self._under[(int(px // 1), int((y - 9.999999747378752e-06) // 1), int(pz // 1))] = self._pings
-            place = struct.unpack(">ddd", payload[:24]) if name in PLACES else self.feet
             too_far = self._too_far(place) if name in PLACES else ""
             assert not too_far, too_far
             self._moves += 1
