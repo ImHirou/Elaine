@@ -38872,13 +38872,13 @@ def mobs_spawn_by_themselves(srv: Server):
     animals_tick()
     assert 10 <= count(ANIMALS_THAT_SPAWN) <= 16               # ...and no more the next time: the cap holds
     # The slimes that came meanwhile: this far down (y < 40), by day as by night, in one chunk of ten, by the seed. And nobody turned
-    # their heads, which are as LivingEntity's constructor left them - 0 to 6.3 degrees off the south -, and with that all of one that
-    # is not the smallest (AbstractCubeMob.onSyncedDataUpdated).
+    # their heads, which are as LivingEntity's constructor left them - anywhere: "random.nextFloat() * 360.0f" -, and with that all of one
+    # that is not the smallest (AbstractCubeMob.onSyncedDataUpdated).
     slimes = list(of_type(a, "kSlime").values())
     assert len(slimes) >= 20 and all(
         _slime_chunk(20261223, math.floor(e.spawned[0][0]) >> 4, math.floor(e.spawned[0][2]) >> 4) for e in slimes), slimes
     heads = {e.faced[2] for e in slimes}
-    assert heads <= {0, 1, 2, 3, 4} and len(heads) > 1, heads
+    assert len(heads) > 5 and min(heads) < -32 and max(heads) > 32, heads           # (of twenty none beyond an eighth to a side: hardly ever)
     assert all(e.faced[0] == e.faced[2] for e in slimes if _size_shown(e) > 1), [(e.faced, _size_shown(e)) for e in slimes]
 
     # ---- spawn_monsters: the night without them. And peace: the same.
