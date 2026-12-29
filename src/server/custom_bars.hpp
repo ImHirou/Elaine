@@ -38,7 +38,7 @@ struct CustomBar {
     u64 made = 0;               // the how-manieth of its CustomBars it is: of two in one bucket the elder comes first
 
     bool has(const Uuid& who) const;
-    float progress() const;  // "Mth.clamp((float)value / (float)max, 0, 1)": what setValue and setMax each leave it at
+    float progress() const;  // "Math.clamp((float)value / (float)max, 0, 1)": what setValue and setMax each leave it at
 };
 
 class CustomBars {
