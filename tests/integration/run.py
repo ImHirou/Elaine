@@ -34191,10 +34191,10 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     assert launch == [(BLOCKS_SOURCE, (17.0, y + 0.5, 12.5), 1.0, 1.2)], launch
     (arrow,) = of_type(a, "kArrow")
     e = a.entities[arrow]
-    # Made at the middle of the block, seven tenths along the face and a tenth up, shot at 1.1 a tick - give or
-    # take what is drawn, six times a thrower's.
+    # Made at the middle of the block, seven tenths along the face - a float's, as the file has it: "scale" - and a tenth up, shot at
+    # 1.1 a tick - give or take what is drawn, six times a thrower's.
     assert e.object_data == 0 and 0.95 < e.spawned[1][0] < 1.25 and abs(e.spawned[1][2]) < 0.12, (e.object_data, e.spawned)
-    assert all(abs(got - want) < 1e-9 for got, want in zip(e.spawned[0], (17.2, y + 0.6, 12.5))), e.spawned
+    assert all(abs(got - want) < 1e-9 for got, want in zip(e.spawned[0], (16.5 + 0.699999988079071, y + 0.6, 12.5))), e.spawned
     assert number("data get entity @e[type=arrow,limit=1] pickup") == "1"          # anybody may pick it up
     clear()
     assert fire("spectral_arrow") == [SMOKE] and len(of_type(a, "kSpectralArrow")) == 1
