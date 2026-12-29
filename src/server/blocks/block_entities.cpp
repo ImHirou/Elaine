@@ -883,8 +883,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 if (second != kNone) chest_opened(second, pi);
             }
             p.open_counted = true;
-            // ChestBlockEntity.createMenu: "level.getBlockEntity(worldPosition.below()) instanceof JukeboxBlockEntity" - of a chest
-            // by itself, whatever a jukebox takes discs from.
+            // ChestBlockEntity.createMenu: "level.getBlockEntity(worldPosition.below()) instanceof JukeboxBlockEntity" - of a
+            // chest by itself, whatever a jukebox takes discs from.
             u32 below = kNone;
             if (second == kNone && world::block_info_of(state_for_client({pos.x, pos.y - 1, pos.z})).kind == block_kind::kJukebox)
                 if (const world::BlockEntityRef* its = block_entity_at({pos.x, pos.y - 1, pos.z});
