@@ -125,7 +125,8 @@ def record(p) -> dict:
         out.append((f"a frostbite hits B with {name}", facts))
     # (...and to the tick, of who stands still with the game.)
     begin()
-    _, struck = p.summon_even("villager", *there((4, 0, 8)), ",NoAI:1b,UUID:[I;7,7,7,7]")
+    struck = "struck"       # (of whatever id: it has no thoughts. An UUID is had once.)
+    lock.console("summon minecraft:villager %r %r %r {Tags:[mp,struck],NoAI:1b,PersistenceRequired:1b,UUID:[I;7,7,7,7]}" % there((4, 0, 8)))
     p.summon_even("frostbite", *there((3, 0, 8)), ",OnGround:1b,last_hurt_by_mob:[I;7,7,7,7],ticks_since_last_hurt_by_mob:1" + STILL)
     facts = {"hit in tick": wait(lambda: p.of_tag(struck, "active_effects") is not None, 60)}
     facts |= {key: p.of_tag(struck, key) for key in ("active_effects", "Health", "TicksFrozen")}
