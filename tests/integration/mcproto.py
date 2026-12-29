@@ -3140,10 +3140,17 @@ def java_round(v: float) -> int:
 
 
 def pack_degrees(angle: float) -> int:
-    """Mth.packDegrees as a signed byte. Float arithmetic, as the server must do it."""
+    """Mth.packDegrees as a signed byte. Float arithmetic, as the server must do it: what is beyond a float is infinite, what is
+    beyond an int its end, and of what is no number it is nought."""
     import math
-    f32 = lambda v: struct.unpack(">f", struct.pack(">f", v))[0]  # noqa: E731
-    b = math.floor(f32(f32(f32(angle) * 256.0) / 360.0)) & 0xFF
+
+    def f32(v: float) -> float:
+        try:
+            return struct.unpack(">f", struct.pack(">f", v))[0]
+        except OverflowError:
+            return math.copysign(math.inf, v)
+    turns = f32(f32(f32(angle) * 256.0) / 360.0)
+    b = (0 if math.isnan(turns) else math.floor(max(-2.0 ** 31, min(turns, 2.0 ** 31 - 1)))) & 0xFF
     return b - 256 if b >= 128 else b
 
 

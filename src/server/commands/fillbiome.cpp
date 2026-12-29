@@ -64,7 +64,9 @@ i32 Game::Land::fillbiome(Invocation& in) {
             for (i32 y = y0; y <= y1; ++y)
                 for (i32 z = z0; z <= z1; ++z)
                     for (i32 x = x0; x <= x1; ++x) {
-                        const u16 now = g.biome_at(x, y, z);
+                        const u32 up = static_cast<u32>(y - g.world_.min_y());
+                        const u16 now =
+                            c.biome_at(up >> 4, (up & 15) << 8 | (static_cast<u32>(z) & 15) << 4 | (static_cast<u32>(x) & 15));
                         changed += now != to_fill && filled(x, y, z, now);
                     }
             if (changed == 0) continue;  // (one that has them all is not told, and not written)

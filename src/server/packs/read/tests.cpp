@@ -129,8 +129,12 @@ struct Environments {
             if (id.empty() || row == std::size(kGameRules))
                 return void(rules.no("Unknown registry key in minecraft:game_rule: " + name));
             const GameRuleRow& of = kGameRules[row];
-            const i32 is = of.flag ? rules.flag(name) : rules.whole(name, of.least, of.most);
+            const i32 is = of.flag ? rules.flag(name) : rules.whole(name);
             if (!rules.good()) return;
+            if (!of.flag && (is < of.least || is > of.most))  // (ExtraCodecs.inRange, in the words of Guava's Range)
+                return void(rules.no("Value must be within range [" + std::to_string(of.least) + ".." +
+                                     (of.most == INT32_MAX ? "+\u221e)" : std::to_string(of.most) + "]") + ": " +
+                                     std::to_string(is)));
             out.rules.emplace_back(row, is);
         }
         std::ranges::sort(out.rules);
