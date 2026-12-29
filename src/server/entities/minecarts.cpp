@@ -69,9 +69,8 @@ u8 hold_size(u32 type) {  // getContainerSize; 0: it holds nothing
     return type == entity_type::kChestMinecart ? 27 : type == entity_type::kHopperMinecart ? 5 : 0;
 }
 
-// Mth.clamp(value, 0.0F, 128.0F): "value < min ? min : Math.min(value, max)" - which leaves no number what it is, and that no
-// blast is made of here.
-float power_of(float v) { return !(v >= 0.0f) ? 0.0f : std::min(v, kMostPower); }
+// Math.clamp(value, 0.0F, 128.0F) - which leaves no number what it is, and that no blast is made of here.
+float power_of(float v) { return !(v > 0.0f) ? 0.0f : std::min(v, kMostPower); }
 
 }  // namespace
 

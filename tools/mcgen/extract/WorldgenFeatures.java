@@ -626,6 +626,17 @@ final class WorldgenFeatures {
         /** ...and each of them said on stderr (WORLDGEN_TRACE: for whoever looks for where two decorations part). */
         boolean tracing;
 
+        private static final java.lang.reflect.Method CREATE_STRUCTURES = createStructures();
+
+        private static java.lang.reflect.Method createStructures() {
+            for (java.lang.reflect.Method m : net.minecraft.world.level.chunk.ChunkGenerator.class.getDeclaredMethods())
+                if (m.getName().equals("createStructuresForSets")) {
+                    m.setAccessible(true);
+                    return m;
+                }
+            throw new IllegalStateException("ChunkGenerator.createStructuresForSets is gone");
+        }
+
         Stand(WorldgenRef.World world) throws Exception {
             this(world, false);
         }
@@ -771,8 +782,13 @@ final class WorldgenFeatures {
                 var registry = world.registries().lookupOrThrow(Registries.STRUCTURE);
                 set(made, "structureReferences", new TreeMap<net.minecraft.world.level.levelgen.structure.Structure, Object>(
                     java.util.Comparator.comparingInt(registry::getId)));
-                WorldgenGolden.fresh(unused -> maker.generator.createStructures(world.registries(), state, new StructureManager(level, options, null), made,
-                    level.server.templates, dimension()));
+                // ChunkGenerator.createStructures: what it hands to a thread of the game's pool (createStructuresForSets), done here and now, by
+                // a thread that has searched for no biome.
+                List<net.minecraft.core.Holder<net.minecraft.world.level.levelgen.structure.StructureSet>> sets = state.possibleStructureSets().stream()
+                    .filter(set -> set.value().placement().isStructureChunk(state, cx, cz)).toList();
+                if (!sets.isEmpty())
+                    WorldgenGolden.fresh(unused -> CREATE_STRUCTURES.invoke(maker.generator, sets, world.registries(), state,
+                        new StructureManager(level, options, null), made, level.server.templates, dimension()));
                 made.setPersistedStatus(ChunkStatus.STRUCTURE_STARTS);
                 started.put(key(cx, cz), chunk = made);
             }

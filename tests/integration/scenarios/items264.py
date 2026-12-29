@@ -231,8 +231,9 @@ def items_a_saddle_is_asked_for(srv: Server):
 
     def wears(tag: str, item: str) -> bool:
         predicate = f'{{type:entity_properties,entity:this,predicate:{{"minecraft:equipment":{{saddle:{{items:"{item}"}}}}}}}}'
-        said = said_one(a, f"execute as @e[tag={tag}] if predicate {predicate}")
-        return said == tr("commands.execute.conditional.pass")
+        said = run_command(a, f"execute as @e[tag={tag}] if predicate {predicate}")["said"]     # (of a line that forks nobody is told that it failed)
+        assert said in ([], [tr("commands.execute.conditional.pass")]), said
+        return said != []
 
     assert wears("with", "saddle") and not wears("with", "stick") and not wears("without", "saddle")
 
@@ -271,22 +272,25 @@ def sulfur_cubes_with_blue_ice_freeze_water(srv: Server):
     pool = [(x + dx, y - 1, z + dz) for dx in range(-5, 6) for dz in range(-5, 6)]
 
     def cube(block: str, falls: bool = True) -> set:
-        """One with that block on a stone in the middle of a pool - it comes down there, or stands there and is given it: what is frozen."""
+        """One with that block on a stone in the middle of a pool - it comes down there, or lies there with another (one with none hops) and
+        is given it: what is frozen."""
         run_command(a, f"fill {x - 5} {y - 1} {z - 5} {x + 5} {y - 1} {z + 5} water")
         setblock(a, (x, y - 1, z), "stone")
-        _sulfur(a, (x + 0.5, y + 1.0, z + 0.5), block if falls else None, f"Size:1,Tags:[ball],{NO_SPEED}")
-        step_game(a, 12)
+        ball = _sulfur(a, (x + 0.5, y + 1.0, z + 0.5), block if falls else "packed_ice", f"Size:1,Tags:[ball],{NO_SPEED}")
+        step_game(a, 25)
         if not falls:
+            assert _entity_tag(a, BALL, "OnGround") == "1b"
             assert not any(tag_of_block(a, p, "frosted_ice") for p in pool)
-            run_command(a, f"item replace entity {BALL} armor.body with {block}")
-            step_game(a, 2)
+            a.ignore |= {"section_blocks_update", "light_update"}
+            _use_on(a, ball, I["kBlueIce"])       # (equipItem: what is new of it is done at once, and with its next tick)
         frozen = {p for p in pool if tag_of_block(a, p, "frosted_ice")}
         _sulfur_gone(a)
         return frozen
 
     round_it = {p for p in pool if (p[0] - x) ** 2 + (p[2] - z) ** 2 < 9} - {(x, y - 1, z)}
     assert cube("blue_ice") == round_it
-    assert cube("blue_ice", falls=False) == round_it
+    given = cube("blue_ice", falls=False)
+    assert given == round_it, (given - round_it, round_it - given)
     assert cube("packed_ice") == set()
     run_command(a, "gamerule mob_griefing false")
     assert cube("blue_ice") == set()

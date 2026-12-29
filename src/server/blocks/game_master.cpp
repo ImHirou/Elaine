@@ -582,7 +582,7 @@ void Game::Structures::load_block(Game& g, BlockPos at, StructureBlockData d, co
     settings.bring = !by_signal;
     worldgen::LegacyRandom rot = random_of(d.seed), loot = random_of(d.seed);
     if (d.integrity < 1.0f) {  // (of what is no number: nothing is left out)
-        // "clearProcessors().addProcessor(new BlockRotProcessor(Mth.clamp(this.integrity, 0.0F, 1.0F)))"
+        // "clearProcessors().addProcessor(new BlockRotProcessor(Math.clamp(this.integrity, 0.0F, 1.0F)))"
         settings.integrity = d.integrity >= 0.0f ? d.integrity : 0.0f;
         settings.random = &rot;
     }
