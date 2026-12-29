@@ -182,11 +182,10 @@ def test_raiders_a_shield_stuns_a_ravager(srv: Server):
             assert abs(a.own_velocity[0] - -0.05) < 0.001, a.own_velocity
             break
         thrown += 1
-        # (From where it stood, which she was told a tick or two ago. She is told before a tick of her own has slowed her: two blocks
-        # a tick, where a blow that is kept off throws nobody.)
+        # (From where it stood, which she was told a tick or two ago. What it did in a tick is told in that tick, ahead of her own: 26.4.)
         dx, dz = x - at[0], z - at[2]
         want = [v / (dx * dx + dz * dz) * 4.0 for v in (dx, dz)]
-        assert abs(a.own_velocity[0] - want[0]) < 0.15 and abs(a.own_velocity[2] - want[1]) < 0.15, (a.own_velocity, want)
+        assert abs(a.own_velocity[0] - want[0]) < 0.25 and abs(a.own_velocity[2] - want[1]) < 0.25, (a.own_velocity, want)
         assert _entity_tag(a, one, "StunTick") == "0"
     assert stunned, thrown
     assert _entity_tag(a, one, "StunTick") == "39"

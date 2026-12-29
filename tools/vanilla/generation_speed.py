@@ -275,7 +275,7 @@ def whole_chunks(world: Path, vanilla: bool) -> set[tuple[int, int]]:
     out = set()
     if vanilla:
         for region in (world / "dimensions" / "minecraft" / "overworld" / "region").glob("*.mca"):
-            out |= {(int(t["xPos"]), int(t["zPos"])) for t in region_chunks(region) if t["Status"] == "minecraft:full"}
+            out |= {(int(t["xPos"]), int(t["zPos"])) for t in region_chunks(region) if t["status"] == "minecraft:full"}
         return out
     for region in world.rglob("r.*"):   # (world/region.hpp: 1024 entries of 16 bytes behind 16; the overworld's lie beside no other level's here, for nobody left it)
         data = region.read_bytes()

@@ -162,5 +162,7 @@ void put_note(Chunks&& chunks, i32 cx, i32 cz, const GenNote& note, i32 cx0, i32
 // it first ticks, its scheduled ticks. `out.chunk` has its place and its height (load_chunk); what follows
 // from the blocks is derive()'s, as for a chunk that was read.
 void finish_chunk(GenChunk& g, LoadedChunk& out);
+// Its block entities as ChunkParts::made_block_entities has them.
+std::span<const u8> made_block_entities(const GenChunk& g, ChunkArena& arena);
 
 }  // namespace world

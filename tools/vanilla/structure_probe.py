@@ -174,7 +174,7 @@ def structures_of(tag: dict) -> dict | None:
     """What a saved chunk says of structures and entities: starts and entities as text, references as they are."""
     out = {}
     s = tag.get("structures") or {}
-    valid = {name: start for name, start in (s.get("starts") or {}).items() if start.get("id") != "INVALID"}
+    valid = {name: start for name, start in (s.get("starts") or {}).items() if start.get("Children")}
     if valid:
         out["starts"] = {name: mc.snbt(start) for name, start in valid.items()}
         out["start_tags"] = {name: base64.b64encode(mc.nbt(start)).decode() for name, start in valid.items()}
@@ -312,15 +312,15 @@ def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name:
         chunks, structures, statuses, status_of = {}, {}, {}, {}
         for region in sorted((world / "dimensions" / "minecraft" / "overworld" / "region").glob("*.mca")):
             for tag in region_chunks(region):
-                statuses[tag["Status"]] = statuses.get(tag["Status"], 0) + 1
+                statuses[tag["status"]] = statuses.get(tag["status"], 0) + 1
                 key = f"{int(tag['xPos'])},{int(tag['zPos'])}"
-                status_of[key] = tag["Status"].removeprefix("minecraft:")
+                status_of[key] = tag["status"].removeprefix("minecraft:")
                 chunk = fp.read_chunk(tag, states)
                 if chunk:
                     chunks[key] = chunk
                 of = structures_of(tag)
                 if of:
-                    of["status"] = tag["Status"].removeprefix("minecraft:")
+                    of["status"] = tag["status"].removeprefix("minecraft:")
                     structures[key] = of
         Path(out).write_text(json.dumps({"seed": seed, "kept": None, "structures": True, "only": ported, "packs": [str(p) for p in packs], "stops": stops, "events": events, "attempts": attempts,
                                          "chunks": chunks, "of": structures, "statuses": status_of}))

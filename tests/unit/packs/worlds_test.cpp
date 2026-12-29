@@ -2,9 +2,11 @@
 // The dimensions that data packs bring (server/packs/read/dimensions.cpp), as a start of the server has them: a row each, by the
 // numbers that the world keeps; what keeps the server from starting; what is left of one whose pack is gone.
 #include <algorithm>
+#include <cstring>
 #include <memory>
 
 #include "base/workers.hpp"
+#include "nbt/nbt.hpp"
 #include "numbers.hpp"
 #include "server/dimensions.hpp"
 #include "server/options.hpp"
@@ -22,6 +24,7 @@
 
 #include PROTO_GEN_STATIC_IDS_HPP
 #include PROTO_GEN_DIMENSION_TYPES_HPP
+#include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_WORLDGEN_HPP
 
 using namespace pack_numbers;
@@ -360,8 +363,8 @@ TEST_F(PackWorlds, WhatStandsOnLayersStands) {
     }
     EXPECT_GE(villages, 1u);
 
-    // One that is asked for where nothing is (`/place`): of layers it stands on the bottom of the world, and among all states at
-    // nought, wherever that world begins (DebugLevelSource.getBaseHeight). (The same village, by the same seed.)
+    // One that is asked for where nothing is (`/place`): it stands on the bottom of the world, of no layers and among all states
+    // (DebugLevelSource.getBaseColumn: a column of nothing, from the level's lowest block). (The same village, by the same seed.)
     i32 lowest[2];
     for (u32 i = 0; i < 2; ++i) {
         const auto gen = server::generator_of(kDimensions[6 + i], 7, {});
@@ -370,7 +373,7 @@ TEST_F(PackWorlds, WhatStandsOnLayersStands) {
             worldgen::start_anywhere({gen->world(), gen->ground(), static_cast<u16>(biome::kPlains)}, village, 0, 0, out));
         lowest[i] = out.box.y0;
     }
-    EXPECT_EQ(lowest[0], lowest[1] + 64);
+    EXPECT_EQ(lowest[0], lowest[1]);
     EXPECT_TRUE(lowest[1] < -64 && lowest[1] > -64 - 20) << lowest[1];
 }
 
@@ -415,9 +418,8 @@ TEST_F(PackWorlds, LayersLieInAWorldOfAnyHeight) {
     EXPECT_EQ(there(low, 3), 32u * 32);
     EXPECT_GT(there(low, 4), 20u);
 
-    // FlatLevelSource.getBaseHeight begins at the layer that has the number of the world's highest y (2031): a village stands on
-    // top where there are fewer, and where there are more in the stone, that far from the bottom.
-    for (const auto& [d, stands] : {std::pair{6u, -2032 + 1501}, {7u, 0}}) {
+    // FlatLevelSource.getBaseColumn has every layer there is: a village stands on top of them, however many they are.
+    for (const auto& [d, stands] : {std::pair{6u, -2032 + 1501}, {7u, -2032 + 3001}}) {
         const auto villages = server::generator_of(kDimensions[d], 7, worldgen::own_structures());
         u32 found = 0;
         for (i32 sx = 0; sx < 4; ++sx) {
@@ -1158,16 +1160,74 @@ TEST_F(PackWorlds, PresetsThatNobodyUsesAreLookedAt) {
     }
 }
 
-// DebugLevelSource.getBlockStateFor: 35723 states in rows of ceil(sqrt(35723)) = 190, 189 of them.
+// DebugLevelSource.getEntityTypeFor, spawnOriginalMobs: 163 types in rows of 13; a young one over whoever may be one.
+TEST(DebugWorld, HasEveryEntityOnce) {
+    namespace entity_type = proto::gen::entity_type;
+    using worldgen::every_entity_at;
+    EXPECT_EQ(every_entity_at(-8, -8), 0u);
+    EXPECT_EQ(every_entity_at(-8, -16), 1u);
+    EXPECT_EQ(every_entity_at(-16, -8), 13u);
+    for (const auto& [x, z] : {std::pair{0, -8}, {-8, 0}, {8, 8}, {-8, -9}, {-8, -8 * 14}, {-8 * 14, -8}})
+        EXPECT_EQ(every_entity_at(x, z), world::kNoId) << x << ", " << z;
+    std::vector<u32> seen(entity_type::kCount);
+    for (i32 x = -300; x < 20; ++x)
+        for (i32 z = -300; z < 20; ++z)
+            if (const u32 type = every_entity_at(x, z); type != world::kNoId) ++seen[type];
+    for (u32 type = 0; type < seen.size(); ++type) EXPECT_EQ(seen[type], 1u) << type;
+}
+TEST_F(PackWorlds, AmongAllStatesStandsOneOfEverybody) {
+    namespace entity_type = proto::gen::entity_type;
+    has("a", {R"(x/dimension/a.json={"type":"minecraft:overworld","generator":{"type":"debug"}})"});
+    WorldInfo world;
+    ASSERT_TRUE(starts(world)) << err;
+    const Area far(kDimensions[3], 7, -8, -8), near(kDimensions[3], 7, -4, -4);
+    u32 grown = 0, young = 0;
+    for (const Area* of : {&far, &near})
+        for (const auto& c : of->chunks) {
+            u32 n = 0;
+            for (const u8 *p = c->entities.data(), *const end = p + c->entities.size(); p != end; ++n) {
+                u32 len;
+                std::memcpy(&len, p, 4);
+                nbt::Doc doc;
+                ASSERT_EQ(doc.parse({p + 4, len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+                p += 4 + len;
+                const nbt::Tag its = doc.root();
+                std::vector<double> pos;
+                for (const nbt::Tag at : its.get("Pos").elements()) pos.push_back(at.as_double());
+                ASSERT_EQ(pos.size(), 3u);
+                const i32 x = static_cast<i32>(pos[0]), z = static_cast<i32>(pos[2]);
+                EXPECT_TRUE(x >> 4 == c->x && z >> 4 == c->z);
+                const u32 type = worldgen::every_entity_at(x, z);
+                ASSERT_LT(type, u32{entity_type::kCount});
+                const std::string_view name = world::entity_type_name(type);
+                EXPECT_EQ(its.get("id").str(), name);
+                EXPECT_EQ(its.get("CustomName").get("translate").str(),
+                          "entity.minecraft." + std::string(name.substr(name.find(':') + 1)));
+                EXPECT_EQ(its.get("Invulnerable").int_value(), 1);
+                EXPECT_EQ(its.get("NoAI").numeric(), entity_type::kInfo[type].mob);
+                const bool over = pos[1] == 76.0;
+                EXPECT_TRUE(over || pos[1] == 70.0);
+                EXPECT_EQ(its.get("Age").numeric(), over);
+                EXPECT_LE(over, entity_type::kInfo[type].ageable);
+                (over ? young : grown) += 1;
+            }
+            EXPECT_EQ(n, c->entity_count);
+        }
+    // (Of the four chunks in the middle of each, which are decorated: every eight blocks of theirs, as far as there are types.)
+    EXPECT_EQ(grown, 16u + 6u);
+    EXPECT_GT(young, 2u);
+}
+
+// DebugLevelSource.getBlockStateFor: 37840 states in rows of ceil(sqrt(37840)) = 195 of them.
 TEST(DebugWorld, HasEveryStateOnce) {
     using worldgen::every_state_at;
-    ASSERT_EQ(world::state::kCount, 35723u);
+    ASSERT_EQ(world::state::kCount, 37840u);
     EXPECT_EQ(every_state_at(1, 1), world::kAir);  // (which is the first of all)
     EXPECT_EQ(every_state_at(1, 3), b::kStone);
     EXPECT_EQ(every_state_at(1, 4), world::kAir);
     EXPECT_EQ(every_state_at(2, 3), world::kAir);
     EXPECT_EQ(every_state_at(-1, 3), world::kAir);
-    EXPECT_EQ(every_state_at(3, 1), 190);
+    EXPECT_EQ(every_state_at(3, 1), 195);  // (a square of as many as 37840 states come to)
     std::vector<u32> seen(world::state::kCount);
     for (i32 x = -20; x < 500; ++x)
         for (i32 z = -20; z < 500; ++z) ++seen[every_state_at(x, z)];
