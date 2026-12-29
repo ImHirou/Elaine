@@ -281,14 +281,17 @@ def tags_say_what_a_packs_damage_goes_past():
 
 @test()
 def tags_that_items_cannot_be_without_fail_a_reload(srv: Server):
-    """#is_fire is in the components that netherite has by itself: a pack that breaks the tag has the reload fail, and what there was is kept."""
+    """#is_fire is in the components that netherite has by itself, what a pickaxe breaks in a pickaxe's - and #rails is in that -, what mends it, whom a
+    saddle fits: a pack that breaks such a tag has the reload fail, and what there was is kept."""
     a = _packs_op(srv)
-    _tags_pack(srv.world, "p", {"minecraft:damage_type/is_fire": ["x:none"], "x:item/mine": ["stick"]})
-    since = len(srv.read_log())
-    said = _packs_ask(a, "reload", answers=2)
-    assert said[1] == failure(tr("commands.reload.failure")), said
-    assert "Missing tag TagKey[minecraft:damage_type / minecraft:is_fire]" in srv.read_log()[since:]
-    assert _tags_of(a, "x:item/mine") is None and run_command(a, "clear @s #x:mine 0")["said"][0]["color"] == "red"
+    for broken, registry, missing in (("damage_type/is_fire", "damage_type", "is_fire"), ("block/rails", "block", "mineable/pickaxe"),
+                                      ("item/diamond_tool_materials", "item", "diamond_tool_materials"), ("entity_type/can_equip_saddle", "entity_type", "can_equip_saddle")):
+        _tags_pack(srv.world, "p", {f"minecraft:{broken}": ["x:none"], "x:item/mine": ["stick"]})
+        since = len(srv.read_log())
+        said = _packs_ask(a, "reload", answers=2)
+        assert said[1] == failure(tr("commands.reload.failure")), (broken, said)
+        assert f"Missing tag TagKey[minecraft:{registry} / minecraft:{missing}]" in srv.read_log()[since:], broken
+        assert _tags_of(a, "x:item/mine") is None and run_command(a, "clear @s #x:mine 0")["said"][0]["color"] == "red"
 
 
 @test()

@@ -234,8 +234,12 @@ def asked(p) -> list:
     write("asked", {f"minecraft:{of}": what for of, what in ASKED.items()})
     anew(p, "asked")
     all_of("with it")
+    # One that an item is made with - a pickaxe's blocks, and with them the rails - cannot be none (since 26.4: ReloadableServerResources.loadResources
+    # makes the items' components of the tags that it has read): nothing is taken of that reload.
+    write("asked", {"minecraft:block/rails": ["x:none"]})
+    out.append(("with a tag gone that an item needs", {"said": packs.told(p, "reload", 2)}))
     # A tag that is none any more, for it names what is not there.
-    write("asked", {"minecraft:item/cow_food": ["x:none"], "minecraft:block/fences": ["x:none"], "minecraft:entity_type/undead": ["x:none"],
+    write("asked", {"minecraft:block/mineable/pickaxe": {"values": ["stone"], "replace": True}, "minecraft:item/cow_food": ["x:none"], "minecraft:block/fences": ["x:none"], "minecraft:entity_type/undead": ["x:none"],
                     "minecraft:item/enchantable/sharp_weapon": ["x:none"], "minecraft:enchantment/exclusive_set/damage": ["x:none"], "minecraft:block/snow": ["x:none"],
                     "minecraft:block/anvil": ["x:none"], "minecraft:block/rails": ["x:none"],
                     "minecraft:fluid/water": ["x:none"], "minecraft:fluid/lava": {"values": ["water"], "replace": True}})
