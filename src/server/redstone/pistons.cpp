@@ -833,6 +833,10 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         dx = left[0], dy = left[1], dz = left[2];
         own.height = static_cast<float>(box.max[1] - m.pos[1]);
     }
+    // (What a piston does to it is no way of its tick: "entity.removeLatestMovementRecording()", below.)
+    const phys::Movement way = mv.body.last[0];
+    const u8 ways = mv.body.moves;
+    const double went_before = mv.body.went_before;
     phys::move(w, kind, m, mv.body, dx, dy, dz);
     if (UNLIKELY(arrow)) {  // AbstractArrow.move: out of what it was in it falls - and is pushed on, with the rest of the way
         if (phys::arrow_pushed(w, m, shots_[slot].arrow, &random_float_of, this))
@@ -840,14 +844,19 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         shots_[slot].loose_until = time_ + 1;
     }
     // AbstractMinecart.move: "super.move(moverType, delta); applyEffectsFromBlocks(); updateFallDistanceAndCheckFallDamage(...)"
-    // - and nothing of the way is left for its own tick to ask.
+    // - over no way, from where it is to where it is, and then over the way: it comes down from as high as it had fallen before,
+    // and once more. Nothing of the way is left for its own tick to ask.
     if (UNLIKELY(mv.kind == gp::kMoverMinecart)) {
+        phys::fell(w, kind, m, mv.body, 0.0);
         phys::fell(w, kind, m, mv.body, m.pos[1] - before[1]);
         mv.body.moves = 0;
     }
-    // "entity.applyEffectsFromBlocks(previousPos, entity.position())": over that way, which its own tick asks of once more, with
-    // the one that takes it. (What a lid pushes its own tick alone asks.)
-    if (effects) phys::apply_effects_over(w, kind, m, mv.body, before);
+    // "entity.applyEffectsFromBlocks(previousPos, entity.position()); entity.removeLatestMovementRecording()": over that way,
+    // here and now, and its own tick asks nothing of it any more. (What a lid pushes its own tick alone asks.)
+    if (effects) {
+        phys::apply_effects_over(w, kind, m, mv.body, before);
+        mv.body.last[0] = way, mv.body.moves = ways, mv.body.went_before = went_before;
+    }
     if (UNLIKELY(mv.kind == gp::kMoverBoat) && effects) boats_.find(slot)->way.last_yd = m.vel[1];  // (its checkFallDamage)
     // (Entity.move puts it there by setPos - and a shulker's is the middle of a block: Shulker.setPos.)
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) {

@@ -98,7 +98,9 @@ void Files::read_done(base::Task& t) {
     Files& f = *static_cast<Files*>(t.ctx);
     --f.jobs_;
     if (!job->error.empty()) LOG_ERROR("cannot read %s: %s", job->path.c_str(), job->error.c_str());
+    f.read_failed_ = !job->error.empty();
     job->done(job->ctx, job->tag, job->bytes, job->found);
+    f.read_failed_ = false;
     delete job;
 }
 
@@ -153,12 +155,7 @@ bool file_there(const std::string& path, std::vector<u8>& bytes, usize most) {
     return true;
 }
 
-void set_aside(const std::string& path, const char* then, bool writes) {
-    if (!writes) {
-        LOG_ERROR("%s is not a file this server reads: %s", path.c_str(), then);
-        return;
-    }
-    // (The first that was moved aside stays the first: a second one stands beside it.)
+std::string unreadable_name(const std::string& path) {
     const auto there = [](const std::string& name) {
         const base::File f = base::open_file(name.c_str(), base::kOpenRead);
         if (f == base::kNoFile) return !base::file_missing();
@@ -167,6 +164,15 @@ void set_aside(const std::string& path, const char* then, bool writes) {
     };
     std::string aside = path + ".unreadable";
     for (u32 n = 2; there(aside); ++n) aside = path + ".unreadable-" + std::to_string(n);
+    return aside;
+}
+
+void set_aside(const std::string& path, const char* then, bool writes) {
+    if (!writes) {
+        LOG_ERROR("%s is not a file this server reads: %s", path.c_str(), then);
+        return;
+    }
+    const std::string aside = unreadable_name(path);
     if (base::replace_file(path.c_str(), aside.c_str()))
         LOG_ERROR("%s is not a file this server reads: it is %s now, and %s", path.c_str(), aside.c_str(), then);
     else

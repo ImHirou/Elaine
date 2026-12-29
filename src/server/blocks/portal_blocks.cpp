@@ -26,6 +26,7 @@
 #include "server/game.hpp"
 #include "server/mobs/spawning.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/tracks.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/portal_shape.hpp"
 #include "world/shapes.hpp"
@@ -145,10 +146,14 @@ void Game::portal_entity_inside(u32 row, const BlockInfo& info, BlockPos pos) {
             const u32 slot = ents_.slot[row];
             if (g && g->cooldown <= 0) set_inside_portal(row, PortalKind::kGateway, pos);
             // ThrownEnderpearl.onInsideBlock: "if (state.is(Blocks.END_GATEWAY) && getOwner() instanceof ServerPlayer player)
-            // player.onInsideBlock(state)" - who threw it has been in the gateway. (A player itself: Game::tick_player_body.)
+            // player.onInsideBlock(state, centerInsideBlock)" - who threw it has been in the gateway, and falls no further from
+            // where that one is (isFallDamageResettingPortal). (A player itself: Game::tick_player_body,
+            // phys::portal_breaks_falls.)
             if (UNLIKELY(pearl) && is_shot(slot))
-                if (const u32 owner = shot_owner(slot); owner < players_.size())
+                if (const u32 owner = shot_owner(slot); owner < players_.size()) {
                     Criteria::enter_block(*this, owner, info.first_state);
+                    Tracks::reset_fall_distance(*this, owner);
+                }
             break;
         }
         default: break;

@@ -531,7 +531,7 @@ def test_village_time_players_were_near_a_chunk_is_kept():
         srv = None
         held = []
         rewrite_chunk(world, 0, 0, lambda raw: held.append(raw) or raw, whole=True)
-        assert held[0][0] == 5 and held[0][1] & 32, held[0][:2]
+        assert held[0][0] == CHUNK_VERSION and held[0][1] & 32, held[0][:2]
         return struct.unpack("<q", held[0][-8:])[0]
 
     try:

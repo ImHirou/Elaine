@@ -52,6 +52,11 @@ struct ChunkStore::LoadJob {
     std::string error = {};
     GenChunk* made = nullptr;  // the second time round: the blocks `out` was waiting for
     std::unique_ptr<Around> around = {};
+    // Of one that could not be read: whether its bytes may be written over, and the file they are in, or none; how many there
+    // are.
+    bool aside = false, unknown = false, may_put_aside = false;
+    std::string aside_name = {};
+    usize aside_bytes = 0;
 };
 struct ChunkStore::OpenJob {
     ChunkStore* store;
@@ -83,7 +88,43 @@ struct ChunkStore::SyncJob {
     std::vector<Open> files;
 };
 
+struct ChunkStore::AsideJob {
+    ChunkStore* store;
+    i32 cx, cz;
+    std::string path;
+    std::vector<u8> bytes;
+    bool ok = false;
+};
+
 namespace {
+
+// 1, 10, 100...: how often a line is worth saying again that says "so many by now".
+bool worth_saying(u32 n) {
+    while (n >= 10 && n % 10 == 0) n /= 10;
+    return n == 1;
+}
+
+// `unreadable/<what>.<x>.<z>.<checksum>` in the directory of the regions: the same bytes have one name.
+std::string aside_path(const std::string& dir, i32 cx, i32 cz, const char* what, std::span<const u8> bytes) {
+    char sum[16];
+    std::snprintf(sum, sizeof sum, "%08x", crc32_of(bytes));
+    return dir + "/unreadable/" + what + "." + std::to_string(cx) + "." + std::to_string(cz) + "." + sum;
+}
+
+// On a worker. The file is there, whole and on the disk - or was already -, before anybody is told that it is.
+bool write_aside(const std::string& path, std::span<const u8> bytes) {
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec)) return true;
+    const std::string folder = std::filesystem::path(path).parent_path().string(), beside = path + ".tmp";
+    std::filesystem::create_directories(folder, ec);
+    const base::File f = base::open_file(beside.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenTruncate);
+    if (f == base::kNoFile) return false;
+    const bool whole = base::pwrite_all(f, bytes.data(), bytes.size(), 0) && base::sync_file(f);
+    base::close_file(f);
+    if (whole && base::replace_file(beside.c_str(), path.c_str())) return base::sync_folder(folder.c_str()), true;
+    base::remove_file(beside.c_str());
+    return false;
+}
 
 // A region's file, by what it is called (path_of).
 bool is_region(const std::filesystem::directory_entry& entry, i32& rx, i32& rz) {
@@ -350,6 +391,7 @@ void ChunkStore::look_around(LoadJob* job) {
         if (one.blob) ++one.blob->refs;
     }
     job->at = LoadJob::kOut;
+    job->may_put_aside = aside_ < kMostAside && aside_bytes_ < kMostAsideBytes;
     ++jobs_;
     workers_.submit({&load_work, &load_done, this, job, 0, 0, 0, 0}, 2);
 }
@@ -360,6 +402,7 @@ void ChunkStore::hand_out(LoadJob* job) {
         return await_made(job);
     }
     job->at = LoadJob::kOut;
+    job->may_put_aside = aside_ < kMostAside && aside_bytes_ < kMostAsideBytes;
     ++jobs_;
     workers_.submit({&load_work, &load_done, this, job, 0, 0, 0, 0}, 2);
 }
@@ -450,16 +493,115 @@ void ChunkStore::load_work(base::Task& t) {
     }
     LoadedChunk* lc = LoadedChunk::make(s.layout_.sections);
     if (job->error.empty() && load_chunk(bytes, job->cx, job->cz, s.layout_, s.gen_, *lc, job->error, &cells)) {
+        // Made of nine: it is written, and never is again - whatever comes to lie beside it, its blocks have their biomes. (But
+        // what a file has that the world is not high enough for would be gone with that; and who writes nothing reads it as well
+        // another time.)
+        if (UNLIKELY(job->around != nullptr) && s.writes_ && !lc->other_height) lc->chunk.dirty = true;
         job->out = lc;
         return;
     }
-    // What is on disk for it cannot be read. The world goes on with what the generator makes there;
-    // the bytes stay where they are until the chunk is saved again.
+    // What is on disk for it cannot be read. The world goes on with what the generator makes there, and what there was is kept.
+    if (s.writes_) s.keep_unread(*job, bytes);
     delete lc;
     lc = LoadedChunk::make(s.layout_.sections);
     std::string ignored;
     load_chunk({}, job->cx, job->cz, s.layout_, s.gen_, *lc, ignored);
     job->out = lc;
+}
+
+// On the worker that found that a chunk cannot be read. `bytes`: what the chunk inflated to, if it did.
+void ChunkStore::keep_unread(LoadJob& job, std::span<const u8> bytes) const {
+    job.unknown = of_unknown_version(bytes);
+    if (job.unknown || !job.may_put_aside) return;
+    std::vector<u8> stored;
+    std::string ignored;
+    const char* what = "chunk";
+    if (bytes.empty()) {  // (deflated, as the region has them: whoever wants them back looks at what is wrong with that)
+        if (!job.region || !region_stored(job.fd, job.entry, stored, ignored)) return;
+        bytes = stored;
+        what = "chunk-deflated";
+    }
+    const std::string path = aside_path(dir_, job.cx, job.cz, what, bytes);
+    if (!write_aside(path, bytes)) return;
+    job.aside = true;
+    job.aside_name = path;
+    job.aside_bytes = bytes.size();
+}
+
+// ...and that is said, in a line for the first of each kind and for every tenfold of it.
+void ChunkStore::not_read(LoadJob& job) {
+    if (!writes_) {
+        LOG_ERROR("chunk %d, %d cannot be read (%s): generated anew", job.cx, job.cz, job.error.c_str());
+        return;
+    }
+    if (job.aside) {
+        ++aside_;
+        aside_bytes_ += job.aside_bytes;
+        if (worth_saying(aside_))
+            LOG_ERROR("chunk %d, %d cannot be read (%s): generated anew. What it was is %s (%u in that folder since the start)",
+                      job.cx, job.cz, job.error.c_str(), job.aside_name.c_str(), aside_);
+        return;
+    }
+    if (left_.contains(key_of(job.cx, job.cz))) return;
+    leave(job.cx, job.cz);
+    if (!job.unknown) {
+        LOG_ERROR(
+            "chunk %d, %d cannot be read (%s), nor put aside: it is left as it is in %s. What stands there is made anew, and "
+            "nothing "
+            "that is done there is kept",
+            job.cx, job.cz, job.error.c_str(), dir_.c_str());
+        return;
+    }
+    ++unknown_;
+    if (worth_saying(unknown_))
+        LOG_ERROR(
+            "chunk %d, %d is of a version of the game that this server does not know: it is left as it is in %s, for a server of "
+            "that "
+            "version. What stands there meanwhile is made anew, and nothing that is done there is kept (%u chunks by now)",
+            job.cx, job.cz, dir_.c_str(), unknown_);
+}
+
+void ChunkStore::leave(i32 cx, i32 cz) { left_.insert(key_of(cx, cz)); }
+
+void ChunkStore::put_aside(i32 cx, i32 cz, const char* what, std::span<const u8> bytes) {
+    if (!persistent() || !writes_) return;
+    if (aside_ >= kMostAside || aside_bytes_ >= kMostAsideBytes) return leave(cx, cz);
+    ++aside_;
+    aside_bytes_ += bytes.size();
+    auto* job = new AsideJob{this, cx, cz, aside_path(dir_, cx, cz, what, bytes), {bytes.begin(), bytes.end()}};
+    LOG_ERROR("chunk %d, %d: what its %s were is %s", cx, cz, what, job->path.c_str());
+    ++jobs_;
+    ++asides_out_;
+    workers_.submit({&aside_work, &aside_done, this, job, 0, 0, 0, 0});
+}
+
+void ChunkStore::aside_work(base::Task& t) {
+    auto* job = static_cast<AsideJob*>(t.data);
+    job->ok = write_aside(job->path, job->bytes);
+}
+
+void ChunkStore::aside_done(base::Task& t) {
+    auto* job = static_cast<AsideJob*>(t.data);
+    ChunkStore& s = *job->store;
+    --s.jobs_;
+    --s.asides_out_;
+    if (!job->ok) {
+        ++s.failures_;
+        LOG_ERROR("%s cannot be written: chunk %d, %d is left as it is in its file, and nothing that is done there is kept",
+                  job->path.c_str(), job->cx, job->cz);
+        s.leave(job->cx, job->cz);
+        // (What was saved of it meanwhile waits: nothing was written while this was out.)
+        if (Region* r = s.find_region(job->cx >> 5, job->cz >> 5)) {
+            std::erase_if(r->pending, [&](const Item& it) {
+                if (it.index != local_of(job->cx, job->cz)) return false;
+                s.release(it.blob);
+                --s.waiting_;
+                return true;
+            });
+            if (r->pending.empty()) r->oldest = kNoSave;
+        }
+    }
+    delete job;
 }
 
 void ChunkStore::load_done(base::Task& t) {
@@ -490,7 +632,7 @@ void ChunkStore::load_done(base::Task& t) {
         s.look_around(job);
         return s.begin_loads();
     }
-    if (!job->error.empty()) LOG_ERROR("chunk %d, %d cannot be read (%s): generated anew", job->cx, job->cz, job->error.c_str());
+    if (UNLIKELY(!job->error.empty())) s.not_read(*job);
     job->error.clear();
     if (job->out->unmade) {
         // What was read of it has no blocks, and the generator makes its chunks in stages: it waits for them.
@@ -608,6 +750,7 @@ std::vector<std::pair<i32, i32>> ChunkStore::nearest_in_files(i32 cx, i32 cz, us
 
 void ChunkStore::save(i32 cx, i32 cz, std::span<const u8> bytes) {
     DCHECK(persistent());
+    if (UNLIKELY(!left_.empty()) && left_.contains(key_of(cx, cz))) return;
     auto* blob = static_cast<Blob*>(std::malloc(sizeof(Blob) + bytes.size()));
     if (UNLIKELY(!blob)) std::abort();
     blob->refs = 1;
@@ -819,7 +962,7 @@ void ChunkStore::tick(u64 now) {
             continue;
         }
         ++i;
-        if (r.writing || now < r.retry_at) continue;
+        if (r.writing || now < r.retry_at || UNLIKELY(asides_out_ != 0)) continue;
         if (!flush_ && r.oldest > flush_to_ && !r.urgent && now - r.first_pending < kWriteDelay &&
             r.pending.size() < kWriteAtOnce)
             continue;

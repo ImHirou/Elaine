@@ -673,6 +673,12 @@ bool has_cells(std::span<const u8> blob) {
     return blob.size() > 1 && blob[0] >= kVersionWithoutTicks && blob[0] <= kVersionOfCells && (blob[1] & kTerrain) != 0;
 }
 
+bool of_unknown_version(std::span<const u8> blob) {
+    if (blob.size() < 4 || blob[0] <= kVersionWithoutDataVersion) return false;
+    const older::Numbers* old = nullptr;
+    return blob[0] > kVersion || !older::numbers_of(load_le<u16>(blob.data() + 2), old);
+}
+
 void cells_from(std::span<const u8> blob, i32 dx, i32 dz, i32 cx, i32 cz, const Layout& l, i64 zoom_seed, CellsAround& out) {
     constexpr i32 kW = CellsAround::kWidth;
     In in{blob.data(), blob.data() + blob.size()};
@@ -840,8 +846,6 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         // (Behind that: what a cat is that lives in a hut goes by where the hut is.)
         if (version <= kVersionWithoutMadeEntities && terrain && c.keep.len) part_made_entities(c, out.arena, gen);
         if (terrain && c.keep.len) part_kept_entities(c, out.arena);
-        // (What of a file the world is not high enough for would be gone with the first writing.)
-        if (UNLIKELY(head.cells()) && !out.other_height) c.dirty = true;
     }
     if (!out.unmade) {
         out.traits = derive(c, l);

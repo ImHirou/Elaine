@@ -990,8 +990,9 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
     // ThrownEgg / ThrownEnderpearl.onHitEntity: "entity.hurt(damageSources().thrown(this, getOwner()), 0)"; and
     // ThrowableBallProjectile's: "wasHurt = entity.hurtServer(serverLevel, source, (float) damage); if (wasHurt && damage > 0 &&
     // entity instanceof LivingEntity mob) EnchantmentHelper.doPostAttackEffectsWithItemSource(serverLevel, mob, source,
-    // getWeaponItem())" - the stack it is shown as -, where getDamage is 3 of a snowball to a blaze, and of a ball of ice
-    // "Mth.ceil(Math.clamp(pow * 1.3f, 0.0f, 2.1474836E9f))", by how fast it is.
+    // getWeaponItem())" - the stack it is shown as, which does nothing where nobody that lives has thrown it
+    // ("attackerlessOnBreak" is null, as it is not of a trident) -, where getDamage is 3 of a snowball to a blaze, and of a ball
+    // of ice "Mth.ceil(Math.clamp(pow * 1.3f, 0.0f, 2.1474836E9f))", by how fast it is.
     const u32 owner = shot_owner(slot);
     entity::DamageSource source;
     source.type = dmg::kThrown;
@@ -1002,8 +1003,11 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
     if (kind == kShotIceBall) damage = hit::ice_ball_damage(ents_.vx[self], ents_.vy[self], ents_.vz[self]);
     const u32 part = shots_[slot].met_part;
     const ItemStack thrown = damage > 0.0f ? ents_.item[self] : ItemStack();
-    if (hurt_part(row, part, source, damage) && damage > 0.0f && part == kNone)
-        post_attack_effects(target, source, &thrown, Enchants::kShotItem);
+    const bool hurt_it = hurt_part(row, part, source, damage);
+    const u32 thrower =
+        source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);  // (its row may be another by now)
+    if (hurt_it && damage > 0.0f && part == kNone)
+        post_attack_effects(target, source, thrower != kNone && living(thrower) ? &thrown : nullptr, Enchants::kShotItem);
     shot_landed(slot, itself, at[0], at[1], at[2]);
     if (is_shot(slot)) thrown_hit(slot, {at[0], at[1], at[2]});
     return false;
@@ -1386,7 +1390,7 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
         ItemStack stack = shots_[slot].pickup == kPickupAllowed ? ents_.item[row] : ItemStack{};
         remove_shot(slot);
         if (!stack.empty())
-            spawn_item(std::move(stack), x, y + static_cast<double>(0.1f), z, 10);  // spawnAtLocation(stack, 0.1f)
+            spawn_at_location(std::move(stack), x, y + static_cast<double>(0.1f), z);  // spawnAtLocation(stack, 0.1f)
     }
 }
 

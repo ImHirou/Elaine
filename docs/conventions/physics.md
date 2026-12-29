@@ -72,8 +72,9 @@ blocks were asked for - so behind what they did, and behind the bounce. Water le
 for on the ground, by a block of `#fall_damage_resetting` that the middle of its feet went through (`breaks_falls`), by bubbles, honey, a cobweb. Of a player, and
 of what a player steers, no tick counts it but each packet (`player_moved`, `steered_moved`), and a player's looks back over its way first for what breaks a fall
 (`broken_on_the_way`), its portals among that. A cart counts twice: no way in its effects, and its way behind them - so it comes down twice, from as high as it
-fell before and from as high as that tick took it (`Body::landed_before`). What a piston or a lid moved is counted by its own tick (`Body::went_before`), and by a
-piston's own look at the blocks as well (`apply_effects_over`). An item that is not moved in a tick counts its last way again. What flies counts too: an arrow that
+fell before and from as high as that tick took it (`Body::landed_before`). What a lid moved is counted by its own tick (`Body::went_before`); what a piston did, by
+that push itself (`apply_effects_over`), and nothing of that way is left for its tick (`Entity.removeLatestMovementRecording`: `Game::move_entity`). Of what a client moves
+nothing is counted where a chunk about it is not there (`count_client_fall`: `touchingUnloadedChunk`). An item that is not moved in a tick counts its last way again. What flies counts too: an arrow that
 came down 2.5 blocks lands on powder snow.
 
 ## What flies
