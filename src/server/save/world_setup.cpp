@@ -679,6 +679,7 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
         LOG_INFO("level-name is empty: the world is not kept");
         return true;
     }
+    if (!world::older::all_worked_out(err)) return false;
     if (!hold_world(s, out, err)) return false;
     const std::string meta = out.dir + "/world.json";
     std::error_code ec;

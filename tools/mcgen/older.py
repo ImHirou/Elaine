@@ -149,6 +149,27 @@ def shapes(was: Version, now: Version) -> list[tuple[str, int, int, int, str]]:
     return out
 
 
+def recipes(version: str) -> list[str]:
+    """The jar's recipes as the server numbers them (gen_game.py): by their names."""
+    with zipfile.ZipFile(mcgen.jar_for(version, client=False)) as z:
+        return sorted("minecraft:" + m.group(1) for n in z.namelist() if (m := re.fullmatch(r"data/minecraft/recipe/(.+)\.json", n)))
+
+
+def of_bits() -> str:
+    """What a recipe book was that had a bit a recipe: of the first of the versions alone (src/server/records/recipe_book.cpp)."""
+    was, now = recipes(RELEASES[0]), recipes(RELEASES[-1])
+    runs, _ = moved("recipe", was, now)
+    keys = 0
+    for n in was:
+        keys = (keys ^ fnv(n.encode())) * 0x100000001B3 & (1 << 64) - 1
+    body = ", ".join(f"{{{'kGoneRun' if a < 0 else a}, {n}}}" for a, n in runs)
+    return f"""
+// The recipes of {RELEASES[0]} among those of now: a player's file of its first days had a bit for each. All their keys in one number.
+inline constexpr Run kRecipes{ident(RELEASES[0])}[] = {{{body}}};  // {len(was)} of {len(now)}
+inline constexpr u32 kRecipeCount{ident(RELEASES[0])} = {len(was)};
+inline constexpr u64 kRecipeKeys{ident(RELEASES[0])} = 0x{keys:016x};"""
+
+
 def ident(version: str) -> str:
     return version.replace(".", "_")
 
@@ -197,6 +218,7 @@ namespace world::older::rows {
     out.append("\n// The oldest first; what a step says is how its version's numbers lie among those of the one behind it.")
     out.append("inline constexpr Step kSteps[] = {\n" + "\n".join(steps) + "\n};")
     out.append(f"inline constexpr i32 kNewest = {versions[-1].number};  // {versions[-1].name}")
+    out.append(of_bits())
     out.append("\n}  // namespace world::older::rows\n")
     return "\n".join(out)
 
