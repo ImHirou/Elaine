@@ -55,7 +55,7 @@ class NoiseWorld {
     // in. A data pack's may have none there: then a chunk is air and nothing else.
     i32 min_y() const { return preset_->min_y; }
     i32 height() const { return preset_->height; }
-    // WorldGenerationContext.getGenDepth, from min_y() up: what the carvers go by. (More than height() where the noise of a
+    // VerticalAnchor.Context.height, from min_y() up: what the carvers go by. (More than height() where the noise of a
     // pack's settings begins under its dimension.)
     i32 gen_depth() const { return preset_->gen_depth; }
     // ChunkGenerator.getGenDepth: how high its settings say it is, whatever of that lies in the dimension.

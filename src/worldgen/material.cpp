@@ -121,9 +121,10 @@ struct Rule {
     // matters that it began above (a floor's): so many, and as many more as the surface is deep if one of them counts that.
     i32 ceiling = 0, floor = 0;
     bool ceiling_by_depth = false, floor_by_depth = false;
-    // Nothing but gradients of height and ore veins: what the depths are made by, in bulk (Depths). And nothing but those and
-    // noises: what can be asked of a block of the depths without the column over it. (Either way of blocks that are as good as
-    // the stone they are laid in, for whoever lays them there looks no further.)
+    // Nothing but gradients of height and ore veins - and at its end what the noise has laid there already, which is how the
+    // jar's end -: what the depths are made by, in bulk (Depths). And nothing but those and noises: what can be asked of a block
+    // of the depths without the column over it. (Either way of blocks that are as good as the stone they are laid in, for whoever
+    // lays them there looks no further.)
     bool plain = true, placed = true;
     // A noise it asks for at the block itself (one of them), by its place in Rules::noises; ~0u: none.
     u32 block_noise = ~0u;
@@ -149,7 +150,7 @@ struct Rules {
     // lies further into the stone than its floor and its ceiling count is left as it is. None: from over to.
     std::vector<i32> still_from, still_to;
 
-    explicit Rules(const wg::Preset& preset) {
+    explicit Rules(const wg::Preset& preset) : ground_(preset.default_block) {
         const u32 root = preset.material_root;
         levelled = asks_level(root);
         whole = add(root, -1, Known::kOpen);
@@ -166,6 +167,7 @@ struct Rules {
     }
 
   private:
+    const u16 ground_;  // what the noise lays where it is solid (fill_from_noise)
     enum class Known : u8 { kNo, kYes, kOpen };
     // What a block is known to lie further into the stone than: what the conditions of floors count, of ceilings, or of both.
     enum Inside : u8 { kAnywhere = 0, kFloors = 1, kCeilings = 2 };
@@ -273,7 +275,8 @@ struct Rules {
             const bool of_gradient = s.op == Step::Op::kBlock && &s != made.steps.data() && (&s)[-1].op == Step::Op::kIf;
             const bool vein = s.op == Step::Op::kOreVein && like_stone(wg::kOreVeins[s.what].ore) &&
                               like_stone(wg::kOreVeins[s.what].raw_ore) && like_stone(wg::kOreVeins[s.what].filler);
-            made.plain &= gradient || of_gradient || vein || s.op == Step::Op::kEnd;
+            const bool as_it_is = s.op == Step::Op::kBlock && &s == &made.steps.back() && s.what == ground_;
+            made.plain &= gradient || of_gradient || vein || as_it_is || s.op == Step::Op::kEnd;
             switch (s.op) {
                 case Step::Op::kIf:
                     made.placed &= s.condition == ConditionOp::kVerticalGradient || s.condition == ConditionOp::kNoiseThreshold;
