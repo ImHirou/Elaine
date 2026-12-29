@@ -4,6 +4,8 @@
 //
 // What no file of the jar's says: a list of nothing; a sound that is written out where a shot is heard; an uncertainty of nought;
 // a set without a sound at all, and one whose loudness is out of bounds.
+#include <algorithm>
+#include <iterator>
 #include <map>
 
 #include "item/dispense_behavior.hpp"
@@ -56,8 +58,9 @@ bs::Set folded(bs::Set set, const Once& made) {
         if (*sound == bs::kNoSound || *sound < proto::kFirstWrittenSound) continue;
         const proto::WrittenSound* const its = proto::written_sound(*sound);
         if (!its || its->fixed) continue;
-        if (const u32 known = reg::find(reg::registries[reg::sound_event::kRegistry], its->name); known != reg::kNone)
-            *sound = static_cast<u16>(known);
+        const auto& names = proto::gen::static_registry::kSoundEventNames;
+        const auto known = std::ranges::find(names, its->name);
+        if (known != std::end(names)) *sound = static_cast<u16>(known - std::begin(names));
     }
     return set;
 }
@@ -88,7 +91,7 @@ struct PackDispense : PackNumbers {
     static u32 number(u32 registry, std::string_view name) { return reg::find(reg::registries[registry], name); }
     static std::vector<gd::Behavior> does(std::string_view name) {
         const u32 at = number(reg::dispense_behavior::kRegistry, name);
-        if (at == reg::kNone) return ADD_FAILURE() << name, std::vector<gd::Behavior>{};
+        if (at == reg::kGone) return ADD_FAILURE() << name, std::vector<gd::Behavior>{};
         return in_order(std::span(&gd::kLists[at], 1), std::span(gd::kBehaviors.data(), gd::kBehaviors.size()));
     }
 };
@@ -165,19 +168,22 @@ TEST(DispenseRows, TheJarsSayWhatADispenserDid) {
 
 // Nobody's name for a type is another's: item::Dispense is the order of the registry.
 TEST(DispenseRows, TheTypesAreTheRegistrys) {
-    ASSERT_EQ(reg::dispense_behavior_type::kCount, item::kDispenseTypes);
+    ASSERT_EQ(std::size(gd::kTypeNames), item::kDispenseTypes);
     for (u32 i = 0; i < item::kDispenseTypes; ++i)
-        EXPECT_EQ(item::dispense_type_name(static_cast<Dispense>(i)), reg::dispense_behavior_type::kNames[i]);
+        EXPECT_EQ(item::dispense_type_name(static_cast<Dispense>(i)), gd::kTypeNames[i]);
 }
 
 // What is heard of a block: by its set; a block that has none is not heard (Properties.noSound).
 TEST(BlockSounds, AreThoseOfItsSet) {
-    const auto heard = [](u32 block) { return world::sounds_of(world::block_info(block).default_state); };
+    const auto heard = [](world::BlockState state) { return world::sounds_of(state); };
     EXPECT_EQ(heard(proto::gen::block::kStone).step, snd::kBlockStoneStep);
     EXPECT_EQ(heard(proto::gen::block::kStone).place, snd::kBlockStonePlace);
     EXPECT_EQ(heard(proto::gen::block::kStone).volume, 1.0f);
     EXPECT_EQ(heard(proto::gen::block::kFire).broken, snd::kBlockFireExtinguish);
-    EXPECT_EQ(heard(proto::gen::block::kAir).step, bs::kNoSound);
+    EXPECT_EQ(heard(proto::gen::block::kAir).step,
+              snd::kBlockStoneStep);  // (as whatever says nothing: BlockBehaviour.Properties)
+    for (const u32 silent : {proto::gen::block::kWater, proto::gen::block::kLava})
+        EXPECT_EQ(heard(static_cast<world::BlockState>(silent)).step, bs::kNoSound) << silent;
 }
 
 // ---------------------------------------------------------------------------- packs
@@ -266,7 +272,7 @@ TEST_F(PackDispense, APackSaysWhatABlockSoundsLike) {
     EXPECT_EQ(wrong.size(), 2u) << testing::PrintToString(wrong);
     EXPECT_TRUE(wrong.contains("block_sound_set/x:loud"));
     EXPECT_TRUE(wrong.contains("block_sound_set/x:none"));
-    const bs::Set& stone = world::sounds_of(world::block_info(proto::gen::block::kStone).default_state);
+    const bs::Set& stone = world::sounds_of(proto::gen::block::kStone);
     EXPECT_EQ(stone.step, snd::kEntityCowStep);
     ASSERT_GE(stone.place, proto::kFirstWrittenSound);
     ASSERT_NE(stone.place, bs::kNoSound);

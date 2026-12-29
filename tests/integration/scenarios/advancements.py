@@ -302,7 +302,7 @@ def advancements_are_told_in_the_tick_that_makes_them(srv: Server):
 @test()
 def advancements_push_nothing_out_of_what_is_said(srv: Server):
     """Who is between two dimensions while something is said hears it where it arrives, once (what_everyone_hears_is_heard_on_the_way) - and
-    does so when whoever said it has somebody granted everything behind it: a hundred and twenty-one lines of one loop (Game::said_log_).
+    does so when whoever said it has somebody granted everything behind it: a hundred and twenty-two lines of one loop (Game::said_log_).
     Bob keeps going to the nether and back, and Alice speaks a loop or some after he has left for home."""
     a, b = _advancements_start(srv)
     c = srv.client()

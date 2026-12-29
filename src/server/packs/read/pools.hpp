@@ -38,6 +38,7 @@ class Pools {
     u16 element(Record& in, const bool* rigid, u32 deep);
     bool same(const jg::Element& a, const jg::Element& b) const;  // whether they do the same, however each is written
     u16 feature_of(Record& in);
+    void constraint(Record& in, jg::Element& out);  // CornerConstraint.CODEC, of `corner_constraint`
     u16 row_named(std::string_view id) const;
     void alias(Record& in, std::vector<jg::Alias>& out, u32 deep);
 
@@ -49,6 +50,7 @@ class Pools {
     std::vector<jg::Pool> pools_;
     std::vector<jg::Element> elements_;
     std::vector<u16> children_, pool_elements_;
+    std::vector<jg::CornerCheck> checks_;
     std::vector<jg::Structure> structures_;
     std::vector<jg::Alias> aliases_, alias_groups_;
     std::vector<jg::AliasEntry> alias_entries_;

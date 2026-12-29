@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "base/clamp.hpp"
 #include "crypto/auth.hpp"
 #include "proto/identifier.hpp"
 #include "server/save/tag_values.hpp"
@@ -48,9 +49,8 @@ std::vector<u8> bar_word(const BarWord& head, std::string_view id, std::span<con
 bool CustomBar::has(const Uuid& who) const { return std::binary_search(players.begin(), players.end(), who, before); }
 
 float CustomBar::progress() const {
-    // Mth.clamp of floats: "value < min ? min : Math.min(value, max)" - which hands a NaN back (0 of 0: a file may say so).
-    const float part = static_cast<float>(value) / static_cast<float>(max);
-    return part < 0.0f ? 0.0f : part > 1.0f ? 1.0f : part;
+    // (Of 0 of 0 a NaN comes back, and of 0 of less than nought a -0.0 does not: a file may say so.)
+    return base::java_clamp(static_cast<float>(value) / static_cast<float>(max), 0.0f, 1.0f);
 }
 
 void sort_players(std::vector<Uuid>& players) {
