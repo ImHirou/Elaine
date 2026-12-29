@@ -38,7 +38,7 @@ Objective objective(std::string name, criterion::Id of = criterion::kDummy) {
     return o;
 }
 
-// ---- a client: what these packets make of a vanilla client's Scoreboard (ClientPacketListener.handleSetObjective, ...), read
+// ---- a client: what these packets make of a vanilla client's Scoreboard (ClientPacketListener.handleAddObjective, ...), read
 // field by field. What would make one throw, or what it would pass over without a word, is a failure.
 struct Client {
     struct Shown {

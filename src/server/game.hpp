@@ -125,7 +125,7 @@ namespace server {
 namespace record {
 struct Of;  // server/save/persist.hpp
 struct Unread;
-}
+}  // namespace record
 struct LootWork;                                          // server/items/loot_context.hpp
 namespace of_place = proto::gen::environment::attribute;  // Game::says
 namespace packs {
@@ -575,6 +575,7 @@ class Game {
         // It died: its client shows the death screen, and nothing it sends acts until it asks to
         // come back (ServerGamePacketListenerImpl.waitingForRespawn).
         bool dead = false;
+        bool put_out = false;  // it was told to go (kick), and leaves with this loop (let_go)
         // CombatTracker: the hits it took of late - what a death message is made of - and whether
         // something alive is hurting it (player_combat_enter / _end).
         struct CombatEntry {
@@ -582,12 +583,12 @@ class Game {
             entity::Handle cause, direct;  // DamageSource.getEntity / getDirectEntity, 0 for none
             float damage;
             float fall_distance;  // how far it had fallen when it was hit
-            u8 location;          // FallLocation, kFall*: where it was when it was hit (0: nowhere to speak of)
+            u8 location;          // FellFromLocation, kFall*: where it was when it was hit (0: nowhere to speak of)
         };
         std::vector<CombatEntry> combat;
         // Its body between its own ticks: the legs its packets made since the last one
         // (Entity.movementThisTick), the last of them (ServerPlayer.lastKnownClientMovement), and what
-        // it last climbed (LivingEntity.lastClimbablePos, as a FallLocation; 0 once it has landed).
+        // it last climbed (LivingEntity.lastClimbablePos, as a FellFromLocation; 0 once it has landed).
         phys::Movement legs[phys::kPlayerLegs];
         u8 leg_count = 0;
         u8 heard = 0;  // how often the others have heard it since then: steps, strokes, splashes (Game::may_be_heard)
@@ -715,10 +716,10 @@ class Game {
         };
         std::vector<Transient> transients;
         u64 age = 0;  // the entity ticks it has had (Entity.tickCount)
-        // Entity.moveDist and nextStep, wasTouchingWater, lastCrystalSoundPlayTick and crystalSoundIntensity: it goes on
+        // Entity.moveDist and nextStep, whether it is in water, lastCrystalSoundPlayTick and crystalSoundIntensity: it goes on
         // walking where it left off.
         float move_dist = 0, next_step = 1;
-        bool in_water = false, came_down = false;  // (Entity.wasTouchingWater, verticalCollisionBelow)
+        bool in_water = false, came_down = false;  // (Entity.isInWater, verticalCollisionBelow)
         i32 chimed = 0;
         float chime = 0;
         // LivingEntity.activeLocationDependentEnchantments and lastPos (Mover::quick, boots_at).
@@ -1111,7 +1112,7 @@ class Game {
     void write_entity(u32 slot, base::ByteBuf& out);
     bool read_entity(proto::Reader& r, const record::Of& of, const Placed* at, u32& slot, i64 ahead = 0);
     record::Unread* unread_ = nullptr;  // where read_entity says what it could not read, of a chunk's
-    bool twin_read_ = false;  // ...the last that was read is in this world already: passed over
+    bool twin_read_ = false;            // ...the last that was read is in this world already: passed over
     void read_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_made_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_entities(world::Chunk& c, std::span<const u8> bytes);
@@ -1144,7 +1145,11 @@ class Game {
     void kick_idle();
     u64 flush();                              // returns the bytes handed to the reactors
     void kick(u32 pi, std::string_view key);  // ...of the client's language file
+    // It is told to go, and what it sends is nobody's from here on; but it is in the world, for whoever counts or names the
+    // players, until this loop comes to its connection (let_go).
     void kick(u32 pi, const text::Text& reason);
+    void tell_to_go(u32 pi, const text::Text& reason);
+    void let_go();
     void remove_player(u32 pi);
     void post(u32 ri, const net::OutMsg& m);
     void init_titles();
@@ -2939,7 +2944,7 @@ class Game {
     bool cart_breaks_of(u32 row, const entity::DamageSource& source);  // shouldSourceDestroy
     bool cart_destroyed(u32 row, const entity::DamageSource& source);  // destroy, of who has its own (TNT); true: that was all
     Used use_minecart_on(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);  // MinecartItem.useOn
-    // MinecartDispenseItemBehavior; false: dropped
+    // PlaceMinecartDispenseBehavior; false: dropped
     Dispensed dispense_minecart(proto::BlockPos pos, u32 facing, const ItemStack& stack);
     static void read_cart_tag(u32 type, nbt::Tag tag, EntityTag& out);
     void take_cart_tag(u32 slot, CartTag&& tag);
@@ -6797,8 +6802,8 @@ class Game {
         live_features_;  // what a tree grows with, once one has (server/blocks/trees.cpp)
     world::ChunkGenerator& generator_;
     // FlatLevelSource's and DebugLevelSource's getMinY and getGenDepth are 0 and 384, whatever the dimension is; what is counted
-    // from the bottom or the top of such a world goes by these (WorldGenerationContext: "Math.max(level.getMinY(),
-    // generator.getMinY())", "Math.min(level.getHeight(), generator.getGenDepth())").
+    // from the bottom or the top of such a world goes by these (VerticalAnchor.Context.from: "Math.max(heightAccessor.getMinY(),
+    // generator.getMinY())", "Math.min(heightAccessor.getHeight(), generator.getGenDepth())").
     bool of_no_noise() const { return generator_.is_flat() || dim_.generator == DimensionRow::kDebug; }
     i32 plain_min_y() const { return std::max(world_.min_y(), 0); }
     i32 plain_depth() const { return std::min(static_cast<i32>(world_.sections()) * 16, 384); }
@@ -6838,6 +6843,7 @@ class Game {
     base::ByteBuf text_scratch_;                          // one text component, encoded, on its way into a packet
     base::ByteBuf chat_name_, chat_target_, chat_shown_;  // a chat message being encoded...
     chat::Relay chat_relay_;                              // ...and told
+    std::vector<entity::Handle> put_out_;                 // who was told to go in this loop (let_go)
     std::vector<entity::Handle> unheard_from_;            // whose clients say nothing of what they are sent (kick_unheard)
     std::vector<u8> touched_;                             // per reactor: needs a wake after flush
     std::vector<u32> viewers_, border_;

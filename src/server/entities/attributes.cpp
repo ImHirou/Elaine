@@ -11,8 +11,8 @@
 //     entity's own tick (refreshDirtyAttributes), not where the attribute changed: a mob whose
 //     health is more than it may have now loses the rest when it next ticks.
 //
-// And the writers vanilla has by itself, read from the 26.3 jar: every living entity asks for
-// its movement_speed in its first tick (LivingEntity.aiStep: removeFrost), which makes the
+// And the writers vanilla has by itself, read from the jar: every living entity asks for
+// its movement_speed in its first tick (LivingEntity.aiStep: updateFrozenEffectMovementSpeedPenalty), which makes the
 // instance; ServerPlayer.updatePlayerAttributes keeps the reach of a creative player and what a
 // crouching one transmits; LivingEntity.setSprinting; Mob.finalizeSpawn.
 //

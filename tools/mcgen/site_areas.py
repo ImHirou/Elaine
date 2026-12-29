@@ -151,7 +151,7 @@ ITEM_CLASSES = {
 }
 
 # Components an item has of its own (reports/item_components) that only a client reads, or that another thing runs:
-# a block's menu (fuel, compost, brewing, trims, enchanting, repairing), a mob (villager food, what a mob sees), or
+# a block's menu (fuel, compost, brewing, trims, enchanting, repairing), a dispenser (dispense_behavior), a mob (villager food, what a mob sees), or
 # the class, which ITEM_CLASSES speaks for (a bundle's contents, an egg's mob, a map's marks...).
 QUIET_COMPONENTS = {
     "attack_animation", "attribute_modifiers", "break_sound", "enchantments", "interact_animation", "item_model",
@@ -160,7 +160,7 @@ QUIET_COMPONENTS = {
     "provides_trim_material", "villager_food", "mob_visibility", "potion_contents", "potion_duration_scale", "dye",
     "bundle_contents", "container", "map_decorations", "chicken/variant", "entity_data", "bucket_entity_data",
     "charged_projectiles", "debug_stick_state", "fireworks", "instrument", "recipes", "writable_book_content",
-    "cushion/color", "banner_patterns",
+    "cushion/color", "banner_patterns", "dispense_behavior",
 }
 # ...and the components that are the item's to run: what each leaves it at. (equippable and block_transformer are
 # decided in item_state; what is made for a block, by MADE_FOR.)
@@ -292,6 +292,8 @@ AREAS: list = [
          ("What villagers and the wandering trader sell", "done", ""),
          ("Trial spawners", "done", ""),
          ("What an axe, a hoe and a shovel make of a block", "done", ""),
+         ("What a dispenser does with an item", "done", ""),
+         ("How blocks sound", "done", ""),
          ("What mobs' equipment is enchanted with", "done", ""),
          ("Animals of other looks and voices", "done", ""),
          ("What sulfur cubes make of a block", "done", ""),
@@ -333,7 +335,7 @@ def areas(version: str, vanilla, game: dict) -> dict:
 # Names are broad: what belongs to an area that is listed (item frames to Items, block entities to Blocks) has no entry
 # of its own.
 DONE_AREAS = [
-    "Protocol 26.3", "Chunks & light", "World saving & Anvil import", "Terrain generation", "Nether", "The End", "Blocks",
+    "Protocol 26.4", "Chunks & light", "World saving & Anvil import", "Terrain generation", "Nether", "The End", "Blocks",
     "Redstone", "Physics", "Items", "Recipes", "Enchanting", "Mobs", "Villagers & trading", "Vehicles", "Combat",
     "Health & hunger", "Experience", "Effects & attributes", "Game modes", "Day, night & weather", "Chat",
     "Advancements & statistics", "Scoreboards & teams", "Whitelist & bans", "World border", "Movement checks", "Secure chat",
@@ -353,6 +355,9 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-29", "Protocol 26.4", "The server is of Minecraft 26.4 now, and a world that it saved on 26.3 is opened as it is.", ""),
+    ("2026-12-29", "Terrain generation", "Ice caves are there, with icicles, ice crystals and brittle ice, and in them frostbites, which throw balls of ice "
+     "and freeze whom they hit.", ""),
     ("2026-12-28", "World saving & Anvil import", "A vanilla world that was made with more dimensions than three keeps them all, and its redstone clocks, its weather and its "
      "scheduled ticks go on where they stopped.", ""),
     ("2026-12-28", "Data packs", "Data packs bring dimensions of their own, and say the overworld, the nether and the end anew - of terrain, of flat layers with villages on "
@@ -540,7 +545,7 @@ RECENT = [
      "shot it, and a mob that was hurt remembers by whom. A mob's arrow breaks no pot.", ""),
     ("2026-12-22", "Items", "What /give drops at your feet nobody else can pick up, what has the curse of vanishing is gone when "
      "its player dies, and a chorus fruit no longer takes you onto the nether's roof.", ""),
-    ("2026-12-22", "Protocol 26.3", "One client can no longer slow the server down for everybody: how much it may send, make and be "
+    ("2026-12-22", "Protocol 26.4", "One client can no longer slow the server down for everybody: how much it may send, make and be "
      "shown has an end that no honest player comes to - and who says it is further than it can have got is put back, as on a "
      "vanilla server.", ""),
     ("2026-12-22", "Mobs", "Goats, on snowy slopes and peaks, ram whoever stands about - a shield halves the throw -, break a "

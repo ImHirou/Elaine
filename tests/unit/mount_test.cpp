@@ -221,7 +221,7 @@ TEST(Mounts, WaterBearsACamelWithSomebodyOnIt) {
     phys::Motion a{{0.5, Pool::kTop - 0.9, 0.5}, {0, 0, 0}}, r = a;
     phys::Body ab, rb;
     pool.tick(alone, a, ab), pool.tick(ridden, r, rb);
-    ASSERT_GT(rb.water_height, 0.4);  // (isInFluidDeeperThan(getFluidJumpThreshold(), ...))
+    ASSERT_GT(rb.water_height, 0.4);  // (isFluidDeepEnoughToSwim)
     EXPECT_EQ(r.pos[1], a.pos[1]);
     EXPECT_EQ(r.vel[1], a.vel[1] + 0.03999999910593033);
     for (u32 i = 0; i < 40; ++i) pool.tick(alone, a, ab), pool.tick(ridden, r, rb);

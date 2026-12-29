@@ -659,7 +659,7 @@ TEST(Components, CustomDataIsACompound) {
 }
 
 TEST(ItemStack, ASpawnEggNamesWhatItMakes) {
-    // SpawnEggItem.getType reads the ENTITY_DATA of the stack, its item's by default; byId is the
+    // TypedEntityData.getType reads the ENTITY_DATA of the stack, its item's by default; byId is the
     // other way round. Every egg names a type /summon may make, and that type's egg is the egg. (Since 26.4 a boat and a minecart
     // name theirs as well: "new Item.Properties().spawns(type)".)
     namespace et = proto::gen::entity_type;

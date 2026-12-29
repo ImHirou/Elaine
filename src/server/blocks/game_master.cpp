@@ -185,10 +185,10 @@ bool Game::read_game_master(u32 kind, nbt::Tag in, BlockState state, nbt::Tag ol
         d.put_string("status", kTestStatuses[status]);
         if (const nbt::Tag error = data.get("error_message")) {
             base::ByteBuf text;
-            const text::Result r = text::transcode(error, text);
-            if (r == text::Result::kUnsupported) unsupported = true;
-            if (r != text::Result::kOk) return false;
-            d.put_raw("error_message", static_cast<nbt::Type>(text.data[0]), {text.data + 1, text.len - 1});
+            const text::Result r = text::transcode(error, text, true);
+            if (r == text::Result::kUnsupported) return unsupported = true, false;
+            if (r == text::Result::kOk)
+                d.put_raw("error_message", static_cast<nbt::Type>(text.data[0]), {text.data + 1, text.len - 1});
         }
         d.end_compound();
         return true;
@@ -203,26 +203,27 @@ bool Game::read_game_master(u32 kind, nbt::Tag in, BlockState state, nbt::Tag ol
         write_game_master_defaults(kind, 0, state, w);
     }
     if (unsupported) return false;
-    // ErrorMarker.LIST_CODEC: each a pos and a text; one that does not decode and there are none.
+    // ErrorMarker.LIST_CODEC: each a pos and a text; one that does not decode is not there (item/codec.hpp: a kept tag).
     const nbt::Tag errors = in.get("errors");
-    if (!errors.collection() || errors.size() == 0) return true;
-    base::ByteBuf list;
-    nbt::Writer l(list);
-    l.root(nbt::kList);
-    l.begin_list(nbt::kCompound, errors.size());
+    if (!errors.collection()) return true;
+    base::ByteBuf markers;
+    nbt::Writer l(markers);
+    u32 n = 0;
     for (const nbt::Tag e : errors.elements()) {
         i32 pos[3];
         base::ByteBuf text;
-        if (e.type != nbt::kCompound || !three_ints(e.get("pos"), pos)) return true;
-        const text::Result r = text::transcode(e.get("text"), text);
+        if (e.type != nbt::kCompound || !three_ints(e.get("pos"), pos)) continue;
+        const text::Result r = text::transcode(e.get("text"), text, true);
         if (r == text::Result::kUnsupported) return false;
-        if (r != text::Result::kOk) return true;
-        l.begin_compound();
+        if (r != text::Result::kOk) continue;
         l.put_int_array("pos", pos);
         l.put_raw("text", static_cast<nbt::Type>(text.data[0]), {text.data + 1, text.len - 1});
         l.end_compound();
+        ++n;
     }
-    w.put_raw("errors", nbt::kList, {list.data + 1, list.len - 1});
+    if (n == 0) return true;
+    w.begin_list("errors", nbt::kCompound, n);
+    w.put_raw({markers.data, markers.len});
     return true;
 }
 

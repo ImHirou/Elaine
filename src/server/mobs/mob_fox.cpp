@@ -434,7 +434,7 @@ struct ClassCode<Fox> {
     // ------------------------------------------------------------------------ FoxFloatGoal, FaceplantGoal, FoxPanicGoal,
     // FoxBreedGoal
 
-    // "isInFluidDeeperThan(0.25, fluid) || isInLava()"
+    // "getFluidHeight(fluid) > 0.25 || isInLava()"
     static bool float_can_use(T& t, const Row&, void*) { return t.g.movers_[t.slot].body.water_height > 0.25 || t.self.in_lava; }
     static void clears_start(T& t, const Row&, void*) { clear_states(t.g, t.row); }
 

@@ -386,7 +386,7 @@ std::string file_time(i64 seconds) {
 // (Ours begins with a date and ends with a version: it is none of the names that Windows keeps to itself, and none that ends in a
 // count - the two other things findAvailableName looks at.)
 std::string fit_name(std::string name, std::string_view ending) {
-    for (char& c : name)  // SharedConstants.ILLEGAL_FILE_CHARACTERS, then [./"]
+    for (char& c : name)  // FileUtil.ILLEGAL_FILE_CHARACTERS, then [./"]
         if (std::string_view("/\n\r\t\0\f`?*\\<>|\":.", 16).find(c) != std::string_view::npos) c = '_';
     usize most = 255 - kNumber - ending.size();  // MAX_FILE_NAME (of bytes here: that is what a system counts)
     if (name.size() <= most) return name;

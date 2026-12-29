@@ -638,7 +638,7 @@ void Game::tick_players() {
                     add_effect(pi, {200, static_cast<u8>(gen::effect::kWaterBreathing), 0, entity::Effect::kShowIcon});
                     break;
                 }
-        // LivingEntity.aiStep, of a player's first tick: removeFrost asks for its speed, and from
+        // LivingEntity.aiStep, of a player's first tick: updateFrozenEffectMovementSpeedPenalty asks for its speed, and from
         // then on that attribute is one it has (and is told of).
         if (UNLIKELY(dirty_[pi] & kAttrFresh)) {
             dirty_[pi] &= static_cast<u8>(~kAttrFresh);
@@ -700,7 +700,6 @@ void Game::tick_players() {
     for (u32 pi = 0; pi < n; ++pi) {
         // Player.aiStep ends with handleShoulderEntities.
         if (UNLIKELY(players_[pi].shouldered) && !(ents_.flags[pi] & entity::flag::kGone)) tick_shoulders(pi);
-        if (UNLIKELY(players_[pi].camera != Player::kNoCamera)) tick_camera(pi);
         update_swimming(pi);
         const u8 pose_before = ents_.pose[pi];
         update_pose(pi);

@@ -363,7 +363,7 @@ bool parse_hex(std::string_view s, i32& out, std::string& why) {
 // TimeArgument.UNITS: how many ticks a unit is; 0 for what is none.
 i32 time_unit(std::string_view unit) { return unit == "d" ? 24000 : unit == "s" ? 20 : unit == "t" || unit.empty() ? 1 : 0; }
 
-// SharedSuggestionProvider.matchesSubStr: `input` begins with `pattern`, or a part of it after a
+// SuggestionContext.matchesSubStr: `input` begins with `pattern`, or a part of it after a
 // '.', '_' or '/' does.
 bool matches_sub_str(std::string_view pattern, std::string_view input) {
     for (usize at = 0;;) {
@@ -603,7 +603,7 @@ u32 Registry::find(std::string_view path) const {
         path = space == std::string_view::npos ? std::string_view() : path.substr(space + 1);
         if (word.empty()) continue;
         if (word.size() > 2 && word[0] == '@') word.remove_prefix(2);  // "@3word": whose it is does not matter here
-        if (word.starts_with('<') && word.ends_with('>')) {  // "<name:type>": the argument of that name
+        if (word.starts_with('<') && word.ends_with('>')) {            // "<name:type>": the argument of that name
             word = word.substr(1, word.size() - 2);
             word = word.substr(0, word.find(':'));
         }
@@ -1713,7 +1713,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             if (suggests_resource(typed, id)) offer(start, id);
         });
     };
-    const auto entries_of = [&](u32 registry) {  // SharedSuggestionProvider.suggestRegistryElements: those that can be had
+    const auto entries_of = [&](u32 registry) {  // SuggestionContext.suggestRegistryElements: those that can be had
         const proto::reg::Registry& all = proto::reg::registries[registry];
         proto::reg::each(all, [&](u32 number) {
             if (suggests_resource(typed, all.names[number])) offer(start, all.names[number]);
@@ -1731,7 +1731,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             if (ask) ask(ctx, {n.type, context, typed, std::string_view(n.offers[0]).substr(ids ? 2 : 1)}, asked);
             for (const std::string& text : asked)
                 if (ids ? suggests_resource(typed, text) : matches_sub_str(typed, lower(text))) offer(start, text);
-        } else if (!n.offers.empty()) {  // SharedSuggestionProvider.suggest(String[]), in place of the type's own
+        } else if (!n.offers.empty()) {  // SuggestionContext.suggest(String[]), in place of the type's own
             for (const std::string& word : n.offers)
                 if (matches_sub_str(typed, lower(word))) offer(start, word);
         } else if (n.type == Type::kBool) {  // BoolArgumentType.listSuggestions
@@ -1750,7 +1750,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                    n.type == Type::kAdvancement || n.type == Type::kFunction || n.type == Type::kStorage ||
                    n.type == Type::kStopwatch || n.type == Type::kFeature || n.type == Type::kStructureKey ||
                    n.type == Type::kTemplatePool || n.type == Type::kTemplate || n.type == Type::kTests ||
-                   n.type == Type::kCriterion) {  // SharedSuggestionProvider.suggestResource (of a criterion suggest)
+                   n.type == Type::kCriterion) {  // SuggestionContext.suggestResource (of a criterion suggest)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
             for (const std::string& id : asked) offer(start, id);
@@ -1787,7 +1787,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kEnchantment) {
             entries_of(proto::reg::enchantment::kRegistry);
         } else if (n.type == Type::kObjective || n.type == Type::kTriggerObjective || n.type == Type::kTeam) {
-            // ...suggest(Collection<String>): getObjectiveNames, getAllTeams (of the teams a client knows by itself, and does not
+            // ...suggest(Collection<String>): getObjectiveNames, allTeams (of the teams a client knows by itself, and does not
             // ask)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);

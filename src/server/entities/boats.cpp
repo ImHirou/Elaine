@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Boats and rafts, with a chest or without (AbstractBoat, Boat, Raft, AbstractChestBoat, ChestBoat, ChestRaft, BoatItem,
-// BoatDispenseItemBehavior, LilyPadBlock.entityInside, 26.3): how one is put down, its tick, who gets in, the column of bubbles
+// PlaceBoatDispenseBehavior, LilyPadBlock.entityInside): how one is put down, its tick, who gets in, the column of bubbles
 // under it, its paddles. How it floats, slides and falls is phys/boat.hpp's; who sits where, gets on and off, and the word of the
 // client that rows it are server/riding.cpp's; what every hull has in common - hit, broken, what is behind its screen -
 // server/entities/vehicles.cpp's. docs/conventions/riding.md, "A boat".

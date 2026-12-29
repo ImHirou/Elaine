@@ -2632,8 +2632,8 @@ def what_does_not_decode_disconnects(srv: Server):
     assert told(lambda c: c.send("cookie_response", mc.mc_str("minecraft:crumb") + b"\x00")) == tr(
         "multiplayer.disconnect.unexpected_query_response")
     assert told(lambda c: c.send("keep_alive", bytes(8))) == tr("disconnect.timeout")   # ServerCommonPacketListenerImpl
-    # What decodes, and its handler throws at (PacketListener.onPacketError: since 26.4 its sender is put out, and told so): a number key
-    # pressed beside the slots, what is done to a block with a number below nought, what a client is said a second time.
+    # What decodes, and its handler throws at (PacketProcessor's onPacketError: since 26.4 its sender is put out): a number
+    # key pressed beside the slots, what is done to a block with a number below nought, what a client is said a second time.
     below = varint(-1 & 0xFFFFFFFF)
     for name, body in [
         ("container_click", varint(0) + varint(0) + struct.pack(">hb", -999, 0) + varint(SWAP) + varint(0) + b"\x00"),
@@ -7926,7 +7926,7 @@ def attributes_come_with_a_tag(srv: Server):
 
     assert tag_numbers(data("@e[tag=plain,limit=1]", "Pos[1]")) == [fallen(0.08)]
     assert tag_numbers(data("@e[tag=light,limit=1]", "Pos[1]")) == [fallen(0.02)]
-    # ...and its first tick asked for its speed (LivingEntity.aiStep: removeFrost).
+    # ...and its first tick asked for its speed (LivingEntity.aiStep: updateFrozenEffectMovementSpeedPenalty).
     assert data("@e[tag=plain,limit=1]", "attributes") == '[{id: "minecraft:movement_speed", base: 0.25d}]'
     assert data("@e[tag=light,limit=1]", "attributes") == ('[{id: "minecraft:gravity", base: 0.02d}, '
                                                            '{id: "minecraft:movement_speed", base: 0.25d}]')
@@ -12218,6 +12218,11 @@ def spectate_command(srv: Server):
     assert command_told(a, "spectate Alice Bob")[1] == [tr("commands.spectate.success.started", player_name("Alice"))]
     assert camera(told_by(b, CAMERA)) == [("at", (10.5, -60.0, 8.5)), ("camera", ida)]
     assert b.said(mark) == []
+    # He sneaks, and has his own eyes again: that is his tick's (ServerPlayer.tick), and what the tick did to him is told behind it.
+    b.order = []
+    b.send("player_input", bytes([INPUT_SHIFT]))
+    assert camera(told_by(b, CAMERA)) == [("at", (10.5, -60.0, 8.5)), ("camera", b.entity_id)]
+    assert b.order.index("set_camera") < b.order.index("set_entity_data"), b.order
     srv.console("spectate")
     srv.wait_log("A player is required to run this command here")
 
@@ -41476,7 +41481,7 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     at = lambda *pos: {"Pos": [mc.Double(v) for v in pos]}       # noqa: E731
     for i, tag in enumerate((at(NONE, y, z), at(x, NONE, z), at(x, y, NONE))):
         assert hatch("kPig", tag, 11200 + i) == ([], False, 0), tag
-    # Beyond the world's edge it is at it ("Mth.clamp(pos.y, -2.0E7, 2.0E7)"). (Beside the world nobody would be shown it.)
+    # Beyond the world's edge it is at it ("Math.clamp(pos.y, -2.0E7, 2.0E7)"). (Beside the world nobody would be shown it.)
     (far,), swung, heard = hatch("kPig", at(x, FAR, z), 11210)
     assert (far.spawned[0], swung, heard) == ((x, 2.0e7, z), True, 0), (far.spawned, swung, heard)      # (heard by nobody, up there)
     # "setYRot": "if (!Float.isFinite(yRot)) { ..; return; }", and setXRot so of its own: a way that is no number, or too large to
@@ -44831,7 +44836,7 @@ def a_dispenser_puts_on_what_is_worn(srv: Server):
     pig = stand("kPig", "pig", "NoAI:1b,Age:-24000")
     assert fire("saddle") == 1 and pig.equipment == {}
     # ...so does a strider, and a camel (AbstractHorse.canDispenserEquipIntoSlot: "isTamed()", which each is), and a camel husk,
-    # each heard by a sound of its own (getEquipSound, getSaddleSound) - and a young one does not, nor is a grown one given a helmet.
+    # each heard by a sound of its own (getEquipSound, getSaddleEquipSound) - a young one does not, nor is a helmet put on any.
     strider = stand("kStrider", "strider", "NoAI:1b,Age:-24000")
     assert fire("saddle") == 1 and strider.equipment == {}
     for kind, name, sound in (("kStrider", "strider", "kEntityStriderSaddle"), ("kCamel", "camel", "kEntityCamelSaddle"),

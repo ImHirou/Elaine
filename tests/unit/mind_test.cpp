@@ -244,7 +244,7 @@ TEST(Mind, TheBodyOfWhatCarriesAMobStaysAsItWalked) {
     EXPECT_EQ(m.body_yaw, 30.0f) << "(and on its own again it does)";
 }
 
-// LookControl.clampHeadRotationToBody: "if (!mob.getNavigation().isDone())" - which of a mob that steers is what it steers has.
+// StandardLookControl.clampHeadRotationToBody: "if (!mob.getNavigation().isDone())" - of who steers, what it steers has it.
 TEST(Mind, TheHeadIsHeldToTheBodyWhileWhatItSteersIsOnItsWay) {
     ai::Self self{};
     self.x = 0.5, self.z = 0.5, self.eye_height = 1.0f, self.head_yaw = 170.0f;

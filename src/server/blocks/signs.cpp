@@ -100,14 +100,27 @@ nbt::Tag root_of(const std::vector<u8>& tag, nbt::Doc& doc) {
 
 }  // namespace
 
-// SignBlockEntity.resolveLine, of each of them: a line of which that goes wrong stays as it is.
+// SignText.Mutable's constructor takes `messages` for its filtered lines as well, so the two lists are one from there on, and one
+// that is equal is not kept (filteredMessagesForSerialization).
+void drop_filtered_lines(base::ByteBuf& text) {
+    if (text.len == 0) return;
+    Side side = read_side({text.data, text.len});
+    if (LIKELY(!side.has_filtered)) return;
+    side.has_filtered = false;
+    std::vector<u8> out;
+    write_side(side, out);
+    text.clear();
+    text.append(out.data(), out.size());
+}
+
+// SignBlockEntity.resolveLine, of each of them: a line of which that goes wrong stays as it is. (Of the filtered lines there are
+// none: drop_filtered_lines, which whatever is loaded has behind it.)
 void Game::Scores::resolve_sign(Game& g, base::ByteBuf& text, BlockPos pos) {
     if (LIKELY(!text::holds_score({text.data, text.len}))) return;
     Side side = read_side({text.data, text.len});
     const cmd::Source as = source_at(g, pos, "Sign");
     DataBudget budget;
     for (std::vector<u8>& line : side.line) resolve(g, line, as, kNone, nullptr, nullptr, &budget);
-    for (std::vector<u8>& line : side.filtered) resolve(g, line, as, kNone, nullptr, nullptr, &budget);
     std::vector<u8> out;
     write_side(side, out);
     text.clear();

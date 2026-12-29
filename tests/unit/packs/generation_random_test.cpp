@@ -105,7 +105,8 @@ class Maker {
                 return record("interval_select", {{"input", inner()},
                                                   {"thresholds", "[" + number(-1, 0) + "," + number(0, 1) + "]"},
                                                   {"functions", "[" + inner() + "," + inner() + "," + inner() + "]"}});
-            // (A cache answers by what was asked before it, and a world with one in its density goes the plain way: seldom, then.)
+            // (A cache answers by what was asked before it, and a world with one in its density goes the plain way: seldom,
+            // then.)
             case 15: return record(once_in(4) ? "cache" : "blend_density", {{"input", inner()}});
             case 16:
                 if (once_in(3)) {

@@ -26,7 +26,7 @@ using text::Text;
 struct Game::Locating {
     Game* game;
     cmd::Source source;  // as it was when it asked
-    std::string name;    // ResourceOrTagKeyArgument.Result.asPrintable: "minecraft:igloo", "#minecraft:village"
+    std::string name;    // ResourceOrTagArgument.Result.asPrintable: "minecraft:igloo", "#minecraft:village"
     bool tag;
     worldgen::Search search;
     std::unique_ptr<worldgen::BiomeSearch> biomes;  // it is a biome that is looked for: this, and not `search`
@@ -119,7 +119,7 @@ i32 Game::locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const
     const i32 from[3] = {std::clamp(proto::floor_int(in.source.x), -kFarthest, kFarthest), proto::floor_int(in.source.y),
                          std::clamp(proto::floor_int(in.source.z), -kFarthest, kFarthest)};
     if (!noise_generator_) {
-        // FixedBiomeSource.findClosestBiome3d: a flat world has one biome, and that is right here - "Mth.clamp(origin.getY(),
+        // FixedBiomeSource.findClosestBiome3d: a flat world has one biome, and that is right here - "Math.clamp(origin.getY(),
         // level.getMinY() + 1, level.getMaxY() + 1)".
         const u16 biome = own_biome();
         if (!base::BitView(wanted.data(), static_cast<u32>(wanted.size())).has(biome))

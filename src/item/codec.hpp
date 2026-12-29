@@ -47,17 +47,22 @@ bool has_codec(u32 type);
 bool transient(u32 type);
 // A component that has no StreamCodec and so travels as the tag its Codec writes (lock,
 // recipes, map_decorations...): `tag` read by that Codec, and appended - its type, its payload -
-// as that Codec and vanilla's tag writer put it out again. That is its wire form here too.
-Verdict tag_component(u32 type, nbt::Tag tag, base::ByteBuf& out);
+// as that Codec and vanilla's tag writer put it out again. That is its wire form here too. (`partial`: below.)
+Verdict tag_component(u32 type, nbt::Tag tag, base::ByteBuf& out, bool partial = false);
 
 // The value of component `type` out of the tag its Codec reads, appended in the wire form.
 // kMalformed: the Codec answers with an error.
 //
 // `partial`, here and below: for a tag that the world has kept, of which vanilla goes on with what could be read (DataResult's
-// partial value: TagValueInput.read, "error.partialValue()"). **What is gone takes nothing else with it, at any depth**: a sword
+// partial value: TagValueInput.read, "error.partialValue()"). **What is wrong takes nothing else with it, at any depth**: a sword
 // in a shulker box loses the enchantment of a pack that is not there, and the box is as full as it was. What somebody types, or a
-// data pack says, is wrong as a whole. (Of what vanilla could leave out these do: an entry of enchantments, a layer of a banner,
-// a pattern of a set, a stack in a stack and a component of that. Any other list with a mistake in it is none.)
+// data pack says, is wrong as a whole. What is left is DataFixerUpper's to say:
+//   a list      the elements that could be read (ListCodec), of too many the first. Fewer than there have to be is none.
+//   a map       the entries that could be (BaseMapCodec, DispatchedMapCodec)
+//   a record    its fields. One it may do without is as if it was not there (OptionalFieldCodec); one it needs, and the record is
+//               none.
+//   a number    out of its range, a string that is too long, a name of nothing: none
+// A field that vanilla reads "lenient" is none for any mistake in it, however deep it lies, here and in what is typed.
 Verdict value_from_nbt(u32 type, nbt::Tag value, base::ByteBuf& out, bool partial = false);
 // The value of suspicious_stew_effects as an entity's tag is read (TagValueInput.read: of an error "error.partialValue()", which
 // ListCodec makes of the entries that are good): a bad one is left out, and only what is no list is none (false).
@@ -138,6 +143,6 @@ std::string computed_name_key(const ItemStack& stack, std::string* arg = nullptr
 std::string book_title(const ItemStack& stack);
 
 // text::ItemComponents: the components of a stack in a hover event, read and written again.
-text::Result hover_components(nbt::Tag components, base::ByteBuf& out);
+text::Result hover_components(nbt::Tag components, base::ByteBuf& out, bool partial);
 
 }  // namespace item

@@ -110,7 +110,7 @@ struct Game::Enchants {
                    ? item::projectile_spread(weapon, angle)
                    : finite(java_most(0.0f, of_entity(g, combat::kDoesProjectileSpread, weapon, shooter, angle)));
     }
-    // ThrownTrident.getLoyaltyFromItem: "(byte) Mth.clamp(getTridentReturnToOwnerAcceleration(level, item, this), 0, 127)"
+    // ThrownTrident.getLoyaltyFromItem: "(byte) Math.clamp(getTridentReturnToOwnerAcceleration(level, item, this), 0, 127)"
     static i32 loyalty(Game& g, const ItemStack& stack, u32 trident) {
         return LIKELY(!g.beside(combat::kDoesTridentReturnAcceleration))
                    ? item::trident_loyalty(stack)
@@ -203,7 +203,7 @@ struct Game::Enchants {
         // Of a sulfur cube, what its block does: an archetype, and one of its effects
         // (SulfurCube.activeLocationDependentEffects).
         std::vector<std::pair<u16, u16>> of_the_block;
-        usize last = 0;                                 // which of `all` was asked for last
+        usize last = 0;  // which of `all` was asked for last
         bool is(const Working& at, u16 effect);
         void set(const Working& at, u16 effect, bool on);
 

@@ -75,7 +75,7 @@ inline i32 generator_min_y(const StartContext& ctx) {
     return ctx.ground ? 0 : ctx.world.min_y() - ctx.world.preset().noise_under;
 }
 
-// WorldGenerationContext(generator, level): from where to where a structure draws a height.
+// VerticalAnchor.Context.from(generator, level): from where to where a structure draws a height.
 inline const settings::Preset& counted_from(const StartContext& ctx) {
     return UNLIKELY(ctx.ground && ctx.ground->counted) ? *ctx.ground->counted : ctx.world.preset();
 }

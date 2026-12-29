@@ -440,8 +440,8 @@ def trades_a_transformer_may_ask_too_much():
 @test()
 def trades_heights_are_the_generators():
     """A height that a predicate counts from the top or the bottom is counted from what the dimension's generator fills
-    (WorldGenerationContext.of), and whether a place is in the world by the dimension: the nether is 256 high and its top at 127, a flat world
-    begins at -64 and its bottom is at 0."""
+    (VerticalAnchor.Context); whether a place is in the world by the dimension: the nether is 256 high and its top at 127, a flat
+    world begins at -64 and its bottom is at 0."""
     ends = {"gold_block": {"below_top": 0}, "iron_block": {"above_bottom": 0}, "clay": {"relative_to_sea_level": 0}}
     rules = [{"if_true": {"type": "height_range", "min_inclusive": end, "max_inclusive": end}, "then": {"id": block}} for block, end in ends.items()]
     with _PacksWorld() as w:

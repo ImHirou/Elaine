@@ -220,10 +220,9 @@ TEST_F(PackVoices, ANameHasAnEnd) {
 
 // What has a voice whose file is wrong sounds like any other of its kind.
 TEST_F(PackVoices, OneThatIsWrongSoundsLikeTheClassicOne) {
-    put("a",
-        {"x/wolf_sound_variant/none.json={\"adult_sounds\":" + wolf_set("\"x:none\"") + "}", "x/pig_sound_variant/none.json={}",
-         "x/cat_sound_variant/none.json={}", "x/chicken_sound_variant/none.json={}",
-         "x/cow_sound_variant/none.json={\"ambient_sound\":\"x:none\"}"});
+    put("a", {"x/wolf_sound_variant/none.json={\"adult_sounds\":" + wolf_set("\"x:none\"") + "}",
+              "x/pig_sound_variant/none.json={}", "x/cat_sound_variant/none.json={}", "x/chicken_sound_variant/none.json={}",
+              "x/cow_sound_variant/none.json={\"ambient_sound\":\"x:none\"}"});
     read({"a"});
     EXPECT_EQ(wrong.size(), 5u) << testing::PrintToString(wrong);
     EXPECT_EQ(mobs::kPigSounds[reg::pig_sound_variant::kCount * 2 + 1].eat,
@@ -234,8 +233,8 @@ TEST_F(PackVoices, OneThatIsWrongSoundsLikeTheClassicOne) {
               mobs::jar::kCowSounds[reg::cow_sound_variant::kClassic].step);
 }
 
-// CowSoundVariant.DIRECT_CODEC: "SoundEvent.CODEC.optionalFieldOf(..)", of all four - and so of a set of the others -: what a file
-// does not name is not heard, and a client is told no more than stands there.
+// CowSoundVariant.DIRECT_CODEC: "SoundEvent.CODEC.optionalFieldOf(..)", of all four - and so of a set of the others -: what a
+// file does not name is not heard, and a client is told no more than stands there.
 TEST_F(PackVoices, OneThatSaysNothingIsSilent) {
     put("a", {"x/cow_sound_variant/mute.json={\"hurt_sound\":\"entity.cow.hurt\"}",
               "x/wolf_sound_variant/mute.json={\"adult_sounds\":{\"growl_sound\":\"entity.wolf.growl\"},\"baby_sounds\":{}}"});
@@ -247,7 +246,8 @@ TEST_F(PackVoices, OneThatSaysNothingIsSilent) {
     constexpr u32 kWolf = reg::wolf_sound_variant::kCount;
     EXPECT_EQ(mobs::wolf::kVoices[kWolf * 2].growl, snd::kEntityWolfGrowl);
     EXPECT_TRUE(mobs::wolf::kVoices[kWolf * 2].pant == mobs::kNoSound && mobs::kWolfSounds[kWolf * 2 + 1].step == mobs::kNoSound);
-    EXPECT_EQ(told(reg::cow_sound_variant::kRegistry, reg::cow_sound_variant::kCount), "{hurt_sound:\"minecraft:entity.cow.hurt\"}");
+    EXPECT_EQ(told(reg::cow_sound_variant::kRegistry, reg::cow_sound_variant::kCount),
+              "{hurt_sound:\"minecraft:entity.cow.hurt\"}");
 }
 
 TEST_F(PackVoices, WhatIsPlayed) {

@@ -402,7 +402,7 @@ bool Game::Run::stage_of(const KeptLines::Line& line, u32 stage, std::vector<Run
             break;
         }
         case Stage::kStoreScore: {
-            // "getNamesWithDefaultWildcard(c, "targets"), getObjective(c, "objective")", in this order
+            // "getNames(c, "targets", TRACKED_PLAYERS_WILDCARD), getObjective(c, "objective")", in this order
             const std::string& name = part.v[1]->text;
             const bool there = Scoreboard::Held(g.scoreboard()).objective(name) != nullptr;
             keep_if(who, [&](usize k) {

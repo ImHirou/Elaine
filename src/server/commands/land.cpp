@@ -91,8 +91,8 @@ bool Game::Land::across(Game& g, u32 dimension, void (*what)(Game& there, void* 
     return g.have(dimension, +[](Game& there, Asked& ask) { ask.what(there, ask.with); }, asked);
 }
 
-// SharedSuggestionProvider.suggestRegistryElements, ELEMENTS, and PlaceCommand.SUGGEST_TEMPLATES ("suggestResource(
-// structureManager.listTemplates(), builder)").
+// SuggestionContext.suggestRegistryElements, ELEMENTS, and PlaceCommand.SUGGEST_TEMPLATES ("suggestResource(
+// server.getStructureTemplateManager().listTemplates(), builder)").
 void Game::Land::suggest(const cmd::Registry::Asked& asked, Templates& templates, std::vector<std::string>& out) {
     const auto offer = [&](std::string_view name) {
         if (cmd::suggests_resource(asked.typed, name)) out.emplace_back(name);

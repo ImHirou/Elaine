@@ -339,3 +339,24 @@ def loot_of_a_pack_asks_for_no_more_than_its_type_gives(srv: Server):
     _loot_pack(a, srv, {"my/loot_table/chest.json": chest({"modifier": ores})}, taken=False)
     assert "my:chest" in srv.read_log() and "minecraft:tool" in srv.read_log()
     assert _loot(a, f"loot spawn {x} {y} {z} loot my:chest").startswith("success.")
+
+
+@test()
+def items_a_kept_stack_loses_no_more_than_is_wrong_in_it(srv: Server):
+    """TagValueInput.read: "error.partialValue()". A potion in a chest with an effect of nothing among two that are, a line of lore that is none, a
+    name whose colour is no colour, a tag of an entity that is a number: each is gone, and nothing beside it. What `/give` is told is
+    right as a whole or refused."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    at = (x + 2, y, z)
+    effects = "custom_effects:[{id:speed,duration:200},{id:nothing},{id:haste,duration:100}]"
+    setblock(a, at, f'chest{{Items:[{{Slot:0b,id:"minecraft:potion",count:1,components:{{potion_contents:{{{effects}}},lore:["one",5,"two"],'
+                    'custom_name:{text:"a",color:"nocolour",bold:1b}}}]}')
+    for path, want in (("potion_contents.custom_effects[1].id", '"minecraft:haste"'), ("lore", '["one", "two"]'), ("custom_name.bold", "1b"), ("custom_name.text", '"a"')):
+        name, _, rest = path.partition(".")
+        got = _entity_tag_of_block(a, "%d %d %d" % at, f'Items[0].components."minecraft:{name}"' + (f".{rest}" if rest else ""))
+        assert got == want, (path, got)
+    run_command(a, f'summon pig {x + 4} {y} {z} {{NoAI:1b,PersistenceRequired:1b,Tags:["kept",5,"b"]}}')
+    assert _entity_tag(a, "@e[type=pig,limit=1]", "Tags") == '["kept", "b"]'
+    said = run_command(a, f"give @s potion[potion_contents={{{effects}}}]")["said"]
+    assert said and all(m.get("translate") != "commands.give.success.single" for m in said), said

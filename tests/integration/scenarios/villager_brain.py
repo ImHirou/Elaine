@@ -8,7 +8,7 @@
 
 VBRAIN = (8, -60, 8)                # the block Alice stands in
 VBRAIN_BONEMEALED, VBRAIN_COMPOSTED, VBRAIN_BROKEN = 1505, 1500, 2001       # LevelEvent
-# DyeColor.fireworkColor, of white and on to black.
+# FireworkExplosion.defaultFireworkTint, of white and on to black.
 VBRAIN_ROCKETS = (15790320, 15435844, 12801229, 6719955, 14602026, 4312372, 14188952, 4408131, 11250603, 2651799, 8073150, 2437522,
                   5320730, 3887386, 11743532, 1973019)
 

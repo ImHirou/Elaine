@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// `dispense_behavior` (DispenseBehavior, DispenseBehaviorTypes, ProjectileDispenseBehavior: the 26.4 jar): the tag a client and a
+// `dispense_behavior` (DispenseBehaviorTypes, ShootProjectileDispenseBehavior: the 26.4 jar): the tag a client and a
 // file have it as, what a stack says, and what is no behaviour.
 #include <gtest/gtest.h>
 

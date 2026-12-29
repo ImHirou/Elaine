@@ -69,7 +69,7 @@ struct StartClimate {
     // FixedBiomeSource: the one biome of a world that no climate makes (`/place structure` in a flat one).
     i32 only = -1;
 
-    // BiomeResolver.getNoiseBiome (BiomeSource.createResolver): the biome of a quart cell, its
+    // NoiseBiomeResolver.getNoiseBiome (BiomeSource.createResolver): the biome of a quart cell, its
     // climate asked at the one point.
     u16 biome(i32 qx, i32 qy, i32 qz);
     // Structure.GenerationContext.couldStructureExistInColumn: whether a cell of the column at
