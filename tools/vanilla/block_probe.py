@@ -1532,7 +1532,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         speed(0)
         hotbar("kIcicle", "kIceCrystal")
         summon = lambda kind, x, more="": console(f"summon minecraft:{kind} {at(x, 3, 3)[0] + 0.5} {at(x, 3, 3)[1]} {at(x, 3, 3)[2] + 0.5} "
-                                                  f"{{Silent:1b,attributes:[{{id:\"minecraft:movement_speed\",base:0.0d}}]{more}}}")
+                                                  f"{{Silent:1b,DeathLootTable:\"minecraft:empty\",attributes:[{{id:\"minecraft:movement_speed\",base:0.0d}}]{more}}}")
         ice = lambda: fill(at(-3, 2, 3), at(3, 2, 3), "minecraft:brittle_ice")
         clear = lambda: (console("kill @e[type=!minecraft:player]"), lock.sync(), console("kill @e[type=minecraft:item]"),
                          fill(at(-5, 1, 1), at(5, 8, 6), "minecraft:air"), fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block"))
