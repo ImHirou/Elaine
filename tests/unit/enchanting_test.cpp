@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // An enchanting table's offers against those a vanilla server made: server/blocks/enchanting.hpp.
 //
-// tests/unit/data/enchanting.bin is what tools/vanilla/container_probe.py recorded on a vanilla 26.3 server
+// tests/unit/data/enchanting.bin is what tools/vanilla/container_probe.py recorded on a vanilla 26.4 server
 // (`compare.py container_probe -k enchanting --keep <dir>`, then `container_probe.py emit-enchanting`): a bot whose
 // seed had been drawn by that server - /data told it - laid an item on a table with so many bookshelves around it
 // (the step names how many were set: more than fifteen count as fifteen), was shown the menu's numbers, and took an
