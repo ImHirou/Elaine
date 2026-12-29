@@ -1847,6 +1847,7 @@ void Game::respawn(u32 pi) {
     mv.body = {};
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
     mv.chimed = 0, mv.chime = 0;
+    mv.hisses_from = std::numeric_limits<i32>::min();  // (its count of ticks begins anew)
     mv.born = entity_tick_;
     mv.order = static_cast<u32>(tick_order_.size());  // (a new entity's, behind all there are)
     mv.attr_update = 0;
@@ -1855,6 +1856,7 @@ void Game::respawn(u32 pi) {
     p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
     p.leg_count = 0, p.heard = 0, p.climbed = 0;
+    p.dusty = false;
     p.known[0] = p.known[1] = p.known[2] = 0;
     p.combat.clear();
     p.taking_damage = p.in_combat = false;

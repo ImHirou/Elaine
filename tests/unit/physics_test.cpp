@@ -2478,6 +2478,29 @@ TEST(Physics, AFallIsCountedBehindTheBlocksAndByTheFluids) {
     EXPECT_EQ(falls("minecraft:lava", -43.5, 0.0), 10.0);
 }
 
+TEST(Physics, AClientsFallIsCountedWhereAllIsThere) {
+    // updateFallDistanceAndCheckFallDamageForClientControlledEntity: "if (touchingUnloadedChunk()) return" - of its box, and a
+    // block about it. (There is one chunk, from 0 to 16.)
+    Ground g;
+    const phys::Kind& player = phys::living_kind(entity_type::kPlayer);
+    const auto falls = [&](double x) {
+        phys::Body b;
+        phys::OwnWay own;
+        phys::Movement leg;
+        phys::Checked check;
+        phys::Motion m{{x, -46.0, 8.5}, {0, 0, 0}};
+        const double from[3] = {x, -43.0, 8.5};
+        phys::World w = g.world();
+        phys::player_moved(w, player, m, b, own, from, false, 0.0f, leg, check);
+        return b.fall_distance;
+    };
+    EXPECT_EQ(falls(8.5), 3.0);
+    EXPECT_EQ(falls(1.5), 3.0);
+    EXPECT_EQ(falls(1.2), 0.0) << "a tenth of a block of what is about it is in a chunk that is not there";
+    EXPECT_EQ(falls(13.5), 3.0);
+    EXPECT_EQ(falls(14.5), 0.0) << "(its far side is rounded up: Mth.ceil)";
+}
+
 TEST(Physics, WhatFliesFallsAndNoGroundEndsIt) {
     // Ghast.checkFallDamage: nothing - but how far it fell is Entity's to count, and that is final.
     Ground g;

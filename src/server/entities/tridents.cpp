@@ -232,7 +232,7 @@ void Game::tick_trident(u32 slot, u32 row) {
         ItemStack stack = s.pickup == kPickupAllowed ? ents_.item[row] : ItemStack{};
         remove_shot(slot);
         if (!stack.empty())
-            spawn_item(std::move(stack), m.pos[0], m.pos[1] + static_cast<double>(0.1f), m.pos[2], 10);  // spawnAtLocation
+            spawn_at_location(std::move(stack), m.pos[0], m.pos[1] + static_cast<double>(0.1f), m.pos[2]);  // spawnAtLocation
         return;
     }
     const PoseSize size = size_of(owner);

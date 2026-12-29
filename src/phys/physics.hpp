@@ -521,7 +521,7 @@ struct Body {
     // it comes down in (cart_run), and what a piston set down before its own tick.
     double landed_before = 0;
     // How far up or down it was taken by moves that `last` has no more room for, and that applyEffectsFromBlocks has not counted
-    // yet: a piston's or a lid's, before its own tick moved it.
+    // yet: a lid's, before its own tick moved it. (A piston's is counted as it is made, and leaves nothing: Game::move_entity.)
     double went_before = 0;
     // Entity.movementThisTick and finalMovementsThisTick. Vanilla keeps two lists; the first
     // only ever holds what move() recorded this tick and is emptied into the second before
@@ -596,7 +596,8 @@ struct World {
     // ...and whether anything this tick asked found one. What stands on such a wall, or beside it, is not at rest by a tick
     // that left it as it was: nobody would wake it when the wall goes.
     bool walled = false;
-    // Entity.checkInsideBlocks: "this.onInsideBlock(state)", which is a ServerPlayer's alone. Whoever wants to know empties
+    // Entity.checkInsideBlocks: "onInsideBlock(state, ...)", what a ServerPlayer's is beside Entity's
+    // (CriteriaTriggers.ENTER_BLOCK; what breaks a fall is asked here: check_inside_leg). Whoever wants to know empties
     // Scratch::entered and sets this: the states of the blocks the body is in are put there, each once. (Of those there are
     // where a block that does something to it, or a fluid, is about at all: where none is, no cell is walked - see
     // apply_block_effects. What an advancement of the jar asks for, water and a gateway of the end, is one of the two. And by
