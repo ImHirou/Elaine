@@ -66,7 +66,7 @@ struct Kept {
         library = std::move(made);
     }
     KeptLines::Body function(std::string_view id, std::string_view arguments = {}) {
-        said = {}, thrown.clear();
+        said = {};
         const packs::Function* const f = library->function(id);
         if (!f) return ADD_FAILURE() << "there is no " << id, KeptLines::Body();
         std::vector<u8> tag;
@@ -79,7 +79,7 @@ struct Kept {
             EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
             root = doc.root();
         }
-        return lines->function(static_cast<u32>(f - library->functions->all.data()), root, said, thrown);
+        return lines->function(static_cast<u32>(f - library->functions->all.data()), root, said);
     }
     std::vector<std::string> words(const KeptLines::Body& b) {
         std::vector<std::string> out;
@@ -89,7 +89,6 @@ struct Kept {
 
     cmd::Error why;
     text::Text said;
-    std::string thrown;
 };
 
 using Words = std::vector<std::string>;
@@ -419,9 +418,10 @@ TEST(KeptLines, AMacroIsFilledIn) {
     EXPECT_NE(with(1), made[1]);
 }
 
-// CommandFunction.checkCommandLineLength, of a line as it grows: nobody catches that, and all of the run is over. (Letters are
-// counted, not bytes, and each value once however often it stands there.)
-TEST(KeptLines, AMacroThatGrowsTooLongIsThrown) {
+// CommandFunction.checkCommandLineLength, of a line as it grows: an IllegalStateException, which 26.4 makes an error of the
+// function's like any other ("catch (Exception e)": MacroFunction.substituteAndParse). (Letters are counted, not bytes, and each
+// value once however often it stands there.)
+TEST(KeptLines, AMacroThatGrowsTooLongCannotBeFilledIn) {
     Kept k;
     std::string line = "$say ", fits = "$say ", value, begins;
     for (u32 i = 0; i < 70; ++i) line += "$(a)";
@@ -430,9 +430,12 @@ TEST(KeptLines, AMacroThatGrowsTooLongIsThrown) {
     for (u32 i = 0; i < 508; ++i) begins += "\xC3\xA9";
     k.packs({"a:fits", fits.c_str(), "", "a:long", line.c_str(), "say b"});  // (sorted, as a library is)
     EXPECT_FALSE(k.function("a:long", "{a:\"" + value + "\"}"));
-    EXPECT_EQ(k.thrown, "Command too long: 2010004 characters, contents: say " + begins + "...");
+    EXPECT_EQ(k.said.plain(),
+              "While instantiating macro a:long: Some commands failed validation: Command too long: 2010004 characters, "
+              "contents: say " +
+                  begins + "...");
     EXPECT_TRUE(k.function("a:fits", "{a:\"x\"}"));
-    EXPECT_TRUE(k.thrown.empty());
+    EXPECT_TRUE(k.said.plain().empty());
 }
 
 // function-permission-level: what a function's lines may be is asked as they are read.

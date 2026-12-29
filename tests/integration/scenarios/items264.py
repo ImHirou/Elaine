@@ -16,8 +16,8 @@ def _item_start(srv: Server) -> tuple:
 @test(gamemode="survival")
 def items_a_snowball_throws_a_player_back(srv: Server):
     """Player.hurtServer: "if (amount == 0.0f && !(source.getWeaponItem() is KNOCKS_BACK_PLAYERS_EVEN_WITH_ZERO_DAMAGE)) return false": a
-    snowball hurts nobody and throws a player back all the same, an egg does not - and by the tag, which a pack may say otherwise, no
-    more than that. A shield that is held up to it takes it: he stands, and the shield is heard."""
+    snowball hurts nobody and throws a player back all the same, an egg does not. A shield that is held up to it takes it: he stands,
+    the shield is heard, and nought was kept off by it, which is counted (LivingEntity.hurtServer: `damageBlocked.isPresent()`)."""
     a, b, _, idb = _item_start(srv)
     x, y, z = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
     assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
@@ -42,8 +42,13 @@ def items_a_snowball_throws_a_player_back(srv: Server):
     settle(a, b)
     use(b, 1, 90.0, 0.0, 1)                 # (he looks to where it comes from)
     settle(a, b, ticks=10)                  # (his own ticks go on: a shield is up after five)
-    assert hit_by("snowball") == ([], True)
+    run_command(a, "scoreboard objectives add kept minecraft.custom:minecraft.damage_blocked_by_shield")
+    none = said_one(a, "scoreboard players get Bob kept")
+    assert "commands.scoreboard.players.get.null" in str(none), none
     assert hit_by("egg") == ([], False)
+    assert said_one(a, "scoreboard players get Bob kept") == none
+    assert hit_by("snowball") == ([], True)
+    assert said_one(a, "scoreboard players get Bob kept")["with"][1] == 0
 
 
 @test(gamemode="survival")
@@ -125,12 +130,15 @@ def tag_of_block(a: Client, pos: tuple, block: str) -> bool:
 
 @test(gamemode="survival")
 def items_a_lily_pad_goes_on_the_water_its_holder_looks_at(srv: Server):
-    """PlaceOnFluidBlockItem.use: on a source that is met, one is used up and counted (Stats.ITEM_USED); where the look meets none it is what
-    its other components make of it - food, of a pad that says it is food."""
+    """PlaceOnFluidBlockItem.use: on a source that is met, one is used up and counted (Stats.ITEM_USED). Where the look meets another block it
+    is BlockItem.useOn over that one: it cannot be there, so the pad makes of what stands there what its `block_transformer` says, or is
+    eaten if it says it is food; where the look meets nothing it is Item.use's, food again. Used at once, each leaves what it leaves
+    (USE_REMAINDER) and is on its cooldown."""
     a, b, _, _ = _item_start(srv)
     x, y, z = int(SPAWN[0]) + 4, int(SPAWN[1]), int(SPAWN[2])
     run_command(a, "scoreboard objectives add pads minecraft.used:minecraft.lily_pad")
-    run_command(a, "item replace entity Bob hotbar.0 with lily_pad[consumable={consume_seconds:0},food={nutrition:1,saturation:0,can_always_eat:true}] 4")
+    PAD = "lily_pad[consumable={consume_seconds:0},food={nutrition:1,saturation:0,can_always_eat:true},use_remainder={id:bowl}"
+    run_command(a, f"item replace entity Bob hotbar.0 with {PAD}] 4")
     b.send("set_carried_item", struct.pack(">h", 0))
     setblock(a, (x, y - 1, z), "water")
     settle(a, b)
@@ -140,9 +148,35 @@ def items_a_lily_pad_goes_on_the_water_its_holder_looks_at(srv: Server):
     settle(a, b)
     assert tag_of_block(a, (x, y, z), "lily_pad") and server_menu(b)[36][1] == 3, server_menu(b)[36]
     assert said_one(a, "scoreboard players get Bob pads")["with"][1] == 1
-    use(b, 2, 90.0, 45.0)                       # (grass)
+
+    def left() -> tuple:
+        """The pads in his hand, and the bowls he has."""
+        settle(a, b)
+        held = server_menu(b)
+        return (held[36] or (None, 0))[1], sum(s[1] for s in held if s and s[0] == I["kBowl"])
+    assert left() == (3, 1)
+    use(b, 2, 90.0, 45.0)                       # grass, on which no pad stands
+    assert left() == (2, 2) and not tag_of_block(a, (int(SPAWN[0]), y, z), "lily_pad")
+    use(b, 3, 90.0, -45.0)                      # the sky
+    assert left() == (1, 3)
+    # ---- on its cooldown it is nothing, whichever way it was used
+    run_command(a, "clear Bob")
+    run_command(a, f"item replace entity Bob hotbar.0 with {PAD},use_cooldown={{seconds:60}}] 4")
     settle(a, b)
-    assert server_menu(b)[36][1] == 2 and not tag_of_block(a, (int(SPAWN[0]), y, z), "lily_pad"), server_menu(b)[36]
+    use(b, 4, 90.0, 45.0)
+    assert left() == (3, 1)
+    use(b, 5, 90.0, 45.0)
+    use(b, 6, 90.0, -45.0)
+    assert left() == (3, 1)
+    # ---- one that is an axe: the log over the stone he looks at is stripped, and the pad is not used up by that
+    run_command(a, "clear Bob")
+    run_command(a, "scoreboard players reset Bob pads")
+    run_command(a, "item replace entity Bob hotbar.0 with lily_pad[block_transformer=axe] 4")
+    setblock(a, (x, y, z), "stone")
+    setblock(a, (x, y + 1, z), "oak_log")
+    use(b, 7, -90.0, math.degrees(math.atan2(eye - (y + 0.5), x - (SPAWN[0] + 2))))
+    assert left() == (4, 0) and tag_of_block(a, (x, y + 1, z), "stripped_oak_log")
+    assert said_one(a, "scoreboard players get Bob pads")["with"][1] == 1
 
 
 @test()

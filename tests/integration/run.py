@@ -481,7 +481,7 @@ def check_join(j: dict, name: str, view: int = 2, online: bool = False) -> None:
     cfg, login = j["config"], j["login"]
     assert cfg["features"] == ["minecraft:vanilla"], cfg["features"]
     assert cfg["known_packs"] == [("minecraft", "core", META["version"])], cfg["known_packs"]
-    assert len(cfg["registries"]) == 32, len(cfg["registries"])
+    assert len(cfg["registries"]) == 34, len(cfg["registries"])
     for key in ("minecraft:dimension_type", "minecraft:worldgen/biome", "minecraft:damage_type", "minecraft:enchantment"):
         assert cfg["registries"].get(key), f"{key} missing or empty"
     dims = cfg["registries"]["minecraft:dimension_type"]
