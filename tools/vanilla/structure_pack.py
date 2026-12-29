@@ -219,6 +219,27 @@ def files() -> dict[str, bytes | dict]:
     del structures["another"]["project_start_to_heightmap"]
     pool_of("unknown", pool(single("shed")))
 
+    # cornered: pieces that stand only where so many corners of their box lie where a function says (CornerConstraint): the start's, those of the
+    # rooms, of which the next is tried where one does not suit, and of what stands on their roofs.
+    line = {"mode": "interpolate_linear", "cell_size": 4}
+    out["worldgen/density_function/rough.json"] = {"type": "minecraft:noise", "noise": "minecraft:gravel", "xz_scale": 6.0, "y_scale": 6.0}
+    out["worldgen/density_function/smooth.json"] = {"type": "minecraft:upscale", "input": f"{NS}:rough", "x": line, "y": {**line, "cell_size": 8}, "z": line}
+    out["worldgen/density_function/high.json"] = {"type": "minecraft:gradient", "axis": "y", "from_coordinate": {"above_bottom": 0}, "to_coordinate": {"below_top": 0},
+                                                  "from_value": 0, "to_value": 1}
+    asks = lambda function, density, how_many, **more: {"density_function": f"{NS}:{function}", "acceptable_density": density,
+                                                        "required_corners": how_many, **more}
+    hall = Template(7, 5, 7, "minecraft:polished_andesite")
+    for at, faces in (((6, 1, 3), "east_up"), ((0, 1, 3), "west_up"), ((3, 1, 6), "south_up"), ((3, 1, 0), "north_up")):
+        hall.jigsaw(at, faces, "hall", "door", "cornered_rooms")
+    template("cornered_hall", hall)
+    template("cornered_shed", Template(4, 3, 4, "minecraft:tuff_bricks").jigsaw((2, 1, 0), "north_up", "door", "hall", "cornered_rooms"))
+    pool_of("cornered", pool(single("cornered_hall", corner_constraint=[asks("rough", [-0.4, 9], [3, 8]), asks("high", {"min_inclusive": 0.1, "max_inclusive": 0.9}, 8)])))
+    pool_of("cornered_rooms", pool(
+        single("room", weight=3, corner_constraint=[asks("rough", [-0.1, 5], {"min_inclusive": 1, "max_inclusive": 3}, corners="bottom", padding=2)]),
+        single("cornered_shed", weight=2, corner_constraint=[asks("smooth", [-5, 0.05], [2, 4], corners="top"), asks("rough", [-0.6, 0.6], [4, 8], padding=1)]),
+        fallback=f"{NS}:sheds"))
+    structures["cornered"] = jigsaw_structure("cornered", size=5)
+
     for i, (name, said) in enumerate(structures.items()):
         out[f"worldgen/structure/{name}.json"] = said
         out[f"worldgen/structure_set/{name}.json"] = {"structures": [{"structure": f"{NS}:{name}", "weight": 1}], "placement": {

@@ -549,6 +549,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                 if (sides[side].empty() || item::check_value(item::component::kSignTextFront, sides[side], checked[side],
                                                              item::Known::kNothing, of.old) != item::Verdict::kOk)
                     continue;
+                if (flags & kSignAllowsOp) drop_filtered_lines(checked[side]);  // (as of any that is loaded: read_sign_tag)
                 signs_[data].text[side].assign(checked[side].data, checked[side].data + checked[side].len);
             }
             signs_[data].waxed = (flags & kSignWaxed) != 0;
@@ -653,7 +654,8 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
     }
     if (UNLIKELY(!r.ok)) unread.add("they end too early");
     if (UNLIKELY(unread.count)) {
-        LOG_ERROR("chunk %d, %d: not all of its block entities can be read (%u: %s)", c.x, c.z, unread.count, unread.first.c_str());
+        LOG_ERROR("chunk %d, %d: not all of its block entities can be read (%u: %s)", c.x, c.z, unread.count,
+                  unread.first.c_str());
         world_.store().put_aside(c.x, c.z, "block-entities", bytes);
     }
 }
@@ -953,7 +955,8 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
     read_from_ = ents_.size();  // (what is made stands behind what there is)
     while (r.ok && r.remaining() && read_group(r, of, nullptr, slot)) {}
     unread_ = nullptr;
-    if (UNLIKELY(!r.ok || r.remaining())) unread.add(r.ok ? "there is no room for more, or nobody knows how to go on" : "they end too early");
+    if (UNLIKELY(!r.ok || r.remaining()))
+        unread.add(r.ok ? "there is no room for more, or nobody knows how to go on" : "they end too early");
     if (UNLIKELY(unread.count)) {
         LOG_ERROR("chunk %d, %d: not all of its entities can be read (%u: %s)", c.x, c.z, unread.count, unread.first.c_str());
         world_.store().put_aside(c.x, c.z, "entities", bytes);

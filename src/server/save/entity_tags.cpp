@@ -428,8 +428,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (classes & mobs::kClassZombie) {
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
             if (flag(tag, "CanBreakDoors")) c.monster |= cold::kBreaksDoors;
-            out.affliction_time = number(tag, "InWaterTime", 0);              // ConversionTracker.readAdditionalSaveData:
-            out.conversion_time = number(tag, "DrownedConversionTime", -1);   // "getIntOr(..., 0)", "(..., -1)"
+            out.affliction_time = number(tag, "InWaterTime", 0);             // ConversionTracker.readAdditionalSaveData:
+            out.conversion_time = number(tag, "DrownedConversionTime", -1);  // "getIntOr(..., 0)", "(..., -1)"
             out.freezing_time = number(tag, "FreezingTime", 0);
             out.frostbite_time = number(tag, "FrostbiteConversionTime", -1);
             if (classes & mobs::kClassZombifiedPiglin) read_anger(tag, out);  // ZombifiedPiglin.readAdditionalSaveData

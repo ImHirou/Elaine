@@ -603,7 +603,7 @@ u32 Registry::find(std::string_view path) const {
         path = space == std::string_view::npos ? std::string_view() : path.substr(space + 1);
         if (word.empty()) continue;
         if (word.size() > 2 && word[0] == '@') word.remove_prefix(2);  // "@3word": whose it is does not matter here
-        if (word.starts_with('<') && word.ends_with('>')) {  // "<name:type>": the argument of that name
+        if (word.starts_with('<') && word.ends_with('>')) {            // "<name:type>": the argument of that name
             word = word.substr(1, word.size() - 2);
             word = word.substr(0, word.find(':'));
         }

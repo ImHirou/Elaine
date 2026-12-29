@@ -75,7 +75,11 @@ listed by the column of chunks its mob is in, for as long as it is in the push g
 | a call of `Game::tick_mob_ear(slot, row, m)` | `VibrationSystem.Ticker.tick`, where its `tick()` has it: ahead of `super.` in a warden's (`before`), behind it in an allay's (`after`) - both are run of a mob at rest, too. False: the mob is gone |
 | `Game::read_listener(tag)`, `Game::write_listener(ear.heard, w)` | `listener` of its tag, in its `loaded` and `write`, with `"saves": ["listener"]` in its entry; the game time in it goes along with who crosses (`rebase_unread`) |
 
-Who did it may be gone by the time it is there: then `Heard::who` is `kNone`, as where nobody did it. One to which nothing is on its way
+Who did it may be gone by the time it is there: then `Heard::who` is `kNone`, as where nobody did it. **What somebody broke that hung - a
+frame, a painting, a cushion, a knot -, or an armor stand, dies in its own name** (26.4: `ENTITY_DIE` is of what died), and who broke it is
+`EventSource::broken_by`, which `Game::kill_entity(row, by)` takes down: the shrieker's player and `Heard::who`
+(`getLastDamagingEntity`). So a catalyst takes nothing of the breaker's, and blooms for a stand alone; and a warden hears no stand go,
+for it lives and is nobody it would hunt, but a frame, and is angry at who took it down. One to which nothing is on its way
 costs its tick two tests; what is asked of all of them together is `may_ask`'s, and what is shown of vibrations `ears_may_tell`'s.
 
 ## The shrieker, and the warden

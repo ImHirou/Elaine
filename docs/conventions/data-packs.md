@@ -1,6 +1,6 @@
 # Data packs: what a world's packs hold, who has it, and what a reload does
 
-A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26), and every kind of file that vanilla 26.3 reads out of one is read here ("What is read"); what of a kind is refused or left out stands with
+A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26), and every kind of file that vanilla 26.4 reads out of one is read here ("What is read"); what of a kind is refused or left out stands with
 the kind, and under "Where this differs from vanilla". Why it is built as it is, and what was counted for it: `docs/data-packs-design.md`.
 
 This file goes from what holds for all kinds to each by itself: which packs there are and what lies over what; when each kind is read, and how a reader is written ("A kind of its own"); the numbers of what packs bring, and what is left when a pack goes; tags; how the program's tables come to

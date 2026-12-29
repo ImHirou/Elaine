@@ -203,7 +203,7 @@ struct Game::Enchants {
         // Of a sulfur cube, what its block does: an archetype, and one of its effects
         // (SulfurCube.activeLocationDependentEffects).
         std::vector<std::pair<u16, u16>> of_the_block;
-        usize last = 0;                                 // which of `all` was asked for last
+        usize last = 0;  // which of `all` was asked for last
         bool is(const Working& at, u16 effect);
         void set(const Working& at, u16 effect, bool on);
 

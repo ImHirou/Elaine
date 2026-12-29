@@ -305,6 +305,9 @@ struct Sign {
     bool alive = false;
 };
 
+// SignText.asMutable().asImmutable(), of a text as Sign::text has it: what a filter made of its lines is the lines again.
+void drop_filtered_lines(base::ByteBuf& text);
+
 // The signs somebody may write on just now, so that a tick need not look at every sign there is. One is among them once,
 // however often it is clicked, and no longer than it has an editor.
 struct SignEditors {

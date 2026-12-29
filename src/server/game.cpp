@@ -1693,7 +1693,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         bring_vehicle(pi, saved->vehicle, saved->moved ? &at : nullptr, saved->ahead);
         unread_ = nullptr;
     }
-    // The file as it was is set aside, for the next one is without that. (Who comes from another dimension has none that a disk holds.)
+    // The file as it was is set aside, for the next one is without that. (Who comes from another dimension has none that a disk
+    // holds.)
     if (UNLIKELY(unread.count && !t.session)) {
         LOG_ERROR("not all of what is kept of %s can be read (%u: %s)", p.name.c_str(), unread.count, unread.first.c_str());
         auto file = std::make_unique<Bytes>();
