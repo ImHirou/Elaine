@@ -144,7 +144,7 @@ def test_raiders_a_ravager_stands_when_it_has_struck(srv: Server):
 def test_raiders_a_shield_stuns_a_ravager(srv: Server):
     """Ravager.blockedByItem: a shield that keeps its blow off stuns it, one time in two - it is told, and forty ticks later it is
     heard, gathers its breath for ten and roars, which hurts who is within four blocks by six; the two are pushed apart a little - and
-    else throws its holder: by four blocks a tick over how far off they are, of which a tick of the stone leaves 0.546."""
+    else throws its holder: by four blocks a tick over how far off they are."""
     a = monster_start(srv)
     _, y, z = SPAWN
     one = "@e[type=ravager,limit=1]"
@@ -179,13 +179,13 @@ def test_raiders_a_shield_stuns_a_ravager(srv: Server):
             stunned = True
             assert mc.SOUND["kEntityRavagerStunned"] in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
             # ("defender.push(this)": as two that stand in each other push, a twentieth of a block a tick.)
-            assert -0.05 < a.own_velocity[0] < -0.01, a.own_velocity
+            assert abs(a.own_velocity[0] - -0.05) < 0.001, a.own_velocity
             break
         thrown += 1
-        # (From where it stood, which she was told a tick or two ago. What she is told is what a tick of the stone has left of it:
-        # over a block a tick, where a blow that is kept off throws nobody.)
+        # (From where it stood, which she was told a tick or two ago. She is told before a tick of her own has slowed her: two blocks
+        # a tick, where a blow that is kept off throws nobody.)
         dx, dz = x - at[0], z - at[2]
-        want = [v / (dx * dx + dz * dz) * 4.0 * 0.6 * 0.91 for v in (dx, dz)]
+        want = [v / (dx * dx + dz * dz) * 4.0 for v in (dx, dz)]
         assert abs(a.own_velocity[0] - want[0]) < 0.15 and abs(a.own_velocity[2] - want[1]) < 0.15, (a.own_velocity, want)
         assert _entity_tag(a, one, "StunTick") == "0"
     assert stunned, thrown
