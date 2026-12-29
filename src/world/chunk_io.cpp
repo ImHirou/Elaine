@@ -533,6 +533,8 @@ bool read_biomes(In& in, const older::Numbers* old, ChunkArena& arena, u16& one,
         u16 ids[kSectionVolume];
         unpack_biomes(b, 0, ids);
         b = pack_biomes(ids, one, [&](usize n) { return arena.alloc(n); });
+    } else {
+        one = b.at(0);  // (by the numbers of here: what the file said first is by its own)
     }
     return true;
 }

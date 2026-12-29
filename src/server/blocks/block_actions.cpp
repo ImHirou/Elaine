@@ -625,7 +625,11 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
                       : kind == gen::item_kind::kSpawnEgg     ? use_spawn_egg(pi, held)
                       : kind == gen::item_kind::kPlaceOnWater ? place_on_water(pi, held, u.hand)
                                                               : Used::kPass;
-    if (used == Used::kPass || used == Used::kConsume) return;  // (CONSUME: what is put on water is begun to be eaten)
+    if (used == Used::kPass) return;
+    if (used == Used::kConsume) {  // (what is put on water, where it cannot be, is begun to be eaten: as `by_components` has it)
+        if (at_once) done(), told_anew();
+        return;
+    }
     if (kind == gen::item_kind::kSpawnEgg) consume(pi, u.hand);
     if (used == Used::kSuccess || used == Used::kSuccessServer) done();
     swing_for_use(pi, u.hand, held.interact_swing(), used == Used::kSuccessServer);
@@ -723,8 +727,9 @@ bool Game::gives_way(BlockState s) const {
 }
 
 // PlaceOnFluidBlockItem.use: its block goes on the water its holder looks at - a source - as if the block over
-// that water had been clicked (BlockItem.useOn: and where it cannot be, what is consumed is begun to be eaten). It counts as
-// used, and who would have put it over the top of the world is told how far one may build.
+// that water had been clicked (BlockItem.useOn: and where it cannot be, its stack makes of the block that is there what its
+// `block_transformer` says, or, being consumed, is begun to be eaten). It counts as used, and who would have put it over the top
+// of the world is told how far one may build.
 Game::Used Game::place_on_water(u32 pi, const ItemStack& held, u32 hand) {
     const world::ClipHit hit = pov_hit(pi, world::ClipFluid::kSourceOnly);
     if (!hit.hit) return Used::kPass;
@@ -737,6 +742,8 @@ Game::Used Game::place_on_water(u32 pi, const ItemStack& held, u32 hand) {
     Used used = Used::kPass;
     if (place_block(pi, u, held, true)) {
         consume(pi, hand);
+        used = Used::kSuccess;
+    } else if (transform_block(pi, u, held) == Used::kSuccess) {  // Item.useOn, of a stack that says it is an axe
         used = Used::kSuccess;
     } else if (item::edible_of(held).consumed() && use_consumable(pi, held, hand) == Used::kConsume) {
         used = Used::kConsume;

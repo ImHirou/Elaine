@@ -118,8 +118,8 @@ bool Behaviors::stop_attacking_trigger(T& t, const Row& row, void*) {
     const u32 target = attack_target(t);
     const ai::Memory* since = ai::memory_of(b, d, mobs::kMemoryCantReachWalkTargetSince);
     const bool tired = since && t.env.game_time - since->v.time > 200;
-    // CreakingAi.isAttackTargetStillReachable: a player who is one of those it sees and may attack, as its sensor last found
-    // them.
+    // CreakingAi.isAttackTargetStillValid: a player who is one of those it sees and may attack, as its sensor last found
+    // them. (...and "creaking.canAttack(target)", which is asked below of any.)
     const auto out_of_reach = [&] {
         if (target >= g.players_.size()) return true;
         const ai::Memory* seen = ai::memory_of(b, d, mobs::kMemoryNearestVisibleAttackablePlayers);

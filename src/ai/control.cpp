@@ -85,9 +85,11 @@ void move_control(Mind& m, Self& self, const world::Dimension& blocks) {
             m.steer.zza = 0.0f;
             return;
         }
-        const float yaw_wanted = static_cast<float>(phys::mth_atan2(zd, xd) * kDegrees) - 90.0f;
-        const float yaw = rotlerp(self.yaw, yaw_wanted, 90.0f);
-        if (std::isfinite(yaw)) self.yaw = yaw;  // Entity.setYRot
+        if (LIKELY(!self.look_held)) {  // "if (mob.isLookControlActive())"
+            const float yaw_wanted = static_cast<float>(phys::mth_atan2(zd, xd) * kDegrees) - 90.0f;
+            const float yaw = rotlerp(self.yaw, yaw_wanted, 90.0f);
+            if (std::isfinite(yaw)) self.yaw = yaw;  // Entity.setYRot
+        }
         set_speed(m, static_cast<float>(m.speed_modifier * self.movement_speed));
         // "pos = mob.blockPosition(); shape = getBlockState(pos).getCollisionShape(level, pos)"
         const i32 bx = floor_i(self.x), by = floor_i(self.y), bz = floor_i(self.z);

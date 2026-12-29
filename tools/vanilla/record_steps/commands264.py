@@ -28,7 +28,7 @@ def loot(p) -> list:
     score = "{type:score,target:{type:context,target:%s},score:none,fallback:4}"
     p.console(f"item replace entity {p.a.name} weapon with stone")
     played(p, out, [
-        "loot give @s loot minecraft:blocks/coal_ore", "loot give @s loot minecraft:blocks/gravel", "loot give @s loot minecraft:entities/zombie",
+        "loot give @s loot minecraft:blocks/coal_ore", "loot give @s loot minecraft:blocks/stone", "loot give @s loot minecraft:entities/zombie",
         "loot give @s fish minecraft:entities/zombie ~ ~ ~", "loot give @s loot minecraft:gameplay/piglin_bartering extra",
         "item modify entity @s weapon " + takes % "", "item modify entity @s weapon " + takes % (",condition:" + never),
         "item modify entity @s weapon " + takes % (",condition:{type:inverted,term:" + never + "}"),

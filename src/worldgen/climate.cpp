@@ -24,13 +24,22 @@ namespace wg = proto::gen::worldgen;
 
 namespace {
 
-// Climate.RTree.Node.distance: the squares of how far the target lies outside the node's box
-// (Climate.Parameter.distance), parameter by parameter.
+// Climate.Parameter.distance: how far a value lies outside of a span. The upper end belongs to it no more: what is there is one
+// away - and so from a span of nothing everything is, what it is of too.
+ALWAYS_INLINE i64 beyond(i64 value, i64 min, i64 max) {
+    const i64 above = java_add(java_sub(value, max), i64{1}), below = java_sub(min, value);
+    return above > 0 ? above : std::max<i64>(below, 0);
+}
+ALWAYS_INLINE i64 square_beyond(i64 value, i64 min, i64 max) {
+    const i64 d = beyond(value, min, max);
+    return java_mul(d, d);
+}
+
+// Climate.RTree.Node.distance: the squares of how far the target lies outside the node's box, parameter by parameter.
 ALWAYS_INLINE i64 distance(const wg::ClimateNode& n, const ClimateTarget& t) {
     i64 sum = 0;
     for (u32 i = 0; i < 7; ++i) {
-        const i64 above = java_sub(t.v[i], i64{n.max[i]}), below = java_sub(i64{n.min[i]}, t.v[i]);
-        const i64 d = above > 0 ? above : std::max<i64>(below, 0);
+        const i64 d = beyond(t.v[i], n.min[i], n.max[i]);
         sum = java_add(sum, java_mul(d, d));
     }
     return sum;
@@ -110,17 +119,6 @@ ALWAYS_INLINE double fiddled_distance(i64 seed, i32 x, i32 y, i32 z, double dx, 
 
 i32 climate_search_tree(const ClimateTarget& target, i32 last, u32 root) { return search(static_cast<i32>(root), target, last); }
 
-namespace {
-
-// How far a parameter lies outside of what a box spans of it (Climate.Parameter.distance), squared.
-ALWAYS_INLINE i64 square_beyond(i64 value, i64 min, i64 max) {
-    const i64 above = value - max, below = min - value;
-    const i64 d = above > 0 ? above : std::max<i64>(below, 0);
-    return d * d;
-}
-
-}  // namespace
-
 // The nearest boxes without the tree. A search through it costs some three hundred looks at a box (six thousand cycles: a
 // chunk's cells were a quarter of its terrain), and of all that one thing changes from a cell to the one above it: the depth.
 //
@@ -129,7 +127,7 @@ ALWAYS_INLINE i64 square_beyond(i64 value, i64 min, i64 max) {
 // ones once more at depth 1, and four are something else. And those 3795 fill the space of the other five parameters without a
 // gap or an overlap (looked at when the index is made): between the faces that any of them has along each parameter, a
 // climate lies in one cell of a grid, and in the one box the cell is part of - or, where it lies beyond the outermost faces,
-// nearest to the box that has the cell at the edge. On a face it is in the boxes on both sides.
+// nearest to the box that has the cell at the edge. (On a face it is in the box above it.)
 //
 // What is left is a handful of boxes for a whole column of cells (Near), each so far away without the depth, and for a cell
 // the least of their sums.
@@ -141,7 +139,8 @@ ALWAYS_INLINE i64 square_beyond(i64 value, i64 min, i64 max) {
 class ClimateIndex {
   public:
     struct Near {
-        static constexpr u32 kMost = 80;  // (32 boxes that meet in a corner, at two depths, and the few of other depths)
+        static constexpr u32 kMost =
+            80;  // (of a pack's many may be as near as another; of the jar's there is one a depth, and few of other depths)
         static constexpr u32 kMostRanges = 32;
         u32 count = 0;
         i32 leaf[kMost];
@@ -192,36 +191,23 @@ class ClimateIndex {
             ++count;
         };
         if (grids_ != 0) {
-            u32 at[32] = {0}, ways = 1;  // the cells it lies in: two along every parameter in which it is on a face
-            i64 beyond = 0;
+            u32 at = 0;  // the cell it lies in
+            // (All of these boxes have the offset that is nothing, and from that as well everything is one away.)
+            i64 so_far = square_beyond(t.v[6], 0, 0);
             for (u32 p = 0; p < kPlace; ++p) {
                 const std::vector<i32>& faces = faces_[p];
                 const i64 v = t.v[kOf[p]];
                 const u32 last = static_cast<u32>(faces.size()) - 2;  // the last of the ranges between two faces
                 u32 range = 0;
-                bool face = false;
-                if (v <= faces.front()) {
-                    beyond += (faces.front() - v) * (faces.front() - v);
-                } else if (v >= faces.back()) {
-                    range = last;
-                    beyond += (v - faces.back()) * (v - faces.back());
-                } else {
+                if (v <= faces.front())
+                    so_far += (faces.front() - v) * (faces.front() - v);
+                else if (v >= faces.back())
+                    range = last, so_far += (v - faces.back() + 1) * (v - faces.back() + 1);
+                else
                     while (faces[range + 1] <= v) ++range;
-                    face = faces[range] == v;
-                }
-                for (u32 i = 0; i < ways; ++i) at[i] = at[i] * (last + 1) + range;
-                if (UNLIKELY(face)) {
-                    for (u32 i = 0; i < ways; ++i) at[ways + i] = at[i] - 1;
-                    ways *= 2;
-                }
+                at = at * (last + 1) + range;
             }
-            for (u32 g = 0; g < grids_; ++g) {
-                const u32 first = count;
-                for (u32 i = 0; i < ways; ++i) {
-                    const i32 leaf = cell_[g][at[i]];
-                    if (std::find(out.leaf + first, out.leaf + count, leaf) == out.leaf + count) add(leaf, beyond);
-                }
-            }
+            for (u32 g = 0; g < grids_; ++g) add(cell_[g][at], so_far);
         }
         for (const i32 leaf : others_) {
             const wg::ClimateNode& n = wg::kClimate[leaf];
@@ -307,7 +293,7 @@ class ClimateIndex {
                 if (!enter(grid, leaf)) return false;
             if (std::find(grid.begin(), grid.end(), kNone) != grid.end()) return false;
         }
-        return others_.size() + 32 * grids_ <= Near::kMost;
+        return others_.size() + grids_ <= Near::kMost;
     }
 
     // The boxes that span one range of depths, eight to a block: of each parameter but the depth the eight least and the eight
@@ -380,7 +366,8 @@ class ClimateIndex {
     ALWAYS_INLINE static Eighth away(const Eight& of, const __m256i (&t)[kSix]) {
         Eighth out{_mm256_setzero_si256(), _mm256_setzero_si256()};
         for (u32 p = 0; p < kSix; ++p) {
-            const __m256i above = _mm256_sub_epi32(t[p], _mm256_load_si256(reinterpret_cast<const __m256i*>(of.max[p])));
+            const __m256i above = _mm256_sub_epi32(_mm256_add_epi32(t[p], _mm256_set1_epi32(1)),
+                                                   _mm256_load_si256(reinterpret_cast<const __m256i*>(of.max[p])));
             const __m256i below = _mm256_sub_epi32(_mm256_load_si256(reinterpret_cast<const __m256i*>(of.min[p])), t[p]);
             const __m256i d = _mm256_max_epi32(_mm256_max_epi32(above, below), _mm256_setzero_si256()),
                           odd = _mm256_srli_epi64(d, 32);
@@ -935,11 +922,7 @@ void spawn_origin(Sampler& sampler, const wg::Preset& preset, i32& x, i32& z) {
         for (const u32 count : counts) {
             i64 of_point = 0;
             for (u32 i = count; i != 0; --i, ++p) {
-                // Climate.Parameter.distance
-                const i64 value = values[*its++];
-                const i64 above = java_sub(value, p->max), below = java_sub(p->min, value);
-                const i64 d = above > 0 ? above : std::max<i64>(below, 0);
-                of_point = java_add(of_point, java_mul(d, d));
+                of_point = java_add(of_point, square_beyond(values[*its++], p->min, p->max));
             }
             least = std::min(least, of_point);
         }

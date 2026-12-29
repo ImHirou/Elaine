@@ -136,6 +136,15 @@ TEST_F(PackTests, WhatIsNoEnvironmentIsNamed) {
     }
 }
 
+// A rule that is beyond what it may be is refused in the words that 26.4 has for its rules (ExtraCodecs.inRange).
+TEST_F(PackTests, ARuleOutOfItsRangeIsSaidToBe) {
+    EXPECT_FALSE(environment("{\"type\":\"game_rules\",\"rules\":{\"random_tick_speed\":-1}}"));
+    bool said = false;
+    for (const auto& [id, why] : wrong) said |= why.find("Value must be within range [0..+\u221e): -1") != std::string::npos;
+    EXPECT_TRUE(said) << (wrong.empty() ? "" : wrong.front().second);
+    EXPECT_FALSE(environment("{\"type\":\"game_rules\",\"rules\":{\"respawn_radius\":-2}}"));
+}
+
 // Two that are made of one another, by way of a third that is written out; and one of two of one of two: 2^n of them.
 TEST_F(PackTests, AnEnvironmentHasAnEnd) {
     const auto of = [](const std::string& names) { return "={\"type\":\"all_of\",\"definitions\":[" + names + "]}"; };

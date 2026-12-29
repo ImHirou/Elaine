@@ -360,10 +360,10 @@ def test_sites_body_lightning_is_seen_and_called(srv: Server):
 
 @test()
 def test_sites_body_every_change_of_its_effects_is_told(srv: Server):
-    """ServerPlayer.onEffectAdded: EFFECTS_CHANGED with every effect that comes. An advancement asks for seventeen at once: it is done with the
-    last, and not with sixteen of them and one that went again."""
+    """ServerPlayer.onEffectAdded: EFFECTS_CHANGED with every effect that comes. An advancement asks for eighteen at once: it is done with the
+    last, and not with seventeen of them and one that went again."""
     a = wet_start(srv)
-    names = ("fire_resistance", "infested", "invisibility", "jump_boost", "night_vision", "oozing", "poison", "regeneration", "resistance",
+    names = ("fire_resistance", "freezing", "infested", "invisibility", "jump_boost", "night_vision", "oozing", "poison", "regeneration", "resistance",
              "slow_falling", "slowness", "speed", "strength", "water_breathing", "weakness", "weaving", "wind_charged")
     run_command(a, "effect give @s minecraft:wind_charged 1000")
     run_command(a, "effect clear @s minecraft:wind_charged")

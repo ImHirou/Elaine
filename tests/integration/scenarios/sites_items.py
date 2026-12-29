@@ -94,7 +94,7 @@ def sites_items_what_is_used_is_counted_once(srv: Server):
     run_command(a, "setblock 8 -61 12 water")
     raise_("kLilyPad", 0.0, 23.4)
     assert collect(a).get((8, -60, 12)) == mc.BLOCK["kLilyPad"]
-    assert _items_counted(a) == {}, "a lily pad is placed, and not used"
+    assert _items_counted(a) == {"used/lily_pad": 1}, "a lily pad is placed, and used (PlaceOnFluidBlockItem.use: 26.4)"
 
     run_command(a, "setblock 12 -60 8 jukebox")
     point("kMusicDisc13", (12, -60, 8))

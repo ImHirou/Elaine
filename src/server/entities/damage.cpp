@@ -650,7 +650,8 @@ void Game::tell_of_hit(u32 slot, const DamageSource& source, float original, flo
     const bool blocked = kept.has_value();
     if (row < np) {
         Criteria::entity_hurt_player(*this, row, source, original, damage, blocked);
-        if (blocked && *kept > 0.0f && *kept < kMostCounted) award_stat(row, stat::gen::kDamageBlockedByShield, tenths(*kept));
+        // (Nought of a snowball, too: an objective of it has a score of this player from then on.)
+        if (blocked && *kept < kMostCounted) award_stat(row, stat::gen::kDamageBlockedByShield, tenths(*kept));
     }
     if (const u32 by = player_behind_hit(source); UNLIKELY(by != kNone))
         Criteria::player_hurt_entity(*this, by, row, source, original, damage, blocked);
@@ -1169,10 +1170,9 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             break;
         }
         case gp::kFallTurtleEgg: {  // TurtleEggBlock.fallOn: an egg may break under what is no zombie, then Block's
-            const u32 type = ents_.type[row];
-            const bool zombie = type == entity_type::kZombie || type == entity_type::kHusk || type == entity_type::kDrowned ||
-                                type == entity_type::kZombieVillager || type == entity_type::kZombifiedPiglin;
-            if (!zombie) trample_egg(row, at, 3);
+            // ("if (!(entity instanceof Zombie))")
+            if (!std::binary_search(std::begin(gen::mobs::kZombies), std::end(gen::mobs::kZombies), ents_.type[row]))
+                trample_egg(row, at, 3);
             cause_fall_damage(row, distance * static_cast<double>(1.0f - on.fall_reduction), 1.0f, dmg::kFall);
             break;
         }
