@@ -21,9 +21,9 @@ namespace server {
 // ServerboundCustomPayloadPacket.STREAM_CODEC, ServerCommonPacketListenerImpl.handleCustomPayload and ClientDebugInfo, which
 // goes with its connection from the configuration to play (CommonListenerCookie) and from a dimension to the next.
 struct ClientSays {
-    static constexpr u32 kMostUnknown = 32767;     // DiscardedPayload.codec: bytes, of a channel that is not one of the two
-    static constexpr u32 kMostMods = 8192;         // ModListPayload.MAX_MOD_ENTRY_COUNT
-    static constexpr u32 kMostOfAMod = 32;         // PropertyMap.MAX_PROPERTY_COUNT
+    static constexpr u32 kMostUnknown = 32767;      // DiscardedPayload.codec: bytes, of a channel that is not one of the two
+    static constexpr u32 kMostMods = 8192;          // ModListPayload.MAX_MOD_ENTRY_COUNT
+    static constexpr u32 kMostOfAMod = 32;          // PropertyMap.MAX_PROPERTY_COUNT
     static constexpr u32 kMostProperties = 262144;  // ClientDebugInfo.MAX_ALLOWED_PROPERTIES: of all of them
     // Of so many it is remembered that they were said. (Vanilla keeps them all. Who has more can say one of the others twice.)
     static constexpr usize kMostKept = 1024;

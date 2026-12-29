@@ -191,7 +191,8 @@ void Costs::volume(u32 id, const Volume& v) {
             break;
         }
         case Op::kUpscale: {
-            // (Sampler::upscaled_volume: the corners themselves, the cells about the blocks, or those about every block of a box.)
+            // (Sampler::upscaled_volume: the corners themselves, the cells about the blocks, or those about every block of a
+            // box.)
             const auto of_corners = [](i32 size, i32 min, i32 step, i32 cell, Upscale mode) {
                 return (step % cell == 0 || size == 1) && floor_mod64(i64{min}, cell) == 0 && exact_on_corner(mode);
             };
@@ -351,7 +352,8 @@ void Costs::value(u32 id, i32 x, i32 y, i32 z) {
                 return static_cast<i32>(std::max<i64>(from, INT32_MIN));
             };
             const auto of = [&](u32 axis) { return sample_count(upscale_of(n.list, axis)); };
-            const Volume corners{of(0), of(1), of(2), corner(x, n.i0, 0), corner(y, n.i1, 1), corner(z, n.i2, 2), n.i0, n.i1, n.i2};
+            const Volume corners{of(0), of(1), of(2), corner(x, n.i0, 0), corner(y, n.i1, 1), corner(z, n.i2, 2),
+                                 n.i0,  n.i1,  n.i2};
             const u64 held = held_;
             hold(64);
             if (!wrong_) volume(n.a, corners);

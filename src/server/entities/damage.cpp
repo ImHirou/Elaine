@@ -1095,7 +1095,8 @@ constexpr u8 kFallWater = 1, kFallLadder = 2, kFallVines = 3, kFallWeepingVines 
 
 // LivingEntity.causeFallDamage: a fall of so far hurts by the blocks past what is safe
 // (calculateFallDamage), with the thud of its kind - a small one, or a big one for more than
-// four points - and with the sound of the block it fell on (playBlockFallSound). True: it hurts - whether that hurt anybody or not.
+// four points - and with the sound of the block it fell on (playBlockFallSound). True: it hurts - whether that hurt anybody or
+// not.
 bool Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type) {
     const u32 kind = ents_.type[row], slot = ents_.slot[row];
     const dmg::Entity& e = dmg::kEntity[kind];
@@ -1197,8 +1198,8 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
         }
         case gp::kFallHay: cause_fall_damage(row, distance, 0.2f, dmg::kFall); break;
         case gp::kFallHoney: {
-            // HoneyBlock.fallOn: the slide first, and of a fall that hurts the block's own sound behind it - which playBlockFallSound
-            // has made once already.
+            // HoneyBlock.fallOn: the slide first, and of a fall that hurts the block's own sound behind it - which
+            // playBlockFallSound has made once already.
             const auto heard = [&](u32 sound, float volume, float pitch) {  // Entity.playSound; Player's: to all but itself
                 const bool player = row < players_.size();
                 const entity::Cold* cold = ents_.cold(row);

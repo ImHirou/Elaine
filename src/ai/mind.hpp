@@ -32,9 +32,9 @@ struct Self {
     // ...and those a search goes by, where they are others: what the mob makes of its own as NodeEvaluator.prepare begins
     // one (Mob.onPathfindingStart) and takes back as it is done (onPathfindingDone). Null: `malus`.
     const float* search_malus = nullptr;
-    bool rides = false;                                        // isPassenger()
+    bool rides = false;      // isPassenger()
     bool look_held = false;  // !isLookControlActive(): somebody turned it since its last tick (Mind::bits, kLookHeld)
-    world::Who who;                                            // who it is to a collision shape that asks
+    world::Who who;          // who it is to a collision shape that asks
     u8 max_head_x = 40, max_head_y = 75, head_rot_speed = 10;  // getMaxHeadXRot(), getMaxHeadYRot(), getHeadRotSpeed()
     bool has_home = false;                                     // Creaking.getHomePos() is there: the heart it is bound to...
     i32 home[3] = {0, 0, 0};  // ...and which block that is: what its search goes no further from (kNavCreaking)
