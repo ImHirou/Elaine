@@ -366,7 +366,7 @@ void Game::teleport_randomly(u32 pi, float diameter, bool trail) {
     for (u32 attempt = 0; attempt < 16; ++attempt) {
         double xx = x0 + (random_double() - 0.5) * static_cast<double>(diameter);
         const double drawn = y0 + (random_double() - 0.5) * static_cast<double>(diameter);
-        // "Mth.clamp(..., level.getMinY(), level.getMinY() + level.getLogicalHeight() - 1)": not over the nether's roof
+        // "Math.clamp(..., level.getMinY(), level.getMinY() + level.getLogicalHeight() - 1)": not over the nether's roof
         const i32 top = world_.min_y() + dim_type_.logical_height - 1;
         double y = worldgen::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(top));
         double zz = z0 + (random_double() - 0.5) * static_cast<double>(diameter);

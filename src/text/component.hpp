@@ -18,8 +18,8 @@
 // layer: set_dialogs), and the hover events show_text, show_entity and show_item (its stack's components
 // through the item layer too: set_item_components).
 // Not read, and answered kUnsupported: a show_item whose stack has a component the item layer does not read; a
-// show_entity whose UUID is spelled otherwise than UUID.toString spells it; a shadow colour given as four floats; a URL
-// that is not plainly one (Java's URI parser decides those).
+// show_entity whose UUID is spelled otherwise than UUID.toString spells it, and may be one all the same; a URL
+// of http or https that is not plainly one (Java's URI parser decides those).
 #pragma once
 
 #include <functional>
@@ -43,7 +43,13 @@ enum class Result : u8 {
 // type byte and payload, without a name. Otherwise `out` holds rubbish past its old length.
 // The scratch space is the thread's own (thread_local); a show_item's components are read as a
 // patch of the thread's store (item::patches()), so a thread with one only.
-Result transcode(nbt::Tag tag, base::ByteBuf& out);
+//
+// `partial`: for a tag that the world has kept (item/codec.hpp: value_from_nbt), of which vanilla goes on with what could be
+// read. A child and an argument that are none are not there, nor is a field of the style or of what is under the mouse that a
+// record may do without. What says what the text is has to be right - and all that lies in it, where only its fields say of which
+// type it is (ComponentSerialization.FuzzyCodec takes no type of which something was wrong). (A dialog of a click with a mistake
+// in it is none here.)
+Result transcode(nbt::Tag tag, base::ByteBuf& out, bool partial = false);
 
 // The fields of a click event by themselves, its action said beside them ("run_command"), as entries of the compound
 // that is open: what an action of a dialog has (StaticAction), whose `type` is the action's name.
@@ -85,9 +91,9 @@ void set_compilers(const Compilers& all);
 
 // The components of the stack a hover event shows (show_item) are read by the item layer, which
 // sits above this one: it hands over what reads `components` as DataComponentPatch.CODEC does
-// and appends the payload of the compound vanilla writes for them. Until it has, such a stack
+// and appends the payload of the compound vanilla writes for them (`partial`: transcode's). Until it has, such a stack
 // is kUnsupported.
-using ItemComponents = Result (*)(nbt::Tag components, base::ByteBuf& out);
+using ItemComponents = Result (*)(nbt::Tag components, base::ByteBuf& out, bool partial);
 void set_item_components(ItemComponents codec);
 // Likewise a dialog that a click opens (show_dialog): it reads one - by its name, or written out - as Dialog.CODEC does, and
 // appends the tag vanilla writes for it, its type first (item/dialog.hpp).

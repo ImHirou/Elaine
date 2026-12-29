@@ -76,7 +76,9 @@ counted against.
 
 One function, `Game::Gate::put` / `take` (`access_.apply`, then `tell_hub`), or for the whitelist its two lines. What follows from it:
 
-- **Who is put out**: the command's game disconnects its own players behind the answer, as in vanilla; the hub everyone the roster has, wherever
+- **Who is put out** is told so at once and leaves the world as the tick comes to its connection (`Game::kick`, `let_go`; since 26.4 vanilla
+  has it so): the rest of that tick's lines find it there, and "left the game" comes behind their answers. The command's game disconnects its
+  own players behind the answer, as in vanilla; the hub everyone the roster has, wherever
   each is by then, itself on its way between two games or not yet arrived (`Hub::kick`). Whoever is gone already is nobody's.
 - `kickUnlistedPlayers` (`enforce-whitelist`) is asked where vanilla asks it - `on`, `remove`, `reload`, `/deop` - and asks the list alone: an
   operator who is not on it is put out, and may come back.

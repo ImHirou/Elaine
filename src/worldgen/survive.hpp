@@ -74,12 +74,6 @@ bool survives(Level& level, const proto::gen::worldgen::feature::Survive& rule, 
             const u32 below = level.block(x, y - 1, z);
             return state_in(rule.a, below) || (state_in(rule.b, level.block(x, y, z)) && state_in(rule.c, below));
         }
-        case ft::SurviveOp::kMushroom: {
-            // MushroomBlock: on mycelium and the like whatever the light, else in the dark on a whole block.
-            const u32 below = level.block(x, y - 1, z);
-            if (state_in(rule.a, below)) return true;
-            return level.raw_brightness(x, y, z) < 13 && state_in(rule.b, below);
-        }
         case ft::SurviveOp::kCrop:
             // CropBlock: in the light, on farmland.
             return level.raw_brightness(x, y, z) >= 8 && state_in(rule.a, level.block(x, y - 1, z));

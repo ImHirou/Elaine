@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -53,7 +54,7 @@ struct Out {
     base::ByteBuf& b;
     // What cannot be read takes nothing else with it, at any depth (DataResult's partial value, which a saved tag is read with:
     // TagValueInput.read): an element is not in its list, an entry not in its map, and a field that a record may do without is
-    // not there. Else the whole is wrong.
+    // not there, or what it is where nothing is said. Else the whole is wrong.
     bool partial = false;
     void u8v(u8 v) {
         *b.reserve(1) = v;
@@ -88,9 +89,21 @@ bool as_int(Tag t, i32& v) {
 }
 bool as_float(Tag t, float& v) {
     if (!t.numeric()) return false;
-    v = t.as_float();
+    v = t.as_float() + 0.0f;  // (no tag has a -0.0: FloatTag.valueOf, DoubleTag.valueOf)
     return true;
 }
+// ...within a range (Codec.intRange, ExtraCodecs.floatRange): one beyond it is an error with nothing in its place, so of what is
+// kept a field that has it is not there. (By Float.compareTo: a NaN is above all there is.)
+template <i32 kLeast, i32 kMost = INT32_MAX>
+bool as_int_of(Tag t, i32& v) {
+    return as_int(t, v) && v >= kLeast && v <= kMost;
+}
+template <u32 kMost>
+bool as_float_to(Tag t, float& v) {
+    return as_float(t, v) && v >= 0.0f && v <= static_cast<float>(kMost);
+}
+bool as_amount(Tag t, float& v) { return as_float(t, v) && v >= 0.0f && v <= FLT_MAX; }   // NON_NEGATIVE_FLOAT
+bool as_positive(Tag t, float& v) { return as_float(t, v) && v > 0.0f && v <= FLT_MAX; }  // POSITIVE_FLOAT
 // Codec.BOOL: NbtOps.getBooleanValue - a number whose doubleValue() is not 0.
 bool as_bool(Tag t, bool& v) {
     if (!t.numeric()) return false;
@@ -142,22 +155,33 @@ bool as_enum(Tag t, Names names, u32& id) {
     return true;
 }
 
-// An optional field of a record: absent is `fallback`; present and wrong is the record's error.
+// An optional field of a record: absent is `fallback`; present and wrong is the record's error - or, of what is kept, `fallback`
+// too (OptionalFieldCodec: "setPartial(parsed.resultOrPartial())").
 template <class T, class Read>
-bool optional(Tag record, std::string_view key, T& v, T fallback, Read read) {
+bool optional(const Out& out, Tag record, std::string_view key, T& v, T fallback, Read read) {
     v = fallback;
     const Tag field = record.get(key);
-    return !field || read(field, v);
+    if (!field || read(field, v)) return true;
+    v = fallback;
+    return out.partial;
 }
 
+// How many a list may have, and has to (Codec.listOf(min, max)).
+struct Size {
+    u32 least = 0, most = ~0u;
+};
 // What a list holds - ListCodec, and BaseMapCodec of a map's entries -, behind how many there are and `ahead` more: `one` puts
-// one of them into the Out it is handed.
+// one of them into the Out it is handed. Nothing is written where it is wrong.
 template <class Tags, class One>
-Verdict all_of(Tags&& tags, Out& out, One&& one, u32 ahead = 0) {
+Verdict all_of(Tags&& tags, Out& out, One&& one, u32 ahead = 0, Size size = {}) {
     base::ByteBuf read;
     Out to{read, out.partial};
     u32 n = 0;
     for (const Tag t : tags) {
+        if (n == size.most) {  // (of one that is too long, the first that there may be)
+            if (!out.partial) return kBad;
+            break;
+        }
         const u32 at = read.len;
         if (const Verdict v = one(t, to); v == kOk)
             ++n;
@@ -166,8 +190,17 @@ Verdict all_of(Tags&& tags, Out& out, One&& one, u32 ahead = 0) {
         else
             return v;
     }
+    if (n < size.least) return kBad;
     out.varint(n + ahead);
     out.bytes({read.data, read.len});
+    return kOk;
+}
+// ...a field of a record that is an empty list where it is left out.
+template <class One>
+Verdict some_of(Tag field, Out& out, One&& one, Size size = {}) {
+    if (field.collection()) return all_of(field.elements(), out, one, 0, size);
+    if (field && !out.partial) return kBad;
+    out.varint(0);
     return kOk;
 }
 
@@ -184,9 +217,41 @@ Verdict maybe(Tag field, Out& out, Read&& read) {
     return kOk;
 }
 
+// ...what such a field, or a list, may have.
+Verdict identifier_from(Tag t, Out& out) {
+    std::string id;
+    if (!as_identifier(t, id)) return kBad;
+    out.str(id);
+    return kOk;
+}
+Verdict bool_from(Tag t, Out& out) {
+    bool v;
+    if (!as_bool(t, v)) return kBad;
+    out.u8v(v);
+    return kOk;
+}
+Verdict int_from(Tag t, Out& out) {
+    i32 v;
+    if (!as_int(t, v)) return kBad;
+    out.be32(static_cast<u32>(v));
+    return kOk;
+}
+Verdict float_from(Tag t, Out& out) {
+    float v;
+    if (!as_float(t, v)) return kBad;
+    out.be32(std::bit_cast<u32>(v));
+    return kOk;
+}
+Verdict string_from(Tag t, Out& out) {
+    std::string v;
+    if (!as_string(t, v)) return kBad;
+    out.str(v);
+    return kOk;
+}
+
 // ComponentSerialization.CODEC over a tag: the tag vanilla writes for it.
 Verdict text_from(Tag t, Out& out) {
-    switch (text::transcode(t, out.b)) {
+    switch (text::transcode(t, out.b, out.partial)) {
         case text::Result::kOk: return kOk;
         case text::Result::kInvalid: return kBad;
         default: return kNotRead;
@@ -386,10 +451,7 @@ Verdict template_from(Tag t, Out& out) {
     const u32 item = world::find_item(name);
     i32 count;
     if (item == world::kNoId || item == 0) return kBad;
-    if (!optional(t, "count", count, 1, as_int) || count < 1 || count > 99) {
-        if (!out.partial) return kBad;
-        count = 1;
-    }
+    if (!optional(out, t, "count", count, 1, as_int_of<1, 99>)) return kBad;
     out.varint(item);
     out.varint(static_cast<u32>(count));
     if (const Tag components = t.get("components")) return patch_wire_from(components, out);
@@ -563,56 +625,90 @@ bool as_limited(Tag t, u32 max, std::string& v) {
 bool as_player_name(Tag t, std::string& v) {
     return as_limited(t, 16, v) && std::all_of(v.begin(), v.end(), [](char c) { return c > 32 && c < 127; });
 }
-// UUIDUtil.CODEC: four ints, as an array or a list; into the two longs of the wire.
+// UUIDUtil.CODEC: four ints, as an array or a list; into the two longs of the wire. (Of more, the first - and an error:
+// Util.fixedSize.)
 bool uuid_from(Tag t, Out& out) {
-    if (!t.collection() || t.size() != 4) return false;
+    if (!t.collection() || t.size() < 4 || (t.size() > 4 && !out.partial)) return false;
+    u32 n = 0;
     for (const Tag e : t.elements()) {
         if (!e.numeric()) return false;
-        out.be32(static_cast<u32>(e.as_int()));
+        if (n++ < 4) out.be32(static_cast<u32>(e.as_int()));
     }
     return true;
 }
-// ExtraCodecs.PROPERTY_MAP: a map of names to lists of values, or a list of {name, value, signature}.
-Verdict properties_from(Tag t, Out& out) {
-    if (!t) {
-        out.varint(0);
-        return kOk;
-    }
+// Codec.sizeLimitedString(max), of a list or a record.
+Verdict limited_from(Tag t, Out& out, u32 max) {
+    std::string v;
+    if (!as_limited(t, max, v)) return kBad;
+    out.str(v);
+    return kOk;
+}
+// ExtraCodecs.PROPERTY_MAP: a map of names to lists of values, or a list of {name, value, signature}. `whole`: nothing in it was
+// wrong.
+constexpr u32 kMostProperties = 16;
+Verdict properties_from(Tag t, Out& out, bool& whole) {
+    whole = true;
     base::ByteBuf list;
-    Out to{list};
+    Out to{list, out.partial};
     u32 n = 0;
+    const auto wrong = [&] { return whole = false, out.partial; };
     if (t.type == nbt::kCompound) {  // (the order of a map that was read from a tag: that of its HashMap)
-        if (t.size() > 16) return kBad;
         std::vector<Tag> entries;
         nbt::map_order(t, entries);
+        u32 names = 0;
         for (const Tag e : entries) {
-            if (!e.collection()) return kBad;
+            if (!e.collection()) {
+                if (!wrong()) return kBad;
+                continue;
+            }
+            ++names;
             const std::string name = nbt::to_utf8(e.name());
             for (const Tag value : e.elements()) {
                 std::string v;
-                if (!as_string(value, v)) return kBad;
+                if (!as_string(value, v)) {
+                    if (!wrong()) return kBad;
+                    continue;
+                }
                 to.str(name);
                 to.str(v);
                 to.u8v(0);
                 ++n;
             }
         }
-    } else {
-        if (!t.collection() || t.size() > 16) return kBad;
-        for (const Tag e : t.elements()) {
-            std::string name, value, signature;
-            const Tag sig = e.get("signature");
-            if (e.type != nbt::kCompound || !as_limited(e.get("name"), 64, name) || !as_limited(e.get("value"), 32767, value) ||
-                (sig && !as_limited(sig, 1024, signature)))
-                return kBad;
-            to.str(name);
-            to.str(value);
-            to.u8v(static_cast<bool>(sig));
-            if (sig) to.str(signature);
-            ++n;
+        if (names > kMostProperties) {  // (an error with nothing in its place)
+            if (!wrong()) return kBad;
+            n = list.len = 0;
         }
+    } else if (t.collection()) {
+        for (const Tag e : t.elements()) {
+            if (n == kMostProperties) {
+                if (!wrong()) return kBad;
+                break;
+            }
+            const u32 at = list.len;
+            const Verdict v = [&] {
+                if (e.type != nbt::kCompound) return kBad;
+                if (const Verdict name = limited_from(e.get("name"), to, 64); name != kOk) return name;
+                if (const Verdict value = limited_from(e.get("value"), to, 32767); value != kOk) return value;
+                const Tag signature = e.get("signature");
+                std::string sig;
+                const bool is = signature && as_limited(signature, 1024, sig);
+                if (signature && !is && !wrong()) return kBad;
+                to.u8v(is);
+                if (is) to.str(sig);
+                return kOk;
+            }();
+            if (v == kOk) {
+                ++n;
+                continue;
+            }
+            if (!wrong()) return v;
+            list.len = at;
+        }
+    } else if (t && !wrong()) {
+        return kBad;
     }
-    if (n > 16) return kNotRead;  // more than a packet may carry (writeCount): vanilla takes it and cannot send it
+    if (n > kMostProperties) return kNotRead;  // more than a packet may carry (writeCount): vanilla takes it and cannot send it
     out.varint(n);
     out.bytes({list.data, list.len});
     return kOk;
@@ -636,10 +732,15 @@ Verdict profile_from(Tag t, Out& out) {
     if (t.type != nbt::kCompound) return kBad;
     const Tag id = t.get("id"), named = t.get("name");
     if (named && !as_player_name(named, name)) return kBad;
-    base::ByteBuf uuid;
-    Out to_uuid{uuid};
+    // (Codec.mapEither: of two that are both wrong the second - a part of a profile -, where both of them have a value: who has
+    // an id and a name keeps them without the properties that are none.)
+    const bool in_part = out.partial && id && named;
+    base::ByteBuf uuid, properties;
+    Out to_uuid{uuid, in_part}, to_properties{properties, in_part};
+    bool right;
     if (id && !uuid_from(id, to_uuid)) return kBad;
-    const bool whole = id && named;
+    if (const Verdict v = properties_from(t.get("properties"), to_properties, right); v != kOk) return v;
+    const bool whole = id && named && right && id.size() == 4;
     out.u8v(whole);
     if (whole) {
         out.bytes({uuid.data, uuid.len});
@@ -650,21 +751,16 @@ Verdict profile_from(Tag t, Out& out) {
         out.u8v(static_cast<bool>(id));
         if (id) out.bytes({uuid.data, uuid.len});
     }
-    if (const Verdict v = properties_from(t.get("properties"), out); v != kOk) return v;
-    for (const std::string_view key : {"texture", "cape", "elytra"}) {  // PlayerSkin.Patch
-        const Tag texture = t.get(key);
-        std::string asset;
-        if (texture && !as_identifier(texture, asset)) return kBad;
-        out.u8v(static_cast<bool>(texture));
-        if (texture) out.str(asset);
-    }
-    const Tag model = t.get("model");
-    u32 kind = 0;
-    static constexpr std::string_view kModels[] = {"slim", "wide"};
-    if (model && !as_enum(model, kModels, kind)) return kBad;
-    out.u8v(static_cast<bool>(model));
-    if (model) out.u8v(kind == 0);
-    return kOk;
+    out.bytes({properties.data, properties.len});
+    for (const std::string_view key : {"texture", "cape", "elytra"})  // PlayerSkin.Patch
+        if (const Verdict v = maybe(t.get(key), out, identifier_from); v != kOk) return v;
+    return maybe(t.get("model"), out, [](Tag model, Out& to) {
+        static constexpr std::string_view kModels[] = {"slim", "wide"};
+        u32 kind;
+        if (!as_enum(model, kModels, kind)) return kBad;
+        to.u8v(kind == 0);
+        return kOk;
+    });
 }
 
 void profile_to(Reader& in, nbt::Writer& w) {
@@ -714,7 +810,7 @@ bool has_property(u32 block, std::string_view name) {
     return false;
 }
 
-Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
+Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w, bool partial) {
     switch (type) {
         case component::kIntangibleProjectile:  // Unit.CODEC: any map
             if (t.type != nbt::kCompound) return kBad;
@@ -723,13 +819,15 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
             return kOk;
         case component::kRecipes: {  // Recipe.KEY_CODEC.listOf(): the keys of recipes, which are any identifiers
             if (!t.collection()) return kBad;
+            std::vector<std::string> keys;
+            for (const Tag key : t.elements())
+                if (std::string name; as_identifier(key, name))
+                    keys.push_back(std::move(name));
+                else if (!partial)
+                    return kBad;
             w.root(nbt::kList);
-            w.begin_list(t.size() ? nbt::kString : nbt::kEnd, t.size());
-            for (const Tag key : t.elements()) {
-                std::string name;
-                if (!as_identifier(key, name)) return kBad;
-                w.put_string(name);
-            }
+            w.begin_list(keys.empty() ? nbt::kEnd : nbt::kString, static_cast<u32>(keys.size()));
+            for (const std::string& key : keys) w.put_string(key);
             return kOk;
         }
         case component::kDispenseBehavior: {  // DispenseBehavior.CODEC (RegistryFileCodec): an entry's name, or a list written
@@ -744,7 +842,7 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
             if (t.collection() && t.size() > kMostDispenseBehaviors) return kNotRead;
             std::vector<DispenseBehavior> all;
             std::string why;
-            if (!read_dispense_behaviors(t, all, why)) return kBad;
+            if (!read_dispense_behaviors(t, all, why, partial)) return kBad;
             w.root(nbt::kList);
             w.begin_list(all.empty() ? nbt::kEnd : nbt::kCompound, static_cast<u32>(all.size()));
             write_dispense_behaviors(all, w);
@@ -754,10 +852,10 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
             std::string table;
             if (t.type != nbt::kCompound || !as_identifier(t.get("loot_table"), table)) return kBad;
             const Tag seed = t.get("seed");
-            if (seed && !seed.numeric()) return kBad;
+            if (seed && !seed.numeric() && !partial) return kBad;
             w.root(nbt::kCompound);
             w.put_string("loot_table", table);
-            if (seed && seed.as_long() != 0) w.put_long("seed", seed.as_long());
+            if (seed.numeric() && seed.as_long() != 0) w.put_long("seed", seed.as_long());
             w.end_compound();
             return kOk;
         }
@@ -770,8 +868,10 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
                 u32 kind;
                 const Tag x = e.get("x"), z = e.get("z"), rotation = e.get("rotation");
                 if (e.type != nbt::kCompound || !as_entry(e.get("type"), sreg::kMapDecorationTypeNames, kind) || !x.numeric() ||
-                    !z.numeric() || !rotation.numeric())
+                    !z.numeric() || !rotation.numeric()) {
+                    if (partial) continue;
                     return kBad;
+                }
                 w.entry(nbt::kCompound, e.name());
                 w.put_string("type", sreg::kMapDecorationTypeNames[kind]);
                 w.put_double("x", x.as_double());
@@ -791,11 +891,15 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
                 std::string block, property;
                 proto::Identifier id;
                 const std::string key = nbt::to_utf8(e.name());  // (the identifier is views into it)
-                if (!proto::parse_identifier(key, id) || !as_string(e, property)) return kBad;
-                block.assign(id.ns).append(":").append(id.path);
-                const u32 b = world::find_block(block);
-                if (b == world::kNoId || !has_property(b, property)) return kBad;
-                w.put_string(block, property);
+                u32 b = world::kNoId;
+                if (proto::parse_identifier(key, id) && as_string(e, property)) {
+                    block.assign(id.ns).append(":").append(id.path);
+                    b = world::find_block(block);
+                }
+                if (b != world::kNoId && has_property(b, property))
+                    w.put_string(block, property);
+                else if (!partial)
+                    return kBad;
             }
             w.end_compound();
             return kOk;
@@ -803,46 +907,31 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
         case component::kLock: {  // LockCode: an ItemPredicate - items, count, components, predicates
             if (t.type != nbt::kCompound) return kBad;
             w.root(nbt::kCompound);
+            // (Each of them may be left out; one of a kept lock that is none is, and the lock asks less than it did.)
             if (const Tag items = t.get("items")) {  // a HolderSet of items: "#tag", one name, or a list of names
-                std::string name;
-                if (items.type == nbt::kString && items.str().starts_with('#')) {
-                    const std::string tag = nbt::to_utf8(items.str()).substr(1);
-                    proto::Identifier id;
-                    if (!proto::parse_identifier(tag, id)) return kBad;
-                    name.assign(id.ns).append(":").append(id.path);
-                    if (!registry_has_tag("minecraft:item", name)) return kBad;
-                    w.put_string("items", "#" + name);
-                } else if (items.type == nbt::kString) {
-                    if (!as_identifier(items, name) || world::find_item(name) == world::kNoId) return kBad;
-                    w.put_string("items", name);
-                } else {
-                    if (!items.collection()) return kBad;
-                    std::vector<std::string> names;
-                    for (const Tag e : items.elements()) {
-                        if (!as_identifier(e, name) || world::find_item(name) == world::kNoId) return kBad;
-                        names.push_back(name);
-                    }
-                    if (names.size() == 1) {  // HolderSetCodec: one entry is written alone
-                        w.put_string("items", names[0]);
-                    } else {
-                        w.begin_list("items", names.empty() ? nbt::kEnd : nbt::kString, static_cast<u32>(names.size()));
-                        for (const std::string& n : names) w.put_string(n);
-                    }
+                base::ByteBuf set;
+                Out to_set{set, partial};
+                const Verdict v = holders_from(items, to_set, "minecraft:item", world::find_item);
+                if (v != kOk && !partial) return v;
+                if (v == kOk && set.data[0] == 0 && !partial) {
+                    Reader named(set.data + 1, set.len - 1);
+                    if (!registry_has_tag("minecraft:item", take_str(named))) return kBad;
                 }
+                if (Reader in(set.data, set.len); v == kOk) holders_to(in, w, "items", world::item_name);
             }
             if (const Tag count = t.get("count")) {  // MinMaxBounds.Ints: {min, max}, or one number for both
                 i32 min = 0, max = 0;
-                bool has_min = false, has_max = false;
+                bool has_min = false, has_max = false, right = true;
                 if (count.type == nbt::kCompound) {
                     const Tag lo = count.get("min"), hi = count.get("max");
-                    has_min = static_cast<bool>(lo);
-                    has_max = static_cast<bool>(hi);
-                    if ((lo && !as_int(lo, min)) || (hi && !as_int(hi, max)) || (lo && hi && min > max)) return kBad;
+                    has_min = as_int(lo, min), has_max = as_int(hi, max);
+                    right = has_min == static_cast<bool>(lo) && has_max == static_cast<bool>(hi);
                 } else {
-                    if (!as_int(count, min)) return kBad;
+                    right = has_min = has_max = as_int(count, min);
                     max = min;
-                    has_min = has_max = true;
                 }
+                if (has_min && has_max && min > max) right = has_min = has_max = false;
+                if (!right && !partial) return kBad;
                 if (has_min && has_max && min == max) {
                     w.put_int("count", min);
                 } else if (has_min || has_max) {
@@ -853,27 +942,31 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
                 }
             }
             if (const Tag components = t.get("components")) {  // DataComponentExactPredicate: components and their values
-                if (components.type != nbt::kCompound) return kBad;
+                if (components.type != nbt::kCompound && !partial) return kBad;
                 bool any = false;
                 base::ByteBuf value;
-                const nbt::ByName names(components);
-                for (const Tag e : components.entries()) {
-                    if (!names.kept(e)) continue;
-                    const std::string key = nbt::to_utf8(e.name());
-                    const u32 of = find_component(key);
+                const auto one = [&](Tag e) {
+                    const u32 of = find_component(nbt::to_utf8(e.name()));
                     if (of == kNoComponent || transient(of)) return kBad;
                     value.clear();
-                    if (const Verdict v = value_from_nbt(of, e, value); v != kOk) return v;
+                    if (const Verdict v = value_from_nbt(of, e, value, partial); v != kOk) return v;
                     if (!any) w.begin_compound("components");
                     any = true;
                     Reader stored(value.data, value.len);
                     to(of, stored, w, component::kNames[of]);
+                    return kOk;
+                };
+                if (components.type == nbt::kCompound) {
+                    const nbt::ByName names(components);
+                    for (const Tag e : components.entries())
+                        if (names.kept(e))
+                            if (const Verdict v = one(e); v != kOk && !(v == kBad && partial)) return v;
                 }
                 if (any) w.end_compound();
             }
             if (const Tag predicates = t.get("predicates")) {  // tests of components: not read
-                if (predicates.type != nbt::kCompound) return kBad;
-                if (predicates.size() != 0) return kNotRead;
+                if (predicates.type != nbt::kCompound && !partial) return kBad;
+                if (predicates.type == nbt::kCompound && predicates.size() != 0) return kNotRead;
             }
             w.end_compound();
             return kOk;
@@ -887,21 +980,22 @@ Verdict tag_component_built(u32 type, Tag t, nbt::Writer& w) {
 // `from`: the tag its Codec reads -> the bytes its StreamCodec writes (unchecked: check_value
 // follows). `to`: those bytes -> the entry its Codec writes.
 
-// Filterable.codec(Codec.string(0, max)): the text, or {raw, filtered}.
-Verdict filterable_string_from(Tag t, Out& out) {
-    std::string raw, filtered;
-    if (as_string(t, raw)) {
-        out.str(raw);
-        out.u8v(0);
-        return kOk;
+// Filterable.codec: {raw, filtered}, or what is raw alone.
+template <class Value>
+Verdict filterable_from(Tag t, Out& out, Value&& value) {
+    const Tag raw = t.type == nbt::kCompound ? t.get("raw") : Tag{};
+    if (!raw) {
+        const Verdict v = value(t, out);
+        if (v == kOk) out.u8v(0);
+        return v;
     }
-    if (t.type != nbt::kCompound || !as_string(t.get("raw"), raw)) return kBad;
-    const Tag f = t.get("filtered");
-    if (f && !as_string(f, filtered)) return kBad;
-    out.str(raw);
-    out.u8v(static_cast<bool>(f));
-    if (f) out.str(filtered);
-    return kOk;
+    const u32 at = out.b.len;
+    if (const Verdict v = value(raw, out); v != kOk) return out.b.len = at, v;
+    return maybe(t.get("filtered"), out, value);
+}
+// ...of a string of at most `max` (Codec.string(0, max)).
+Verdict filterable_string_from(Tag t, Out& out, u32 max) {
+    return filterable_from(t, out, [max](Tag of, Out& to) { return limited_from(of, to, max); });
 }
 void filterable_string_to(Reader& in, nbt::Writer& w) {  // the entries of {raw, filtered}; the compound is the caller's
     w.put_string("raw", take_str(in));
@@ -913,26 +1007,24 @@ Verdict effect_details_from(Tag t, Out& out, u32 depth) {
     i32 amplifier, duration;
     bool ambient, particles, icon;
     // ExtraCodecs.UNSIGNED_BYTE: a byte, read as 0..255.
-    if (!optional(t, "amplifier", amplifier, 0, [](Tag f, i32& v) {
+    if (!optional(out, t, "amplifier", amplifier, 0, [](Tag f, i32& v) {
             if (!f.numeric()) return false;
             v = static_cast<u8>(f.as_int());
             return true;
         }))
         return kBad;
-    if (!optional(t, "duration", duration, 0, as_int) || !optional(t, "ambient", ambient, false, as_bool) ||
-        !optional(t, "show_particles", particles, true, as_bool) || !optional(t, "show_icon", icon, particles, as_bool))
+    if (!optional(out, t, "duration", duration, 0, as_int) || !optional(out, t, "ambient", ambient, false, as_bool) ||
+        !optional(out, t, "show_particles", particles, true, as_bool) || !optional(out, t, "show_icon", icon, particles, as_bool))
         return kBad;
     out.varint(static_cast<u32>(amplifier));
     out.varint(static_cast<u32>(duration));
     out.u8v(ambient);
     out.u8v(particles);
     out.u8v(icon);
-    const Tag hidden = t.get("hidden_effect");
-    out.u8v(static_cast<bool>(hidden));
-    if (!hidden) return kOk;
-    if (hidden.type != nbt::kCompound) return kBad;
-    if (depth >= 8) return kNotRead;
-    return effect_details_from(hidden, out, depth + 1);
+    return maybe(t.get("hidden_effect"), out, [&](Tag hidden, Out& to) {
+        if (hidden.type != nbt::kCompound) return kBad;
+        return depth >= 8 ? kNotRead : effect_details_from(hidden, to, depth + 1);
+    });
 }
 void effect_details_to(Reader& in, nbt::Writer& w) {
     const u32 amplifier = in.varint();
@@ -949,15 +1041,15 @@ void effect_details_to(Reader& in, nbt::Writer& w) {
         w.end_compound();
     }
 }
-// SuspiciousStewEffects.Entry.CODEC. False: it is none.
-bool stew_entry_from(Tag t, Out& out) {
+// SuspiciousStewEffects.Entry.CODEC.
+Verdict stew_entry_from(Tag t, Out& out) {
     u32 id;
-    if (t.type != nbt::kCompound || !as_entry(t.get("id"), sreg::kMobEffectNames, id)) return false;
+    if (t.type != nbt::kCompound || !as_entry(t.get("id"), sreg::kMobEffectNames, id)) return kBad;
     i32 duration = 160;  // lenientOptionalFieldOf: a duration that is no number is the default
     if (const Tag d = t.get("duration"); d && d.numeric()) duration = d.as_int();
     out.varint(id);
     out.varint(static_cast<u32>(duration));
-    return true;
+    return kOk;
 }
 Verdict effect_from(Tag t, Out& out) {
     u32 id;
@@ -974,19 +1066,11 @@ Verdict explosion_from(Tag t, Out& out) {
     u32 shape;
     if (t.type != nbt::kCompound || !as_enum(t.get("shape"), kFireworkShapes, shape)) return kBad;
     out.varint(shape);
-    for (const std::string_view key : {"colors", "fade_colors"}) {
-        const Tag list = t.get(key);
-        if (list && !list.collection()) return kBad;
-        out.varint(list ? list.size() : 0);
-        if (!list) continue;
-        for (const Tag e : list.elements()) {
-            i32 colour;
-            if (!as_int(e, colour)) return kBad;
-            out.be32(static_cast<u32>(colour));
-        }
-    }
+    for (const std::string_view key : {"colors", "fade_colors"})
+        if (const Verdict v = some_of(t.get(key), out, int_from); v != kOk) return v;
     bool trail, twinkle;
-    if (!optional(t, "has_trail", trail, false, as_bool) || !optional(t, "has_twinkle", twinkle, false, as_bool)) return kBad;
+    if (!optional(out, t, "has_trail", trail, false, as_bool) || !optional(out, t, "has_twinkle", twinkle, false, as_bool))
+        return kBad;
     out.u8v(trail);
     out.u8v(twinkle);
     return kOk;
@@ -1004,12 +1088,7 @@ void explosion_to(Reader& in, nbt::Writer& w) {
 
 // ConsumeEffect.CODEC: its type by name, and beside it what that one has.
 Verdict consume_effects_from(Tag list, Out& out) {
-    if (list && !list.collection() && !out.partial) return kBad;
-    if (!list || !list.collection()) {
-        out.varint(0);
-        return kOk;
-    }
-    return all_of(list.elements(), out, [](Tag e, Out& to) {
+    return some_of(list, out, [](Tag e, Out& to) {
         u32 type;
         if (e.type != nbt::kCompound || !as_entry(e.get("type"), kConsumeEffects, type)) return kBad;
         to.varint(type);
@@ -1017,10 +1096,8 @@ Verdict consume_effects_from(Tag list, Out& out) {
             case consume_effect::kApplyEffects: {
                 const Tag effects = e.get("effects");
                 float probability;
-                if (!effects || !effects.collection() || !optional(e, "probability", probability, 1.0f, as_float)) return kBad;
-                to.varint(effects.size());
-                for (const Tag effect : effects.elements())
-                    if (const Verdict v = effect_from(effect, to); v != kOk) return v;
+                if (!effects.collection() || !optional(to, e, "probability", probability, 1.0f, as_float_to<1>)) return kBad;
+                if (const Verdict v = all_of(effects.elements(), to, effect_from); v != kOk) return v;
                 to.be32(std::bit_cast<u32>(probability));
                 return kOk;
             }
@@ -1029,8 +1106,8 @@ Verdict consume_effects_from(Tag list, Out& out) {
             case consume_effect::kTeleportRandomly: {
                 float diameter;
                 bool trail;
-                if (!optional(e, "diameter", diameter, 16.0f, as_float) ||
-                    !optional(e, "directional_particles", trail, true, as_bool))
+                if (!optional(to, e, "diameter", diameter, 16.0f, as_positive) ||
+                    !optional(to, e, "directional_particles", trail, true, as_bool))
                     return kBad;
                 to.be32(std::bit_cast<u32>(diameter));
                 to.u8v(trail);
@@ -1115,12 +1192,34 @@ void resolvable_to(Reader& in, nbt::Writer& w, std::string_view key, bool whole)
         w.put_float(key, in.f32());
 }
 
-// AttackRange.CODEC, in the order of its StreamCodec: what each of the six is called, and what it is where nothing is said.
+// AttackRange.CODEC, in the order of its StreamCodec: what each of the six is called, what it is where nothing is said, and what
+// it is at the most.
 constexpr struct {
     std::string_view name;
-    float otherwise;
-} kReaches[] = {{"min_reach", 0.0f},          {"max_reach", 3.0f},     {"min_creative_reach", 0.0f},
-                {"max_creative_reach", 5.0f}, {"hitbox_margin", 0.3f}, {"mob_factor", 1.0f}};
+    float otherwise, most;
+} kReaches[] = {{"min_reach", 0.0f, 64.0f},          {"max_reach", 3.0f, 64.0f},    {"min_creative_reach", 0.0f, 64.0f},
+                {"max_creative_reach", 5.0f, 64.0f}, {"hitbox_margin", 0.3f, 1.0f}, {"mob_factor", 1.0f, 2.0f}};
+
+// ExtraCodecs.RGB_COLOR_CODEC: an int, or three floats of 0..1.
+Verdict colour_from(Tag t, Out& out) {
+    if (!t.collection()) return int_from(t, out);
+    float part[3];
+    u32 n = 0;
+    for (const Tag e : t.elements()) {
+        float f;
+        if (!as_float(e, f)) {
+            if (!out.partial) return kBad;
+            continue;
+        }
+        if (n < 3) part[n] = f;
+        ++n;
+    }
+    if (n < 3 || (n > 3 && !out.partial)) return kBad;  // (Util.fixedSize: of too many the first)
+    u32 rgb = 0xFF;                                     // ARGB.colorFromFloat(1, r, g, b)
+    for (const float f : part) rgb = rgb << 8 | (static_cast<u32>(proto::floor_int(static_cast<double>(f * 255.0f))) & 0xFF);
+    out.be32(rgb);
+    return kOk;
+}
 
 // AdventureModePredicate.CODEC (ExtraCodecs.compactListCodec): one BlockPredicate, or a list of some.
 Verdict block_predicate_from(Tag t, Out& out) {
@@ -1143,13 +1242,7 @@ Verdict block_predicate_from(Tag t, Out& out) {
             }
             if (e.type != nbt::kCompound) return kBad;
             for (const char* const end : {"min", "max"}) {
-                const Verdict v = maybe(e.get(end), one, [](Tag limit, Out& at) {
-                    std::string text;
-                    if (!as_string(limit, text)) return kBad;
-                    at.str(text);
-                    return kOk;
-                });
-                if (v != kOk) return v;
+                if (const Verdict v = maybe(e.get(end), one, string_from); v != kOk) return v;
             }
             return kOk;
         });
@@ -1158,19 +1251,19 @@ Verdict block_predicate_from(Tag t, Out& out) {
     if (const Verdict v = maybe(t.get("nbt"), out, [](Tag tag, Out& to) { return from(component::kCustomData, tag, to); });
         v != kOk)
         return v;  // TagParser.LENIENT_CODEC
-    if (components && components.type != nbt::kCompound) return kBad;
-    if (components && components.size() != 0 && patch_depth == kMaxPatchDepth) return kNotRead;
-    if (tests && tests.type != nbt::kCompound) return kBad;
-    if (tests && tests.size() != 0) return kNotRead;
+    for (const Tag map : {components, tests})
+        if (map && map.type != nbt::kCompound && !out.partial) return kBad;
+    if (components.type == nbt::kCompound && components.size() != 0 && patch_depth == kMaxPatchDepth) return kNotRead;
+    if (tests.type == nbt::kCompound && tests.size() != 0) return kNotRead;
     const InPatch deeper;
-    if (!components) {
+    if (components.type != nbt::kCompound) {
         out.varint(0);
     } else if (const Verdict v = all_of(components.entries(), out,
                                         [](Tag e, Out& to) {
                                             const u32 type = find_component(nbt::to_utf8(e.name()));
                                             if (type == kNoComponent || transient(type)) return kBad;
                                             to.varint(type);
-                                            return from(type, e, to);
+                                            return value_from_nbt(type, e, to.b, to.partial);
                                         });
                v != kOk) {
         return v;
@@ -1233,45 +1326,48 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kCustomName:
         case component::kItemName: return text_from(t, out);
         case component::kLore: {  // ItemLore.CODEC: at most 256 lines
-            if (!t.collection() || t.size() > 256) return kBad;
-            out.varint(t.size());
-            for (const Tag line : t.elements()) {
-                if (const Verdict v = text_from(line, out); v != kOk) return v;
-            }
-            return kOk;
+            return t.collection() ? all_of(t.elements(), out, text_from, 0, {0, 256}) : kBad;
         }
         case component::kAttributeModifiers: {  // ItemAttributeModifiers.CODEC: a list of {type, id, amount, operation, slot,
                                                 // display}
             if (!t.collection()) return kBad;
-            out.varint(t.size());
-            for (const Tag e : t.elements()) {
+            return all_of(t.elements(), out, [](Tag e, Out& to) {
                 if (e.type != nbt::kCompound) return kBad;
                 std::string attribute, id;
                 u32 operation, slot;
                 if (!as_identifier(e.get("type"), attribute) || !as_identifier(e.get("id"), id) || !e.get("amount").numeric() ||
                     !as_enum(e.get("operation"), kOperations, operation) ||
-                    !optional(e, "slot", slot, 0u, [](Tag f, u32& v) { return as_enum(f, kSlotGroupNames, v); }))
+                    !optional(to, e, "slot", slot, 0u, [](Tag f, u32& v) { return as_enum(f, kSlotGroupNames, v); }))
                     return kBad;
                 const auto* const all = proto::gen::attribute::kInfo;
                 const auto* const its =
                     std::find_if(all, all + proto::gen::attribute::kCount, [&](const auto& a) { return a.name == attribute; });
                 if (its == all + proto::gen::attribute::kCount) return kBad;
-                out.varint(static_cast<u32>(its - all));
-                out.str(id);
+                to.varint(static_cast<u32>(its - all));
+                to.str(id);
                 u8 amount[8];
                 proto::put_f64(amount, e.get("amount").as_double());
-                out.bytes(amount);
-                out.varint(operation);
-                out.varint(slot);
-                const Tag display = e.get("display");
+                to.bytes(amount);
+                to.varint(operation);
+                to.varint(slot);
+                const Tag display = e.get("display");  // (as it is, where nothing is said)
                 u32 shown = 0;
-                if (display && (display.type != nbt::kCompound || !as_enum(display.get("type"), kDisplays, shown))) return kBad;
-                out.varint(shown);
-                if (shown != 2) continue;
-                if (!display.get("value")) return kBad;
-                if (const Verdict v = text_from(display.get("value"), out); v != kOk) return v;
-            }
-            return kOk;
+                base::ByteBuf words;
+                const Verdict v = [&] {
+                    Out text{words, to.partial};
+                    if (!display) return kOk;
+                    if (display.type != nbt::kCompound || !as_enum(display.get("type"), kDisplays, shown)) return kBad;
+                    if (shown != 2) return kOk;
+                    return display.get("value") ? text_from(display.get("value"), text) : kBad;
+                }();
+                if (v == kBad && to.partial)
+                    shown = 0;
+                else if (v != kOk)
+                    return v;
+                to.varint(shown);
+                if (shown == 2) to.bytes({words.data, words.len});
+                return kOk;
+            });
         }
         case component::kCustomData:
         case component::kBucketEntityData: {  // CustomData.COMPOUND_TAG_CODEC: a compound, or its SNBT in a string
@@ -1291,70 +1387,47 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kBlockEntityData: return typed_data_from(t, out, type == component::kEntityData);
         case component::kWritableBookContent: {
             if (t.type != nbt::kCompound) return kBad;
-            const Tag pages = t.get("pages");
-            if (pages && (!pages.collection() || pages.size() > 100)) return kBad;
-            out.varint(pages ? pages.size() : 0);
-            if (pages)
-                for (const Tag page : pages.elements())
-                    if (const Verdict v = filterable_string_from(page, out); v != kOk) return v;
-            return kOk;
+            return some_of(t.get("pages"), out, [](Tag page, Out& to) { return filterable_string_from(page, to, 1024); },
+                           {0, 100});
         }
         case component::kWrittenBookContent: {
             if (t.type != nbt::kCompound) return kBad;
-            if (const Verdict v = filterable_string_from(t.get("title"), out); v != kOk) return v;
+            if (const Verdict v = filterable_string_from(t.get("title"), out, 32); v != kOk) return v;
             std::string author;
             i32 generation;
             bool resolved;
-            if (!as_string(t.get("author"), author) || !optional(t, "generation", generation, 0, as_int) ||
-                !optional(t, "resolved", resolved, false, as_bool))
+            if (!as_string(t.get("author"), author) || !optional(out, t, "generation", generation, 0, as_int_of<0, 3>) ||
+                !optional(out, t, "resolved", resolved, false, as_bool))
                 return kBad;
             out.str(author);
             out.varint(static_cast<u32>(generation));
-            const Tag pages = t.get("pages");
-            if (pages && !pages.collection()) return kBad;
-            out.varint(pages ? pages.size() : 0);
-            if (pages) {
-                for (const Tag page : pages.elements()) {  // Filterable.codec of a component: it, or {raw, filtered}
-                    const Tag raw = page.type == nbt::kCompound ? page.get("raw") : Tag{};
-                    if (!raw) {
-                        if (const Verdict v = text_from(page, out); v != kOk) return v;
-                        out.u8v(0);
-                        continue;
-                    }
-                    if (const Verdict v = text_from(raw, out); v != kOk) return v;
-                    const Tag filtered = page.get("filtered");
-                    out.u8v(static_cast<bool>(filtered));
-                    if (filtered)
-                        if (const Verdict v = text_from(filtered, out); v != kOk) return v;
-                }
-            }
+            const auto page = [](Tag of, Out& to) { return filterable_from(of, to, text_from); };
+            if (const Verdict v = some_of(t.get("pages"), out, page); v != kOk) return v;
             out.u8v(resolved);
             return kOk;
         }
         case component::kSignTextFront:
         case component::kSignTextBack: {  // SignText.CODEC
             if (t.type != nbt::kCompound) return kBad;
-            const Tag messages = t.get("messages"), filtered = t.get("filtered_messages");
-            if (!messages.collection() || messages.size() != 4) return kBad;
-            for (const Tag line : messages.elements())
-                if (const Verdict v = text_from(line, out); v != kOk) return v;
-            // lenientOptionalFieldOf: filtered lines that are not four lines are none.
-            const bool has = filtered && filtered.collection() && filtered.size() == 4;
-            const u32 mark = out.b.len;
+            const auto lines = [](Tag list, Out& to) {  // ComponentSerialization.CODEC.listOf(4, 4)
+                if (!list.collection()) return kBad;
+                base::ByteBuf four;
+                Out into{four, to.partial};
+                const Verdict v = all_of(list.elements(), into, text_from, 0, {4, 4});
+                if (v == kOk) to.bytes({four.data + 1, four.len - 1});  // (behind how many there are, which nobody is told)
+                return v;
+            };
+            if (const Verdict v = lines(t.get("messages"), out); v != kOk) return v;
+            // lenientOptionalFieldOf: filtered lines of which one is none, or that are not four, are none.
+            base::ByteBuf filtered;
+            Out to_filtered{filtered};
+            const bool has = lines(t.get("filtered_messages"), to_filtered) == kOk;
             out.u8v(has);
-            if (has) {
-                for (const Tag line : filtered.elements()) {
-                    if (text_from(line, out) != kOk) {
-                        out.b.len = mark;
-                        out.u8v(0);
-                        break;
-                    }
-                }
-            }
+            if (has) out.bytes({filtered.data, filtered.len});
             u32 colour;
             bool glowing;
-            if (!optional(t, "color", colour, 15u, [](Tag f, u32& v) { return as_enum(f, kDyes, v); }) ||
-                !optional(t, "has_glowing_text", glowing, false, as_bool))
+            if (!optional(out, t, "color", colour, 15u, [](Tag f, u32& v) { return as_enum(f, kDyes, v); }) ||
+                !optional(out, t, "has_glowing_text", glowing, false, as_bool))
                 return kBad;
             out.varint(colour);
             out.u8v(glowing);
@@ -1388,7 +1461,7 @@ Verdict from(u32 type, Tag t, Out& out) {
             float saturation;
             bool always;
             if (t.type != nbt::kCompound || !as_int(t.get("nutrition"), nutrition) ||
-                !as_float(t.get("saturation"), saturation) || !optional(t, "can_always_eat", always, false, as_bool))
+                !as_float(t.get("saturation"), saturation) || !optional(out, t, "can_always_eat", always, false, as_bool))
                 return kBad;
             out.varint(static_cast<u32>(nutrition));
             out.be32(std::bit_cast<u32>(saturation));
@@ -1399,10 +1472,10 @@ Verdict from(u32 type, Tag t, Out& out) {
             float seconds;
             u32 animation;
             bool crumbs;
-            if (t.type != nbt::kCompound || !optional(t, "consume_seconds", seconds, kConsumeSeconds, as_float) ||
-                !optional(t, "animation", animation, kAnimationEat,
+            if (t.type != nbt::kCompound || !optional(out, t, "consume_seconds", seconds, kConsumeSeconds, as_amount) ||
+                !optional(out, t, "animation", animation, kAnimationEat,
                           [](Tag f, u32& v) { return as_enum(f, kItemUseAnimations, v); }) ||
-                !optional(t, "has_consume_particles", crumbs, true, as_bool))
+                !optional(out, t, "has_consume_particles", crumbs, true, as_bool))
                 return kBad;
             out.be32(std::bit_cast<u32>(seconds));
             out.varint(animation);
@@ -1416,13 +1489,8 @@ Verdict from(u32 type, Tag t, Out& out) {
             if (t.type != nbt::kCompound || !as_enum(t.get("slot"), equip::kNames, slot)) return kBad;
             out.varint(equip::kIds[slot]);
             if (const Verdict v = optional_sound_from(t, "equip_sound", out); v != kOk) return v;
-            for (const std::string_view key : {"asset_id", "camera_overlay"}) {
-                std::string id;
-                const Tag given = t.get(key);
-                if (given && !as_identifier(given, id)) return kBad;
-                out.u8v(static_cast<bool>(given));
-                if (given) out.str(id);
-            }
+            for (const std::string_view key : {"asset_id", "camera_overlay"})
+                if (const Verdict v = maybe(t.get(key), out, identifier_from); v != kOk) return v;
             if (const Verdict v = maybe(t.get("allowed_entities"), out,
                                         [](Tag allowed, Out& to) {
                                             return holders_from(allowed, to, "minecraft:entity_type", world::find_entity_type);
@@ -1431,7 +1499,7 @@ Verdict from(u32 type, Tag t, Out& out) {
                 return v;
             for (const auto& [key, otherwise] : kEquippableBits) {
                 bool is;
-                if (!optional(t, key, is, otherwise, as_bool)) return kBad;
+                if (!optional(out, t, key, is, otherwise, as_bool)) return kBad;
                 out.u8v(is);
             }
             return optional_sound_from(t, "shearing_sound", out);
@@ -1440,15 +1508,16 @@ Verdict from(u32 type, Tag t, Out& out) {
             if (t.type != nbt::kCompound) return kBad;
             for (const auto& reach : kReaches) {
                 float v;
-                if (!optional(t, reach.name, v, reach.otherwise, as_float)) return kBad;
+                const auto within = [&](Tag f, float& to) { return as_float(f, to) && to >= 0.0f && to <= reach.most; };
+                if (!optional(out, t, reach.name, v, reach.otherwise, within)) return kBad;
                 out.be32(std::bit_cast<u32>(v));
             }
             return kOk;
         }
         case component::kPiercingWeapon: {
             bool knocks, dismounts;
-            if (t.type != nbt::kCompound || !optional(t, "deals_knockback", knocks, true, as_bool) ||
-                !optional(t, "dismounts", dismounts, false, as_bool))
+            if (t.type != nbt::kCompound || !optional(out, t, "deals_knockback", knocks, true, as_bool) ||
+                !optional(out, t, "dismounts", dismounts, false, as_bool))
                 return kBad;
             out.u8v(knocks);
             out.u8v(dismounts);
@@ -1457,8 +1526,8 @@ Verdict from(u32 type, Tag t, Out& out) {
         }
         case component::kKineticWeapon: {
             i32 again, delay;
-            if (t.type != nbt::kCompound || !optional(t, "contact_cooldown_ticks", again, 10, as_int) ||
-                !optional(t, "delay_ticks", delay, 0, as_int))
+            if (t.type != nbt::kCompound || !optional(out, t, "contact_cooldown_ticks", again, 10, as_int_of<0>) ||
+                !optional(out, t, "delay_ticks", delay, 0, as_int_of<0>))
                 return kBad;
             out.varint(static_cast<u32>(again));
             out.varint(static_cast<u32>(delay));
@@ -1466,9 +1535,9 @@ Verdict from(u32 type, Tag t, Out& out) {
                 const Verdict v = maybe(t.get(name), out, [](Tag c, Out& to) {
                     i32 ticks;
                     float speed, relative;
-                    if (c.type != nbt::kCompound || !as_int(c.get("max_duration_ticks"), ticks) ||
-                        !optional(c, "min_speed", speed, 0.0f, as_float) ||
-                        !optional(c, "min_relative_speed", relative, 0.0f, as_float))
+                    if (c.type != nbt::kCompound || !as_int_of<0>(c.get("max_duration_ticks"), ticks) ||
+                        !optional(to, c, "min_speed", speed, 0.0f, as_float) ||
+                        !optional(to, c, "min_relative_speed", relative, 0.0f, as_float))
                         return kBad;
                     to.varint(static_cast<u32>(ticks));
                     to.be32(std::bit_cast<u32>(speed));
@@ -1478,8 +1547,8 @@ Verdict from(u32 type, Tag t, Out& out) {
                 if (v != kOk) return v;
             }
             float forward, worth;
-            if (!optional(t, "forward_movement", forward, 0.0f, as_float) ||
-                !optional(t, "damage_multiplier", worth, 1.0f, as_float))
+            if (!optional(out, t, "forward_movement", forward, 0.0f, as_float) ||
+                !optional(out, t, "damage_multiplier", worth, 1.0f, as_float))
                 return kBad;
             out.be32(std::bit_cast<u32>(forward));
             out.be32(std::bit_cast<u32>(worth));
@@ -1491,18 +1560,19 @@ Verdict from(u32 type, Tag t, Out& out) {
                 return maybe(set, into, [](Tag of, Out& to) { return holders_from(of, to, reg::damage_type::kRegistry); });
             };
             float delay, scale;
-            if (t.type != nbt::kCompound || !optional(t, "block_delay_seconds", delay, 0.0f, as_float) ||
-                !optional(t, "disable_cooldown_scale", scale, 1.0f, as_float))
+            if (t.type != nbt::kCompound || !optional(out, t, "block_delay_seconds", delay, 0.0f, as_amount) ||
+                !optional(out, t, "disable_cooldown_scale", scale, 1.0f, as_amount))
                 return kBad;
             out.be32(std::bit_cast<u32>(delay));
             out.be32(std::bit_cast<u32>(scale));
-            if (const Tag all = t.get("damage_reductions"); !all) {
+            if (const Tag all = t.get("damage_reductions"); !all.collection()) {
+                if (all && !out.partial) return kBad;
                 out.bytes(kTakesAll);
             } else {
-                if (!all.collection()) return kBad;
                 const Verdict v = all_of(all.elements(), out, [&](Tag one, Out& to) {
                     float angle, base, factor;
-                    if (one.type != nbt::kCompound || !optional(one, "horizontal_blocking_angle", angle, 90.0f, as_float) ||
+                    if (one.type != nbt::kCompound ||
+                        !optional(to, one, "horizontal_blocking_angle", angle, 90.0f, as_positive) ||
                         !as_float(one.get("base"), base) || !as_float(one.get("factor"), factor))
                         return kBad;
                     to.be32(std::bit_cast<u32>(angle));
@@ -1513,15 +1583,14 @@ Verdict from(u32 type, Tag t, Out& out) {
                 });
                 if (v != kOk) return v;
             }
-            if (const Tag wear = t.get("item_damage"); !wear) {
-                out.bytes(kWearsByAll);
+            const Tag wear = t.get("item_damage");  // ItemDamageFunction.CODEC: all three, or as where nothing is said
+            float threshold, base, factor;
+            if (wear.type == nbt::kCompound && as_amount(wear.get("threshold"), threshold) && as_float(wear.get("base"), base) &&
+                as_float(wear.get("factor"), factor)) {
+                for (const float v : {threshold, base, factor}) out.be32(std::bit_cast<u32>(v));
             } else {
-                if (wear.type != nbt::kCompound) return kBad;
-                for (const char* const name : {"threshold", "base", "factor"}) {
-                    float v;
-                    if (!as_float(wear.get(name), v)) return kBad;
-                    out.be32(std::bit_cast<u32>(v));
-                }
+                if (wear && !out.partial) return kBad;
+                out.bytes(kWearsByAll);
             }
             if (const Verdict v = damages(t.get("bypassed_by"), out); v != kOk) return v;
             if (const Verdict v = optional_sound_from(t, "block_sound", out); v != kOk) return v;
@@ -1544,9 +1613,9 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kUseEffects: {  // (UseEffects.DEFAULT)
             bool sprint, heard;
             float speed;
-            if (t.type != nbt::kCompound || !optional(t, "can_sprint", sprint, false, as_bool) ||
-                !optional(t, "interact_vibrations", heard, true, as_bool) ||
-                !optional(t, "speed_multiplier", speed, 0.2f, as_float))
+            if (t.type != nbt::kCompound || !optional(out, t, "can_sprint", sprint, false, as_bool) ||
+                !optional(out, t, "interact_vibrations", heard, true, as_bool) ||
+                !optional(out, t, "speed_multiplier", speed, 0.2f, as_float_to<1>))
                 return kBad;
             out.u8v(sprint);
             out.u8v(heard);
@@ -1555,11 +1624,12 @@ Verdict from(u32 type, Tag t, Out& out) {
         }
         case component::kAttackAnimation:
         case component::kInteractAnimation: {  // (SwingAnimation.DEFAULT)
-            u32 how = proto::gen::swing_animation::kDefaultType;
+            u32 how;
             i32 ticks;
-            const Tag said = t.type == nbt::kCompound ? t.get("type") : Tag{};
-            if (t.type != nbt::kCompound || (said && !as_enum(said, kSwings, how)) ||
-                !optional(t, "duration", ticks, i32{proto::gen::swing_animation::kDefaultTicks}, as_int))
+            if (t.type != nbt::kCompound ||
+                !optional(out, t, "type", how, u32{proto::gen::swing_animation::kDefaultType},
+                          [](Tag f, u32& v) { return as_enum(f, kSwings, v); }) ||
+                !optional(out, t, "duration", ticks, i32{proto::gen::swing_animation::kDefaultTicks}, as_int_of<0>))
                 return kBad;
             out.varint(how);
             out.varint(static_cast<u32>(ticks));
@@ -1582,13 +1652,13 @@ Verdict from(u32 type, Tag t, Out& out) {
                 out.varint(1);
                 return block_predicate_from(t, out);
             }
-            return t.collection() ? all_of(t.elements(), out, [](Tag e, Out& to) { return block_predicate_from(e, to); }) : kBad;
+            return t.collection() ? all_of(t.elements(), out, block_predicate_from, 0, {.least = 1}) : kBad;
         }
         case component::kWeapon: {
             i32 wear;
             float seconds;
-            if (t.type != nbt::kCompound || !optional(t, "item_damage_per_attack", wear, 1, as_int) ||
-                !optional(t, "disable_blocking_for_seconds", seconds, 0.0f, as_float))
+            if (t.type != nbt::kCompound || !optional(out, t, "item_damage_per_attack", wear, 1, as_int_of<0>) ||
+                !optional(out, t, "disable_blocking_for_seconds", seconds, 0.0f, as_amount))
                 return kBad;
             out.varint(static_cast<u32>(wear));
             out.be32(std::bit_cast<u32>(seconds));
@@ -1596,14 +1666,9 @@ Verdict from(u32 type, Tag t, Out& out) {
         }
         case component::kUseCooldown: {
             float seconds;
-            std::string group;
-            if (t.type != nbt::kCompound || !as_float(t.get("seconds"), seconds)) return kBad;
-            const Tag shared = t.get("cooldown_group");
-            if (shared && !as_identifier(shared, group)) return kBad;
+            if (t.type != nbt::kCompound || !as_positive(t.get("seconds"), seconds)) return kBad;
             out.be32(std::bit_cast<u32>(seconds));
-            out.u8v(static_cast<bool>(shared));
-            if (shared) out.str(group);
-            return kOk;
+            return maybe(t.get("cooldown_group"), out, identifier_from);
         }
         case component::kDamageResistant:  // {types: a HolderSet}
             return t.type == nbt::kCompound ? holders_from(t.get("types"), out, reg::damage_type::kRegistry) : kBad;
@@ -1614,21 +1679,19 @@ Verdict from(u32 type, Tag t, Out& out) {
                 if (rule.type != nbt::kCompound) return kBad;
                 if (const Verdict v = holders_from(rule.get("blocks"), to, "minecraft:block", world::find_block); v != kOk)
                     return v;
-                const Tag speed = rule.get("speed"), correct = rule.get("correct_for_drops");
-                if ((speed && !speed.numeric()) || (correct && !correct.numeric())) return kBad;
-                to.u8v(static_cast<bool>(speed));
-                if (speed) to.be32(std::bit_cast<u32>(speed.as_float()));
-                to.u8v(static_cast<bool>(correct));
-                if (correct) to.u8v(correct.as_bool());
-                return kOk;
+                const Verdict speed = maybe(rule.get("speed"), to, [](Tag f, Out& of) {
+                    float v;
+                    return as_positive(f, v) ? float_from(f, of) : kBad;
+                });
+                return speed == kOk ? maybe(rule.get("correct_for_drops"), to, bool_from) : speed;
             });
             if (read != kOk) return read;
             float speed;
             i32 damage;
             bool creative;
-            if (!optional(t, "default_mining_speed", speed, 1.0f, as_float) ||
-                !optional(t, "damage_per_block", damage, 1, as_int) ||
-                !optional(t, "can_destroy_blocks_in_creative", creative, true, as_bool))
+            if (!optional(out, t, "default_mining_speed", speed, 1.0f, as_float) ||
+                !optional(out, t, "damage_per_block", damage, 1, as_int_of<0>) ||
+                !optional(out, t, "can_destroy_blocks_in_creative", creative, true, as_bool))
                 return kBad;
             out.be32(std::bit_cast<u32>(speed));
             out.varint(static_cast<u32>(damage));
@@ -1638,35 +1701,10 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kUnbreakable:
         case component::kGlider:
         case component::kWaxed: return t.type == nbt::kCompound ? kOk : kBad;  // Unit.CODEC: a map, of whatever
-        case component::kEnchantmentGlintOverride: {
-            bool v;
-            if (!as_bool(t, v)) return kBad;
-            out.u8v(v);
-            return kOk;
-        }
+        case component::kEnchantmentGlintOverride: return bool_from(t, out);
         case component::kMinimumAttackCharge:
-        case component::kPotionDurationScale: {
-            float v;
-            if (!as_float(t, v)) return kBad;
-            out.be32(std::bit_cast<u32>(v));
-            return kOk;
-        }
-        case component::kDyedColor: {  // ExtraCodecs.RGB_COLOR_CODEC: an int, or three floats of 0..1
-            i32 v;
-            if (as_int(t, v)) {
-                out.be32(static_cast<u32>(v));
-                return kOk;
-            }
-            if (!t.collection() || t.size() != 3) return kBad;
-            u32 rgb = 0xFF;  // ARGB.colorFromFloat(1, r, g, b)
-            for (const Tag part : t.elements()) {
-                float f;
-                if (!as_float(part, f)) return kBad;
-                rgb = rgb << 8 | (static_cast<u32>(proto::floor_int(static_cast<double>(f * 255.0f))) & 0xFF);
-            }
-            out.be32(rgb);
-            return kOk;
-        }
+        case component::kPotionDurationScale: return float_from(t, out);
+        case component::kDyedColor: return colour_from(t, out);
         case component::kRarity: {
             u32 v;
             if (!as_enum(t, kRarities, v)) return kBad;
@@ -1689,12 +1727,7 @@ Verdict from(u32 type, Tag t, Out& out) {
         }
         case component::kItemModel:
         case component::kTooltipStyle:
-        case component::kNoteBlockSound: {
-            std::string id;
-            if (!as_identifier(t, id)) return kBad;
-            out.str(id);
-            return kOk;
-        }
+        case component::kNoteBlockSound: return identifier_from(t, out);
         case component::kEnchantments:
         case component::kStoredEnchantments: {  // a map of enchantment -> level
             if (t.type != nbt::kCompound) return kBad;
@@ -1714,79 +1747,46 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kTooltipDisplay: {
             if (t.type != nbt::kCompound) return kBad;
             bool split, hide;
-            if (!optional(t, "split_lines", split, true, as_bool) || !optional(t, "hide_tooltip", hide, false, as_bool))
+            if (!optional(out, t, "split_lines", split, true, as_bool) || !optional(out, t, "hide_tooltip", hide, false, as_bool))
                 return kBad;
             out.u8v(split);
             out.u8v(hide);
-            const Tag hidden = t.get("hidden_components");
-            if (hidden && !hidden.collection()) return kBad;
-            out.varint(hidden ? hidden.size() : 0);
-            if (hidden) {
-                for (const Tag e : hidden.elements()) {
-                    u32 id;
-                    if (!as_entry(e, component::kNames, id)) return kBad;
-                    out.varint(id);
-                }
-            }
-            return kOk;
+            return some_of(t.get("hidden_components"), out, [](Tag e, Out& to) {
+                u32 id;
+                if (!as_entry(e, component::kNames, id)) return kBad;
+                to.varint(id);
+                return kOk;
+            });
         }
         case component::kPotionContents: {  // the potion alone, or {potion, custom_color, custom_effects, custom_name}
-            u32 potion;
+            const auto potion = [](Tag name, Out& to) {
+                u32 id;
+                if (!as_entry(name, sreg::kPotionNames, id)) return kBad;
+                to.varint(id);
+                return kOk;
+            };
             if (t.type == nbt::kString) {
-                if (!as_entry(t, sreg::kPotionNames, potion)) return kBad;
                 out.u8v(1);
-                out.varint(potion);
+                if (const Verdict v = potion(t, out); v != kOk) return v;
                 out.u8v(0);
                 out.varint(0);
                 out.u8v(0);
                 return kOk;
             }
             if (t.type != nbt::kCompound) return kBad;
-            const Tag p = t.get("potion"), colour = t.get("custom_color"), effects = t.get("custom_effects"),
-                      name = t.get("custom_name");
-            out.u8v(static_cast<bool>(p));
-            if (p) {
-                if (!as_entry(p, sreg::kPotionNames, potion)) return kBad;
-                out.varint(potion);
-            }
-            out.u8v(static_cast<bool>(colour));
-            if (colour) {
-                i32 v;
-                if (!as_int(colour, v)) return kBad;
-                out.be32(static_cast<u32>(v));
-            }
-            if (effects && !effects.collection()) return kBad;
-            out.varint(effects ? effects.size() : 0);
-            if (effects)
-                for (const Tag e : effects.elements())
-                    if (const Verdict v = effect_from(e, out); v != kOk) return v;
-            out.u8v(static_cast<bool>(name));
-            if (name) {
-                std::string s;
-                if (!as_string(name, s)) return kBad;
-                out.str(s);
-            }
-            return kOk;
+            if (const Verdict v = maybe(t.get("potion"), out, potion); v != kOk) return v;
+            if (const Verdict v = maybe(t.get("custom_color"), out, int_from); v != kOk) return v;
+            if (const Verdict v = some_of(t.get("custom_effects"), out, effect_from); v != kOk) return v;
+            return maybe(t.get("custom_name"), out, string_from);
         }
-        case component::kSuspiciousStewEffects: {
-            if (!t.collection()) return kBad;
-            out.varint(t.size());
-            for (const Tag e : t.elements())
-                if (!stew_entry_from(e, out)) return kBad;
-            return kOk;
-        }
+        case component::kSuspiciousStewEffects: return t.collection() ? all_of(t.elements(), out, stew_entry_from) : kBad;
         case component::kFireworkExplosion: return explosion_from(t, out);
         case component::kFireworks: {
             if (t.type != nbt::kCompound) return kBad;
-            const Tag flight = t.get("flight_duration"), explosions = t.get("explosions");
-            if (flight && !flight.numeric()) return kBad;
-            out.varint(flight ? static_cast<u8>(flight.as_int()) : 0);  // ExtraCodecs.UNSIGNED_BYTE
-            if (explosions && (!explosions.collection() || explosions.size() > 256)) return kBad;
-            out.varint(explosions ? explosions.size() : 0);
-            if (explosions)
-                for (const Tag e : explosions.elements())
-                    if (const Verdict v = explosion_from(e, out); v != kOk) return v;
-            return kOk;
+            const Tag flight = t.get("flight_duration");
+            if (flight && !flight.numeric() && !out.partial) return kBad;
+            out.varint(flight.numeric() ? static_cast<u8>(flight.as_int()) : 0);  // ExtraCodecs.UNSIGNED_BYTE
+            return some_of(t.get("explosions"), out, explosion_from, {0, 256});
         }
         case component::kInstrument:
         case component::kJukeboxPlayable:
@@ -1816,14 +1816,10 @@ Verdict from(u32 type, Tag t, Out& out) {
         }
         case component::kBlockState: {  // a map of property -> value, both strings
             if (t.type != nbt::kCompound) return kBad;
-            out.varint(t.size());
-            for (const Tag e : t.entries()) {
-                std::string value;
-                if (!as_string(e, value)) return kBad;
-                out.str(nbt::to_utf8(e.name()));
-                out.str(value);
-            }
-            return kOk;
+            return all_of(t.entries(), out, [](Tag e, Out& to) {
+                to.str(nbt::to_utf8(e.name()));
+                return string_from(e, to);
+            });
         }
         // ---- stacks in stacks
         case component::kContainer: {  // a list of {slot, item}, at most 256, slots 0..255
@@ -1853,8 +1849,8 @@ Verdict from(u32 type, Tag t, Out& out) {
         }
         case component::kBundleContents:
         case component::kChargedProjectiles: {  // a list of templates (charged: at most 1024)
-            if (!t.collection() || (type == component::kChargedProjectiles && t.size() > 1024)) return kBad;
-            return all_of(t.elements(), out, [](Tag e, Out& to) { return template_from(e, to); });
+            if (!t.collection()) return kBad;
+            return all_of(t.elements(), out, template_from, 0, {0, type == component::kChargedProjectiles ? 1024 : ~0u});
         }
         case component::kSulfurCubeContent: return template_from(t, out);
         case component::kPotDecorations: {  // back, left, right, front: each a template, or left out
@@ -1866,54 +1862,24 @@ Verdict from(u32 type, Tag t, Out& out) {
         }
         case component::kBees: {  // a list of {entity_data, ticks_in_hive, min_ticks_in_hive}
             if (!t.collection()) return kBad;
-            out.varint(t.size());
-            for (const Tag e : t.elements()) {
+            return all_of(t.elements(), out, [](Tag e, Out& to) {
                 i32 ticks, least;
                 if (e.type != nbt::kCompound || !as_int(e.get("ticks_in_hive"), ticks) ||
                     !as_int(e.get("min_ticks_in_hive"), least))
                     return kBad;
-                if (const Verdict v = typed_data_from(e.get("entity_data"), out, true); v != kOk) return v;
-                out.varint(static_cast<u32>(ticks));
-                out.varint(static_cast<u32>(least));
-            }
-            return kOk;
+                if (const Verdict v = typed_data_from(e.get("entity_data"), to, true); v != kOk) return v;
+                to.varint(static_cast<u32>(ticks));
+                to.varint(static_cast<u32>(least));
+                return kOk;
+            });
         }
         // ---- the rest of what is only data
         case component::kCustomModelData: {  // floats, flags, strings, colors: lists, each empty if left out
             if (t.type != nbt::kCompound) return kBad;
-            const Tag floats = t.get("floats"), flags = t.get("flags"), strings = t.get("strings"), colors = t.get("colors");
-            for (const Tag list : {floats, flags, strings, colors})
-                if (list && !list.collection()) return kBad;
-            out.varint(floats ? floats.size() : 0);
-            if (floats)
-                for (const Tag e : floats.elements()) {
-                    float v;
-                    if (!as_float(e, v)) return kBad;
-                    out.be32(std::bit_cast<u32>(v));
-                }
-            out.varint(flags ? flags.size() : 0);
-            if (flags)
-                for (const Tag e : flags.elements()) {
-                    bool v;
-                    if (!as_bool(e, v)) return kBad;
-                    out.u8v(v);
-                }
-            out.varint(strings ? strings.size() : 0);
-            if (strings)
-                for (const Tag e : strings.elements()) {
-                    std::string v;
-                    if (!as_string(e, v)) return kBad;
-                    out.str(v);
-                }
-            out.varint(colors ? colors.size() : 0);
-            if (colors)
-                for (const Tag e : colors.elements()) {  // ExtraCodecs.RGB_COLOR_CODEC: an int - or three floats, not read
-                    i32 v;
-                    if (e.collection()) return kNotRead;
-                    if (!as_int(e, v)) return kBad;
-                    out.be32(static_cast<u32>(v));
-                }
-            return kOk;
+            if (const Verdict v = some_of(t.get("floats"), out, float_from); v != kOk) return v;
+            if (const Verdict v = some_of(t.get("flags"), out, bool_from); v != kOk) return v;
+            if (const Verdict v = some_of(t.get("strings"), out, string_from); v != kOk) return v;
+            return some_of(t.get("colors"), out, colour_from);
         }
         case component::kTrim: {  // ArmorTrim: material and pattern, holders - an entry written out is not read
             if (t.type != nbt::kCompound) return kBad;
@@ -1938,31 +1904,30 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kLodestoneTracker: {  // target: {dimension, pos} or left out; tracked: true if left out
             if (t.type != nbt::kCompound) return kBad;
             bool tracked;
-            if (!optional(t, "tracked", tracked, true, as_bool)) return kBad;
-            const Tag target = t.get("target");
-            out.u8v(static_cast<bool>(target));
-            if (target) {
+            if (!optional(out, t, "tracked", tracked, true, as_bool)) return kBad;
+            const Verdict target = maybe(t.get("target"), out, [](Tag at, Out& to) {
                 std::string dimension;
-                const Tag pos = target.get("pos");  // BlockPos.CODEC: three ints, as an array or a list
-                if (target.type != nbt::kCompound || !as_identifier(target.get("dimension"), dimension) || !pos.collection() ||
-                    pos.size() != 3)
-                    return kBad;
+                const Tag pos = at.type == nbt::kCompound ? at.get("pos") : Tag{};  // BlockPos.CODEC: three ints
+                if (!pos.collection() || !as_identifier(at.get("dimension"), dimension)) return kBad;
+                if (pos.size() < 3 || (pos.size() > 3 && !to.partial)) return kBad;
                 i64 c[3];
                 u32 i = 0;
                 for (const Tag e : pos.elements()) {
                     if (!e.numeric()) return kBad;
-                    c[i++] = e.as_int();
+                    if (i < 3) c[i++] = e.as_int();  // (Util.fixedSize: of too many the first)
                 }
                 // On the wire a position is a long of 26 + 26 + 12 bits: one beyond it does not come back as it went.
                 if (c[0] < -(1 << 25) || c[0] >= 1 << 25 || c[2] < -(1 << 25) || c[2] >= 1 << 25 || c[1] < -(1 << 11) ||
                     c[1] >= 1 << 11)
                     return kNotRead;
-                out.str(dimension);
+                to.str(dimension);
                 const u64 packed = (static_cast<u64>(c[0]) & 0x3FFFFFF) << 38 | (static_cast<u64>(c[2]) & 0x3FFFFFF) << 12 |
                                    (static_cast<u64>(c[1]) & 0xFFF);
-                out.be32(static_cast<u32>(packed >> 32));
-                out.be32(static_cast<u32>(packed));
-            }
+                to.be32(static_cast<u32>(packed >> 32));
+                to.be32(static_cast<u32>(packed));
+                return kOk;
+            });
+            if (target != kOk) return target;
             out.u8v(tracked);
             return kOk;
         }
@@ -1973,13 +1938,13 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kDebugStickState:
         case component::kRecipes:
         case component::kLock:
-        case component::kContainerLoot: return tag_component(type, t, out.b);
+        case component::kContainerLoot: return tag_component(type, t, out.b, out.partial);
         case component::kDispenseBehavior: {
             // (Of what is kept a name may be that of an entry in whose file there is a mistake today; who types it is told no.)
             u32 entry;
             if (std::string name; as_identifier(t, name) && !as_entry(name, reg::dispense_behavior::kRegistry, out, entry))
                 return kBad;
-            return tag_component(type, t, out.b);
+            return tag_component(type, t, out.b, out.partial);
         }
         case component::kCreativeSlotLock:
         case component::kAdditionalTradeCost:
@@ -2542,7 +2507,7 @@ bool transient(u32 type) {
            type == component::kMapPostProcessing;
 }
 
-Verdict tag_component(u32 type, Tag t, base::ByteBuf& out) {
+Verdict tag_component(u32 type, Tag t, base::ByteBuf& out, bool partial) {
     if (!t) return kBad;
     // A lock names components, of which one may be a lock. Vanilla follows them as deep as NBT nests; each is written into the
     // one around it here, so that a lock in more than seven others is not read.
@@ -2552,7 +2517,7 @@ Verdict tag_component(u32 type, Tag t, base::ByteBuf& out) {
     base::ByteBuf built;
     nbt::Writer w(built);
     ++depth;
-    const Verdict v = tag_component_built(type, t, w);
+    const Verdict v = tag_component_built(type, t, w, partial);
     --depth;
     return v == kOk ? finish_tag(built, out) : v;
 }
@@ -2612,15 +2577,8 @@ Verdict value_from_nbt(u32 type, Tag value, base::ByteBuf& out, bool partial) {
 }
 
 bool stew_effects_from_nbt(Tag list, base::ByteBuf& out) {
-    if (!list || !list.collection()) return false;
-    base::ByteBuf good;
-    Out entries{good};
-    u32 n = 0;
-    for (const Tag e : list.elements()) n += stew_entry_from(e, entries);
-    Out to{out};
-    to.varint(n);
-    out.append(good.data, good.len);
-    return true;
+    Out to{out, true};
+    return list.collection() && all_of(list.elements(), to, stew_entry_from) == kOk;
 }
 
 void value_to_nbt(u32 type, std::span<const u8> value, nbt::Writer& w, std::string_view name) {
@@ -2885,9 +2843,9 @@ Verdict stack_from_nbt(Tag tag, ItemStack& out, bool partial) {
     std::string name;
     if (!as_identifier(tag.get("id"), name)) return kBad;
     const u32 item = world::find_item(name);
-    i32 count;
+    i32 count = 1;
     if (item == world::kNoId || item == 0) return kBad;
-    if (!optional(tag, "count", count, 1, as_int) || count < 1 || count > 99) {
+    if (const Tag said = tag.get("count"); said && !as_int_of<1, 99>(said, count)) {
         if (!partial) return kBad;
         count = 1;
     }
@@ -3171,8 +3129,8 @@ void stack_to_nbt(const ItemStack& stack, nbt::Writer& w) {
     w.end_compound();
 }
 
-Verdict template_from_nbt(Tag tag, base::ByteBuf& out) {
-    Out to{out};
+Verdict template_from_nbt(Tag tag, base::ByteBuf& out, bool partial) {
+    Out to{out, partial};
     return template_from(tag, to);
 }
 void template_to_nbt(std::span<const u8> value, nbt::Writer& w, std::string_view name) {
@@ -3195,9 +3153,9 @@ void patch_to_wire_nbt(PatchId patch, base::ByteBuf& out) {
     nbt::write_map_order(doc.root(), out);
 }
 
-text::Result hover_components(Tag components, base::ByteBuf& out) {
+text::Result hover_components(Tag components, base::ByteBuf& out, bool partial) {
     PatchId patch = 0;
-    switch (patch_from_nbt(components, patch)) {
+    switch (patch_from_nbt(components, patch, partial)) {
         case kOk: break;
         case kBad: return text::Result::kInvalid;
         default: return text::Result::kUnsupported;

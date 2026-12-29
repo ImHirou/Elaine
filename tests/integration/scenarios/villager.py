@@ -730,7 +730,7 @@ def test_villager_rides_and_sells(srv: Server):
         v = _villager(a, ",Xp:1" + goods)
         ride = _mob(a, kind, f"summon {line} {x + 2.2} {y} {z}")
         step_game(a, 40)
-        if kind == "kMinecart":         # (one that rolls takes up who it runs into: AbstractMinecart.pickupEntities)
+        if kind == "kMinecart":         # (one that rolls takes up who it runs into: OldMinecartBehavior.pushAndPickupEntities)
             run_command(a, f"ride {VILLAGER_ONE} mount @e[type=minecart,limit=1]")
         assert ride.passengers == [v.id], (kind, ride.passengers)
         assert _trader_click(a, v), kind

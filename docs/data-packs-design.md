@@ -298,7 +298,7 @@ cache. The item layer, which knows no game, finds recipes and tags as it finds p
 **What is worked out at first use** has to be made of what holds then: `item/recipes.cpp:37`, `mobs/spawning.cpp:47-63` (constexpr), `worldgen/climate.cpp:310`,
 `material.cpp:155`, `item/food.cpp:378`, the default components in `item/codec.cpp:2033`, the names of tags (2.5). Each goes into the part it belongs to.
 
-**Which table goes which way**, by header (`src/proto/gen/v777/`). What the ground has made of it stands in `BASES`, `LONGER` and `IN_PLACE` of `tools/mcgen/gen_live.py`; the package named fills it or, for world generation, enters it there.
+**Which table goes which way**, by header (`src/proto/gen/v<protocol>/`). What the ground has made of it stands in `BASES`, `LONGER` and `IN_PLACE` of `tools/mcgen/gen_live.py`; the package named fills it or, for world generation, enters it there.
 
 | Header | Tables | Way | By |
 |---|---|---|---|

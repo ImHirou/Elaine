@@ -475,7 +475,7 @@ void Game::wear_stack(ItemStack& stack, i32 amount, u32 whose) {
     if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
 }
 
-// ItemStack.setDamageValue of the stack an entity has in an EquipmentSlot: "Mth.clamp(value, 0, getMaxDamage())".
+// ItemStack.setDamageValue of the stack an entity has in an EquipmentSlot: "Math.clamp(value, 0, getMaxDamage())".
 void Game::set_damage(u32 row, u32 slot, i32 value) {
     if (equipment(row, slot).empty()) return;
     ItemStack& stack = const_cast<ItemStack&>(equipment(row, slot));  // (the game's own, which nothing else holds)
@@ -533,8 +533,8 @@ void Game::player_destroy(u32 pi, BlockPos pos, BlockState state, const ItemStac
     // unless the tool keeps ice whole, or water evaporates here ("level.removeBlock(pos, false); return").
     // (Of brittle ice: air - "meltsInto()" -, which is there already.)
     if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kIce &&
-        world::block_info_of(state).kind != block_kind::kBrittleIce && !item::prevents_ice_melting(tool) && !water_evaporates(pos) &&
-        item::ice_melts_over(world::block_of(state_for_client({pos.x, pos.y - 1, pos.z}))))
+        world::block_info_of(state).kind != block_kind::kBrittleIce && !item::prevents_ice_melting(tool) &&
+        !water_evaporates(pos) && item::ice_melts_over(world::block_of(state_for_client({pos.x, pos.y - 1, pos.z}))))
         set_block(pos, static_cast<BlockState>(gen::block::kWater));
     // BeehiveBlock: Block's, then its bees out (server/blocks/hives.cpp).
     if (world::block_info_of(state).kind == block_kind::kBeehive) hive_destroyed(pi, pos, state, tool);

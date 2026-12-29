@@ -270,7 +270,7 @@ def worlds_what_grows_and_stands_on_layers():
         a, joined = _worlds_join(w, random_tick_speed=0)
         assert joined["login"]["dimension"] == "x:land" and ground() == was, joined["login"]
         state = B["kChest"]
-        px, pz = 2 * (state // 190) + 1, 2 * (state % 190) + 1      # DebugLevelSource.getBlockStateFor
+        px, pz = 2 * (state // 195) + 1, 2 * (state % 195) + 1      # DebugLevelSource.getBlockStateFor
         _worlds_goes(a, "x:every", px + 0.5, 72.0, pz + 0.5)
         assert a.block_at((px, 70, pz)) == state
         has = shown(said_one(a, f"data get block {px} 70 {pz}")["with"][3])

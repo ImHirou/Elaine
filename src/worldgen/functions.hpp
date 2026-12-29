@@ -57,7 +57,13 @@ struct Function {
     enum Round : u8 { kFloor, kNearest, kCeil, kTruncate };
     enum Binary : u8 { kAdd, kSub, kMul, kDiv, kMin, kMax };
     enum Tiling : u8 { kClampToEdge, kRepeat, kMirroredRepeat };
-    enum Counted : u8 { kNumber, kAbsolute, kAboveBottom, kBelowTop, kSeaLevel };  // (a number is not what is absolute, in a file)
+    enum Counted : u8 {
+        kNumber,
+        kAbsolute,
+        kAboveBottom,
+        kBelowTop,
+        kSeaLevel
+    };  // (a number is not what is absolute, in a file)
     enum Metric : u8 { kEuclidean, kEuclideanSquared, kManhattan, kChebyshev };
     static constexpr u32 kNone = ~0u;
     static constexpr i32 kUnnamed = -1;

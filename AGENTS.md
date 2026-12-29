@@ -24,7 +24,7 @@ before working there**, and keep it true when the work changes it:
 
 ## Status
 
-Minecraft **26.3**, protocol **777** (one version at a time, `src/proto/gen/current.hpp`). The table of what is
+Minecraft **26.4**, protocol **778** (one version at a time, `src/proto/gen/current.hpp`). The table of what is
 done and what is not - network, world and world generation, blocks, block updates, block entities, entities,
 attributes, physics, health, combat, hunger, effects, experience, players, items, commands, time, weather, chat, NBT - is
 `docs/status.md`. It is kept true: work that changes what the server does changes its row. README.md's Roadmap (what is
@@ -90,7 +90,7 @@ entities and a command's reach cross, by portals too), and where it differs from
    server has one of and a game needs in the tick it asks: the world's random sequences, the maps' numbers; nothing is
    added there that a tick could want twice). Beside it, each behind a mutex of its own: the scoreboard, which a tick takes
    only when there is something to write or to tell; the door and the names (`access.md`) and Mojang's keys (`chat.md`), which
-   a login, a join, a command and a chat session ask; the storages, the stopwatches, the templates and what `/schedule` put off, which commands do.
+   a login, a join, a command and a chat session ask; the key pair that logins are shown (`crypto::ServerKeyPair`), once a login; the storages, the stopwatches, the templates and what `/schedule` put off, which commands do.
 2. **One writer per outbound stream.** Before `promote_to_play` the reactor thread writes a connection's
    output; after it only the connection's owner does - the hub, then the game the hub hands it to, then the game
    that one sends its player on to. The owner changes in one way, `OutKind::Route`, posted behind the last bytes the

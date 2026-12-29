@@ -322,7 +322,8 @@ def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name:
                 if of:
                     of["status"] = tag["status"].removeprefix("minecraft:")
                     structures[key] = of
-        Path(out).write_text(json.dumps({"seed": seed, "kept": None, "structures": True, "only": ported, "packs": [str(p) for p in packs], "stops": stops, "events": events, "attempts": attempts,
+        Path(out).write_text(json.dumps({"seed": seed, "min_y": fp.MIN_Y, "sections": fp.SECTIONS, "kept": None, "structures": True, "only": ported,
+                                         "packs": [str(p) for p in packs], "stops": stops, "events": events, "attempts": attempts,
                                          "chunks": chunks, "of": structures, "statuses": status_of}))
         print(f"vanilla was taken to {len(stops)} places in {time.time() - t0:.0f} s and saved {sum(statuses.values())} chunks: "
               + ", ".join(f"{n} {s.removeprefix('minecraft:')}" for s, n in sorted(statuses.items(), key=lambda kv: fp.rank(kv[0].removeprefix("minecraft:")))))

@@ -15,7 +15,7 @@ float FloatProvider::sample(const Draws& d) const {
     switch (kind) {
         case kConstant: return v[0];
         case kUniform: return next() * (v[1] - v[0]) + v[0];  // Mth.randomBetween
-        case kClampedNormal: {                                // "Mth.clamp(Mth.normal(random, mean, deviation), min, max)"
+        case kClampedNormal: {                                // "Math.clamp(Mth.normal(random, mean, deviation), min, max)"
             const float drawn = v[0] + static_cast<float>(d.next_gaussian(d.user)) * v[1];
             return drawn < v[2] ? v[2] : std::min(drawn, v[3]);
         }

@@ -85,7 +85,7 @@ bool read_varlong(proto::Reader& r, u64& out) {
 
 double sanitize(u32 attribute, double value) {
     const attr::Info& info = attr::kInfo[attribute];
-    if (value != value) return info.min;                             // "if (Double.isNaN(value)) return this.minValue"
+    if (value != value) return info.min;  // "if (Double.isNaN(value)) return this.minValue"
     return base::java_clamp(value, info.min, info.max);
 }
 

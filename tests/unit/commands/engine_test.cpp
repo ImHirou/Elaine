@@ -379,7 +379,7 @@ TEST(Floor, ARestLastsUntilItsMoment) {
 
 // ---------------------------------------------------------------------------- where a source is
 
-// LocalCoordinates.apply, to the bit: worked out over Mth's table of sines by a few lines of Python from the method in the jar.
+// LocalCoordinates.XYZ.apply, to the bit: over Mth's table of sines by a few lines of Python from the method in the jar.
 TEST(LocalCoordinates, GoAlongWhereOneLooksByVanillasSines) {
     struct Case {
         double from[3];

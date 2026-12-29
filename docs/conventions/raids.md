@@ -1,7 +1,7 @@
 # Raids and patrols
 
 What raiders do together: a wave that comes for a village, a patrol that crosses the land, the omens that begin a raid. Ports of `Raids`,
-`Raid`, `Raider`, `PatrollingMonster`, `PatrolSpawner` and the two omens (26.3; `tools/mcgen/gen_raids.py` holds them to a digest each).
+`Raid`, `Raider`, `PatrollingMonster`, `PatrolSpawner` and the two omens (26.x; `tools/mcgen/gen_raids.py` holds them to a digest each).
 A raider's own fight - an evoker's spells, a witch's bottles - is its own file's (`mob-ai.md`).
 
 | File | What is there |

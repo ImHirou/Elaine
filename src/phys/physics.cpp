@@ -592,7 +592,7 @@ bool blocks_between(const double from[3], const double to[3], const Aabb& at_tar
         ++iterations;
         i32 opposite[3];
         for (u32 k = 0; k < 3; ++k) {
-            // Mth.clamp(hit, cell + 1e-5f, cell + 1 - 1e-5f)
+            // Math.clamp(hit, cell + 1e-5f, cell + 1 - 1e-5f)
             const double low = static_cast<double>(cell[k]) + 9.999999747378752e-6;
             const double high = static_cast<double>(cell[k]) + 1.0 - 9.999999747378752e-6;
             const double clamped = hit[k] < low ? low : std::min(hit[k], high);
@@ -2037,7 +2037,7 @@ void hook_cast(Motion& m, float rot[2], const double from[3], float x_rot, float
     m.pos[0] = from[0] - static_cast<double>(y_sin) * 0.3;
     m.pos[1] = from[1];
     m.pos[2] = from[2] - static_cast<double>(y_cos) * 0.3;
-    // "Mth.clamp(-(xSin / xCos), -5.0F, 5.0F)"
+    // "Math.clamp(-(xSin / xCos), -5.0F, 5.0F)"
     const float up = -(x_sin / x_cos);
     const double way[3] = {static_cast<double>(-y_sin), static_cast<double>(up < -5.0f ? -5.0f : std::min(up, 5.0f)),
                            static_cast<double>(-y_cos)};
@@ -2588,7 +2588,7 @@ ALWAYS_INLINE void flutter(const Kind& k, Motion& m, Body& b) {
     if (UNLIKELY(k.passes_walls)) b.no_physics = false;  // Vex.tick: "noPhysics = true; super.tick(); noPhysics = false"
     if (UNLIKELY(k.tick_keeps != 1.0)) return hang(k, m, b);
     if (LIKELY(k.fall_kept == 1.0)) return;
-    // "flapSpeed += (onGround() ? -1.0f : 4.0f) * 0.3f; flapSpeed = Mth.clamp(flapSpeed, 0.0f, 1.0f)" - a parrot's: "(!onGround()
+    // "flapSpeed += (onGround() ? -1.0f : 4.0f) * 0.3f; flapSpeed = Math.clamp(flapSpeed, 0, 1)" - a parrot's: "(!onGround()
     // && !isPassenger() ? 4 : -1)" (one that rides takes no steps: Game::tick_living).
     const bool folded = b.on_ground || (UNLIKELY(k.all_ways) && !k.steps);
     b.flap_speed = std::clamp(b.flap_speed + (folded ? -1.0f : 4.0f) * 0.3f, 0.0f, 1.0f);

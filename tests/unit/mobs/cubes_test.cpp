@@ -138,7 +138,7 @@ TEST(Cubes, AreAsManyTimesAsLargeAsTheirSize) {
 }
 
 // readAdditionalSaveData: "setSize(input.getIntOr("Size", 0) + 1, false)" - the sum a Java int, whatever the tag says, and then
-// "Mth.clamp(size, 1, 127)".
+// "Math.clamp(size, 1, 127)".
 TEST(Cubes, ATagSaysAnySizeAndIsHeldToOneToAHundredAndTwentySeven) {
     using namespace nbt_bytes;
     const auto width = [](const Bytes& tag) {

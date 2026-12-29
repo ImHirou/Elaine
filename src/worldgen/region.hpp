@@ -166,7 +166,7 @@ class Region {
     // LevelReader.getSeaLevel: the generator's - which in a world that no noise makes is not this NoiseWorld's.
     i32 sea_level() const { return sea_; }
     void set_sea_level(i32 y) { sea_ = y; }
-    // WorldGenerationContext: what a height is counted from (VerticalAnchor) - the noise's bottom, its depth, its sea. Of a level
+    // VerticalAnchor.Context: what a height is counted from (VerticalAnchor) - the noise's bottom, its depth, its sea. Of a level
     // that is not made of noise they are its generator's own (FlatLevelSource: 0, 384, -63).
     const settings::Preset& anchors() const { return UNLIKELY(anchors_.has_value()) ? *anchors_ : world_.preset(); }
     void set_anchors(i32 min_y, i32 depth, i32 sea) {

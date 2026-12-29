@@ -60,6 +60,7 @@ std::string identifier(nbt::Tag tag) {
 
 struct Reading {
     std::string& why;
+    bool partial = false;  // (codec.hpp: value_from_nbt)
     bool no(std::string what) {
         why = std::move(what);
         return false;
@@ -113,18 +114,27 @@ struct Reading {
     }
     bool projectile(nbt::Tag in, DispenseBehavior& out) {
         const nbt::Tag offset = in.get("offset");  // Vec3.CODEC: a list of three doubles
-        if (!offset.collection() || offset.size() != 3) return no("Input is not a list of 3 elements: offset");
-        u32 i = 0;
+        if (!offset.collection()) return no("Input is not a list of 3 elements: offset");
+        u32 n = 0;
         for (const nbt::Tag e : offset.elements()) {
-            if (!e.numeric()) return no("Not a number: offset");
-            out.offset[i++] = e.as_double();
+            if (!e.numeric()) {
+                if (partial) continue;
+                return no("Not a number: offset");
+            }
+            if (n < 3) out.offset[n] = e.as_double();
+            ++n;
         }
+        if (n < 3 || (n > 3 && !partial)) return no("Input is not a list of 3 elements: offset");  // (Util.fixedSize)
         const nbt::Tag scale = in.get("scale");
         if (!scale.numeric()) return no("No key scale");
         out.scale = scale.as_double();
         if (!within(in, "uncertainty", 128.0f, out.uncertainty) || !within(in, "power", 128.0f, out.power)) return false;
-        const nbt::Tag heard = in.get("sound");
-        if (!heard) return true;
+        const nbt::Tag heard = in.get("sound");  // (a field it may do without)
+        if (!heard || this->heard(heard, out)) return true;
+        out.heard.clear();
+        return partial;
+    }
+    bool heard(nbt::Tag heard, DispenseBehavior& out) {
         base::ByteBuf sound;  // (a sound is read and written as the component that is nothing else)
         if (heard.type != nbt::kCompound || value_from_nbt(component::kBreakSound, heard.get("sound"), sound) != Verdict::kOk)
             return no("No such sound: sound");
@@ -149,8 +159,8 @@ struct Reading {
 void put_drawn(nbt::Writer& w, std::string_view name, const DrawnFloat& f) {
     if (f.kind == DrawnFloat::kConstant) return w.put_float(name, f.v[0]);
     w.begin_compound(name);
-    w.put_string("type", kDrawn[f.kind]);
     for (u32 i = 0; i < kDrawnCount[f.kind]; ++i) w.put_float(kDrawnFields[f.kind][i], f.v[i]);
+    w.put_string("type", kDrawn[f.kind]);
     w.end_compound();
 }
 
@@ -165,19 +175,21 @@ u32 entry_named(std::span<const u8> value) {
 
 std::string_view dispense_type_name(Dispense type) { return kTypes[static_cast<u32>(type)]; }
 
-bool read_dispense_behaviors(nbt::Tag tag, std::vector<DispenseBehavior>& out, std::string& why) {
+bool read_dispense_behaviors(nbt::Tag tag, std::vector<DispenseBehavior>& out, std::string& why, bool partial) {
     out.clear();
     if (!tag.collection()) return why = "Not a list", false;
     out.reserve(tag.size());
-    Reading r{why};
-    for (const nbt::Tag e : tag.elements())
-        if (!r.one(e, out.emplace_back())) return false;
+    Reading r{why, partial};
+    for (const nbt::Tag e : tag.elements()) {
+        if (r.one(e, out.emplace_back())) continue;
+        if (!partial) return false;
+        out.pop_back();
+    }
     return true;
 }
 
 void write_dispense_behaviors(std::span<const DispenseBehavior> all, nbt::Writer& w) {
     for (const DispenseBehavior& b : all) {
-        w.put_string("type", dispense_type_name(b.type));
         if (b.type == Dispense::kShootProjectile) {
             w.begin_list("offset", nbt::kDouble, 3);
             for (const double v : b.offset) w.put_double(v);
@@ -194,6 +206,7 @@ void write_dispense_behaviors(std::span<const DispenseBehavior> all, nbt::Writer
         } else if (b.type == Dispense::kTransformBlock) {
             w.put_string("transformer", reg::registries[reg::block_transformer::kRegistry].names[b.transformer]);
         }
+        w.put_string("type", dispense_type_name(b.type));  // (behind the fields: KeyDispatchCodec.encode)
         w.end_compound();
     }
 }

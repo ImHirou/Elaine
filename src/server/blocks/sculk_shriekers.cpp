@@ -50,7 +50,7 @@ BlockState with_shrieking(BlockState s, bool on) {
     return shrieking(s) == on ? s : static_cast<BlockState>(on ? s - shrieker::kShriekingStride : s + shrieker::kShriekingStride);
 }
 
-// WardenSpawnTracker.setWarningLevel: "Mth.clamp(warningLevel, 0, 4)" - of a sum that wraps, for a file may say any level.
+// WardenSpawnTracker.setWarningLevel: "Math.clamp(warningLevel, 0, 4)" - of a sum that wraps, for a file may say any level.
 i32 clamp_level(i32 level) { return std::min(std::max(level, 0), kMaxWarningLevel); }
 
 }  // namespace
@@ -79,7 +79,8 @@ bool Game::shriekers_mind(u32 who, const EventSource* source) {
     return player_behind(who) != kNone;
 }
 
-// VibrationUser.onReceiveVibration: "tryShriek(level, tryGetPlayer(projectileOwner != null ? projectileOwner : sourceEntity))"
+// VibrationUser.onReceiveVibration: "tryShriek(level, tryGetPlayer(projectileOwner != null ? projectileOwner : sourceEntity))".
+// (Of what a player broke, that hung or was an armor stand, tryGetPlayer is that player: `has_player`, for it is gone by now.)
 void Game::shrieker_hears(BlockPos pos, const Vibration& heard) {
     const EventSource& s = heard.source;
     const u32 owner = s.has_owner ? ents_.find(s.owner) : kNone;

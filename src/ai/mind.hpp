@@ -32,9 +32,9 @@ struct Self {
     // ...and those a search goes by, where they are others: what the mob makes of its own as NodeEvaluator.prepare begins
     // one (Mob.onPathfindingStart) and takes back as it is done (onPathfindingDone). Null: `malus`.
     const float* search_malus = nullptr;
-    bool rides = false;                                        // isPassenger()
+    bool rides = false;      // isPassenger()
     bool look_held = false;  // !isLookControlActive(): somebody turned it since its last tick (Mind::bits, kLookHeld)
-    world::Who who;                                            // who it is to a collision shape that asks
+    world::Who who;          // who it is to a collision shape that asks
     u8 max_head_x = 40, max_head_y = 75, head_rot_speed = 10;  // getMaxHeadXRot(), getMaxHeadYRot(), getHeadRotSpeed()
     bool has_home = false;                                     // Creaking.getHomePos() is there: the heart it is bound to...
     i32 home[3] = {0, 0, 0};  // ...and which block that is: what its search goes no further from (kNavCreaking)
@@ -144,7 +144,7 @@ struct Mind {
     u8 locked[2][4] = {{kNoRow, kNoRow, kNoRow, kNoRow}, {kNoRow, kNoRow, kNoRow, kNoRow}};
     u8 disabled = 0;         // the goal selector's disabledFlags (Mob.updateControlFlags)
     u8 move_op = kMoveWait;  // MoveControl.operation
-    u8 look_cooldown = 0;    // LookControl.lookAtCooldown
+    u8 look_cooldown = 0;    // StandardLookControl.lookAtCooldown
     u8 bits = 0;
     i32 no_action_time = 0;      // LivingEntity.noActionTime
     i32 ambient_sound_time = 0;  // Mob.ambientSoundTime
@@ -163,7 +163,7 @@ struct Mind {
     double wanted[3] = {0, 0, 0};  // MoveControl.wantedX, wantedY, wantedZ
     double speed_modifier = 0;     // ...speedModifier
     float strafe_forwards = 0, strafe_right = 0;
-    double look[3] = {0, 0, 0};                    // LookControl.wantedX, wantedY, wantedZ
+    double look[3] = {0, 0, 0};                    // StandardLookControl.wantedX, wantedY, wantedZ
     float look_yaw_speed = 0, look_pitch_max = 0;  // ...yMaxRotSpeed, xMaxRotAngle
     // ---- what it uses (LivingEntity.useItem; that it does, and which hand it is in, is shown: entity::living_flag. The game's:
     // server/mobs/item_use.cpp)
@@ -192,7 +192,7 @@ ALWAYS_INLINE float wrap_degrees(float angle) {
     if (a < -180.0f) a += 360.0f;
     return a;
 }
-ALWAYS_INLINE float clamp_f(float v, float lo, float hi) { return v < lo ? lo : (v < hi || v != v ? v : hi); }  // Mth.clamp
+ALWAYS_INLINE float clamp_f(float v, float lo, float hi) { return v < lo ? lo : (v < hi || v != v ? v : hi); }  // Math.clamp
 ALWAYS_INLINE float rotate_towards(float from, float to, float max) { return from + clamp_f(wrap_degrees(to - from), -max, max); }
 ALWAYS_INLINE float rotate_if_necessary(float base, float target, float max) {
     return target - clamp_f(wrap_degrees(target - base), -max, max);

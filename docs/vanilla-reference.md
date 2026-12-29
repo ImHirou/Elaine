@@ -28,6 +28,12 @@ output is missing or older than the jar and the extractor: `.cache/mc/<version>/
 there are no static-registry ids: no tags, no block ids. Never substitute ids from memory, guesses or
 third-party mirrors.
 
+`tools/mcgen/cdiff.py --old <version> <class>...` says what another version changed in a class: the pseudo-code of the
+two jars as a diff, with the numbers of labels, jumps and lambdas taken out (`--codec`: the wire codec; `OldName=NewName`:
+a class that was renamed; `--names --from <file>`: one line a class of a list - the same, changed, new or gone). It reads the
+jars and runs javap, so it is as safe as `pseudo`. A class that is "changed" is read: most differences of a new version are
+mechanical, and the ones that are not look like them.
+
 `mcgen.py blockdata` (`tools/mcgen/extract/Extract.java`) writes what the per-state tables are made of: light,
 fluids, occlusion, and every collision shape twice - as boxes, and as the grid of cells vanilla holds it as
 (`collision_grids`: an entity collides with the cells and steps up to the grid's heights, so the grid is not

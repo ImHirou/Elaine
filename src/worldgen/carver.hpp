@@ -25,7 +25,7 @@ namespace worldgen {
 
 // CarvingMask: a bit a block of the chunk, by column (x, then z) and up each from the bottom.
 struct CarvingMask {
-    // What the world generates (WorldGenerationContext.getMinGenY, getGenDepth), less the lowest
+    // What the world generates (VerticalAnchor.Context: minY, height), less the lowest
     // layer, which is never carved - nor are the seven under the top (protectedBlocksOnTop, of a
     // chunk that is not being upgraded).
     i32 min_y = 0, max_y = 0, column = 0, bits = 0;

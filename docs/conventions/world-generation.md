@@ -136,8 +136,8 @@ the same arguments, look at `javap -c`. Then it is held to a vanilla server by `
 before it is called done.
 **A whole pack is held to a vanilla server** the same way: `feature_probe.py packs <feature_dump> --pack=<folder or .zip> [--stops=x:z,...] [--keep=<dir>]`
 runs the server with the packs and replays its order of decoration here (2026-12-28: terralith, clifftree and better-trees, some 1060 chunks of each, none differs). Chunks of two worlds that were decorated in different orders say
-nothing about features: what is compared outside of this probe is terrain, biomes and starts. Where the server's world has a small mushroom, the replay is told it was dark there (`--dark`): how far
-the light engine's thread had come is in no order, and what is placed after a mushroom follows from it.
+nothing about features: what is compared outside of this probe is terrain, biomes and starts. (`--dark`, which told a replay that it was dark where the server's world has a small mushroom, was for
+26.3: since 26.4 a mushroom asks no light.)
 **A sum of the jar's may be one of longs** (`ladd`, `i2l`: `javap -c`; `pseudo` does not say it), and then it does not wrap: a bound that no file writes is an int's smallest or greatest.
 **Features of data packs** (`src/server/packs/read/feature_rows.*`, `features.cpp`, `tree_features.cpp`): `worldgen/feature/`, `worldgen/placed_feature/` and `worldgen/block_state_provider/` make rows of the same tables, behind
 the jar's; one of the jar's that a pack says anew keeps its row, so that whoever points there - a biome, a sapling, the code - has the new one. Whoever reads a kind that names a feature or a predicate asks `features_of(r, out)` for its row; what structures are made of as well - sets of states, numbers and heights that are drawn, rule tests, lists of processors - is `world_rows_of(r, out)`'s (`read/world_rows.*`), one for both.

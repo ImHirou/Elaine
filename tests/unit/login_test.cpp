@@ -49,7 +49,7 @@ X25519Public shown(std::string_view key) {
 
 template <class P>
 std::string wire(const P& p) {
-    std::vector<u8> out(p.bound());
+    std::vector<u8> out(p.bound() + 64);  // (as much as a ByteBuf keeps behind what was asked for: writers store wide)
     out.resize(static_cast<usize>(p.encode(out.data()) - out.data()));
     return hex(out);
 }

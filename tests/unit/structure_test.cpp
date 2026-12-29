@@ -496,7 +496,7 @@ TEST(Structure, AChunkRefersToTheStartsThatReachIt) {
 }
 
 // Beardifier, made of pieces and joints drawn at random: what it adds to the density at a block
-// and over a volume - a chunk's, as doFill asks, and one of cells some blocks apart - bit for bit.
+// and over a volume - a chunk's, as buildTerrain asks, and one of cells some blocks apart - bit for bit.
 TEST(Structure, TheGroundGivesWayAsVanillas) {
     const Golden& g = golden();
     u64 kernel = kFnv;

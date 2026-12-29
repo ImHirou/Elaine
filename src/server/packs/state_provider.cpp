@@ -49,7 +49,7 @@ BlockState with_value(BlockState state, std::string_view name, usize values, std
     return state;
 }
 
-// NoiseProvider.getRandomState(states, noiseValue): "(int) (Mth.clamp((1.0f + noiseValue) / 2.0f, 0.0f, 0.9999f) * size)" of so
+// NoiseProvider.getRandomState(states, noiseValue): "(int) (Math.clamp((1.0f + noiseValue) / 2.0f, 0.0f, 0.9999f) * size)" of so
 // many. (What is no number is the first: "(int) NaN" is nought.)
 usize by_noise(float value, usize count) {
     const float v = (1.0f + value) / 2.0f;

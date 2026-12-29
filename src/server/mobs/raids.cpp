@@ -50,7 +50,7 @@ std::vector<u8> encoded(const text::Text& t) {  // as a bar holds its name (boss
     return {bytes.data, bytes.data + bytes.len};
 }
 
-// Mth.clamp(value, 0.0f, 1.0f): a NaN - the health of nobody over none - is one after it.
+// Math.clamp(value, 0.0f, 1.0f): a NaN - the health of nobody over none - is one after it.
 constexpr float clamp_unit(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 
 }  // namespace
@@ -411,7 +411,7 @@ Raid* Game::create_or_extend_raid(u32 pi, BlockPos at) {
     return r;
 }
 
-// absorbRaidOmen: "raidOmenLevel += effect.getAmplifier() + 1; raidOmenLevel = Mth.clamp(raidOmenLevel, 0, 5); if
+// absorbRaidOmen: "raidOmenLevel += effect.getAmplifier() + 1; raidOmenLevel = Math.clamp(raidOmenLevel, 0, 5); if
 // (!hasFirstWaveSpawned()) { player.awardStat(Stats.RAID_TRIGGER); RAID_OMEN.trigger(player); }".
 void Game::absorb_raid_omen(Raid& r, u32 pi) {
     const entity::Active* omen = ents_.effects.find(ents_.slot[pi], fx::kRaidOmen);

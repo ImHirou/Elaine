@@ -529,10 +529,11 @@ bool Game::tick_mob_ear(u32 slot, u32& row, ai::Mind& m) {
     const double dx = static_cast<double>(at.x) - floor_int(to[0]), dy = static_cast<double>(at.y) - floor_int(to[1]),
                  dz = static_cast<double>(at.z) - floor_int(to[2]);
     // (VibrationInfo.getProjectileOwner: whose shot it was, if that one is in this level.)
+    // (...and who it was: getLastDamagingEntity, of what somebody broke.)
     const EventSource& by = v.now.source;
     const Heard heard{.event = v.now.event,
                       .at = at,
-                      .who = vibration_entity(by),
+                      .who = UNLIKELY(by.broken_by != 0) ? ents_.resolve(by.broken_by) : vibration_entity(by),
                       .owner = by.has_owner ? ents_.find(by.owner) : kNone,
                       .distance = static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz))};
     own_code.heard(*this, row, m, heard);

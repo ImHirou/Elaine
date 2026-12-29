@@ -81,7 +81,7 @@ switched off goes the same way: a run of bytes of its own, a field of `Records::
 
 ## The numbers
 
-An advancement's number is its place among all: those with a `display` first, by id, then the rest (the 1740 of the recipes: a client is told of
+An advancement's number is its place among all: those with a `display` first, by id, then the rest (the 1792 of the recipes: a client is told of
 one that is made, and draws nothing of it). A criterion's: the criteria of all advancements in that order, each advancement's in the order of its
 file - so an advancement's criteria are a range. A recipe's: its place among all ids of `data/minecraft/recipe`, sorted - to the generated tables; in a world whose data packs have recipes its place among all there are
 (`recipe_of_the_jar`, `place_in_the_jar` lead from one to the other).
@@ -208,8 +208,8 @@ its function, come behind the packet or the ticks that it was earned in, not in 
 one's announcement is behind the first one's.
 
 Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model, its order against one
-of Java's map), `scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
-field, `advancement_shown` which are shown with each of the 126 made by itself. Of data packs: `tests/unit/packs/advancements_test.cpp`,
+of Java's map), `scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1919 to the real server's, field by
+field, `advancement_shown` which are shown with each of the 127 made by itself. Of data packs: `tests/unit/packs/advancements_test.cpp`,
 `scenarios/advancements_packs.py` (`--slow -k advancements_pack_crowd` prints what a function a player a tick costs with five hundred), `records_probe.py -k apacks`.
 
 ## Triggers

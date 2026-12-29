@@ -55,7 +55,7 @@ class NoiseWorld {
     // in. A data pack's may have none there: then a chunk is air and nothing else.
     i32 min_y() const { return preset_->min_y; }
     i32 height() const { return preset_->height; }
-    // WorldGenerationContext.getGenDepth, from min_y() up: what the carvers go by. (More than height() where the noise of a
+    // VerticalAnchor.Context.height, from min_y() up: what the carvers go by. (More than height() where the noise of a
     // pack's settings begins under its dimension.)
     i32 gen_depth() const { return preset_->gen_depth; }
     // ChunkGenerator.getGenDepth: how high its settings say it is, whatever of that lies in the dimension.
@@ -82,7 +82,7 @@ class NoiseWorld {
     // out together. They ask what they need in an order of their own and leave out what cannot matter, which is right of
     // functions that say the same whoever asks them, of terrain that is stone, sea and air, and of numbers that are not beyond
     // all measure. The jar's three worlds are of that kind, and most that a data pack makes. All others are made the plain way,
-    // as vanilla makes them: fill_from_every_density, build_surface_by_blocks, and an aquifer a chunk.
+    // as vanilla makes them: build_terrain_by_blocks, and an aquifer a chunk.
     bool quick() const { return quick_; }
     // ...or not, of a world that may (NoiseGenerator::take_the_quicker_way).
     void go(bool quick) { quick_ = quick, not_quick_ = quick ? "" : "it is quicker as vanilla makes it"; }

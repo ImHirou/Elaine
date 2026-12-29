@@ -393,7 +393,7 @@ void Game::merchant_menu_closed(entity::Handle of, u32) {
 void Game::on_select_trade(u32 pi, i32 selection) {
     Player& p = players_[pi];
     if (p.menu.kind() != Menu::Kind::kMerchant || !merchant_menu_valid(pi)) return;
-    if (!may_work(p, -1)) return owe_menu(pi);  // (MerchantScreen.postButtonClick: its client has moved the stacks already)
+    if (!may_work(p, -1)) return owe_menu(pi);  // (MerchantScreen.selectTrade: its client has moved the stacks already)
     p.menu.select_trade(selection, menu_ctx(pi));
     apply_effects(pi);
     dirty_[pi] |= kEquipDirty;  // (what it held in its hand may lie on the counter now)
