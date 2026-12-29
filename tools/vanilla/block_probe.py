@@ -844,7 +844,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: setblock(at(6, 2, 10), "minecraft:spruce_door[half=upper,open=true]"))
         # A burst of wind (what was wind charged dies) opens what a hand opens - not what is of iron, not what a
         # signal holds. Of cherry but for one gate: the sounds come in the order the burst takes its blocks in, which is drawn.
+        # (The door of two kinds is taken away first: 7.8 blocks off, where one burst in many reaches - a ray is 5 * 1.3 / 0.225 * 0.3 = 8.7 long at the most.)
         def wind() -> None:
+            setblock(at(6, 2, 10), "minecraft:air")
+            setblock(at(6, 1, 10), "minecraft:air")
             setblock(at(1, 1, 16), "minecraft:oak_fence_gate")
             setblock(at(-1, 1, 16), "minecraft:cherry_trapdoor")
             for y, half in ((1, "lower"), (2, "upper")):
