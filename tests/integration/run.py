@@ -21888,7 +21888,11 @@ def a_treasure_map_leads_to_the_treasure():
         c.send("set_carried_item", struct.pack(">h", 0))
         collect(c, ticks=3)
         held = bytes(m["colors"])
-        # A second chest of the kind: the same treasure (these maps pass over none), on a map of its own.
+        # A second chest of the kind: the same treasure (these maps pass over none), on a map of its own. A chunk that is here says
+        # itself what it is of (Level.getBiome): the one she stands in has been made an ocean, at the height the sea has.
+        cx, cz = x >> 4, z >> 4
+        srv.console(f"fillbiome {cx * 16} 63 {cz * 16} {cx * 16 + 15} 63 {cz * 16 + 15} minecraft:ocean")
+        srv.typed()
         other = (x, y + 2, z - 1)
         srv.console('setblock %d %d %d chest{LootTable:"minecraft:chests/shipwreck_map",LootTableSeed:6L}' % other)
         srv.typed()
@@ -21900,7 +21904,12 @@ def a_treasure_map_leads_to_the_treasure():
                 break
         again = [s for s in c.window["slots"][:27] if s and s[0] == I["kBuriedTreasureMap"]]
         assert len(again) == 1 and again[0][2]["kMapId"] == 1 and again[0][2]["kMapDecorations"] == components["kMapDecorations"], again
+        menu_click(c, c.window["slots"].index(again[0]), 0, QUICK_MOVE)
+        collect(c, ticks=2)
         close_window(c)
+        collect(c, ticks=12)
+        other_way = [((i % 128 - 64) * 2 - 192, (i // 128 - 64) * 2 + 64) for i, (one, two) in enumerate(zip(before, c.maps[1]["colors"])) if one != two]
+        assert other_way and all(cx * 16 - 2 <= px <= cx * 16 + 17 and cz * 16 - 2 <= pz <= cz * 16 + 17 for px, pz in other_way), other_way
 
         # The server stops and starts: the world knows how many maps it has, and the map shows what it showed.
         assert srv.stop() == 0, srv.read_log()
