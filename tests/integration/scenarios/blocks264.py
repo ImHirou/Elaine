@@ -637,18 +637,22 @@ def warden_is_angry_at_who_took_a_frame_down(srv: Server):
     e = _warden(a, x, y, z, memories=W_NOT_YET + ',"minecraft:sniff_cooldown":{value:{},ttl:100000L}')
     hers = _warden_int(W_ALICE)
     step_game(a, 2)
-    for line, kind, anger in (("armor_stand 12.5 -60 17.5 {Tags:[it]}", "arrow", {}), ("item_frame 12.5 -59.5 18.97 {Facing:2b,Tags:[it]}", "player_attack", {hers: 35})):
+
+    def broken(line: str, kind: str) -> tuple:
+        """What it hears of that going, forty-five ticks after it was put there (VIBRATION_COOLDOWN is over): its clicks, and how angry it was and is."""
         run_command(a, f"summon {line}")
         step_game(a, 45)
-        assert _warden_anger(a) == {}, (line, _warden_anger(a))
         a.vibrations.clear()
-        mark = len(a.sounds)
+        mark, was = len(a.sounds), _warden_anger(a)
         _broken_by(a, line, "@s", kind)
         step_game(a, 8)
-        assert bool(a.vibrations) == bool(anger), (line, a.vibrations)
-        assert ("TendrilClicks" in _warden_heard(a, mark)) == bool(anger), (line, a.sounds[mark:])
-        assert _warden_anger(a) == anger, (line, _warden_anger(a))
+        assert bool(a.vibrations) == ("TendrilClicks" in _warden_heard(a, mark)), (line, a.vibrations, a.sounds[mark:])
+        return bool(a.vibrations), was, _warden_anger(a)
+    # (The frame first: one that hears nothing for long enough digs itself in.)
+    assert broken("item_frame 12.5 -59.5 18.97 {Facing:2b,Tags:[it]}", "player_attack") == (True, {}, {hers: 35})
     assert _place(a, e, "disturbance_location") == (12, -60, 18), _brain(a, e)
+    heard, was, now = broken("armor_stand 12.5 -60 17.5 {Tags:[it]}", "arrow")
+    assert not heard and now[hers] <= was[hers] <= 35 and _warden_pose(e) == "Standing", (heard, was, now, _warden_pose(e))
 
 
 @test()
