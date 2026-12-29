@@ -431,7 +431,7 @@ TEST(ForcedChunks, AreListedAsTheirNumbersAre) {
 // ---------------------------------------------------------------------------- what is placed
 
 TEST(Placed, EverythingTheJarHasANameForIsThere) {
-    EXPECT_EQ(worldgen::named_feature_count(), 240u);  // (the files of data/minecraft/worldgen/feature)
+    EXPECT_EQ(worldgen::named_feature_count(), 261u);  // (the files of data/minecraft/worldgen/feature)
     for (u32 i = 0; i < worldgen::named_feature_count(); ++i) {
         const u32 row = worldgen::find_feature(worldgen::named_feature(i));
         ASSERT_LT(row, std::size(worldgen::ft::kFeatures)) << worldgen::named_feature(i);

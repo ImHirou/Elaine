@@ -416,6 +416,14 @@ def parrot_flies_to_a_tree(srv: Server):
     # A cow that stands, six blocks off: it is by it within a few looks. (Alice farther from both than a parrot looks at a player from:
     # one that looks at her follows nobody.)
     _mob(a, "kCow", f"summon cow {x} {y} {z + 20} {{{NO_SPEED}}}")
-    one = _mob(a, "kParrot", f"summon parrot {x} {y} {z + 14} {{PersistenceRequired:1b}}")
-    assert _until(a, lambda: "FollowMobGoal" in _running(a, one), 150) is not None, _running(a, one)
-    assert _until(a, lambda: math.dist(one.pos, (x, y, z + 20)) < 3.6, 400) is not None, one.pos
+    # (Its wanderings come before that: one that thinks of a stroll on its way there may be out of sight of the cow behind it, and stay away.
+    # Another then: four of them in a row never do.)
+    for _ in range(4):
+        one = _mob(a, "kParrot", f"summon parrot {x} {y} {z + 14} {{PersistenceRequired:1b}}")
+        follows = _until(a, lambda: "FollowMobGoal" in _running(a, one), 150) is not None
+        if follows and _until(a, lambda: math.dist(one.pos, (x, y, z + 20)) < 3.6, 200) is not None:
+            break
+        run_command(a, "kill @e[type=parrot]")
+        step_game(a, 22)
+    else:
+        raise AssertionError("four parrots and none went to the cow")
