@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Speleothems: the sulfur spike, the pointed dripstone and the icicle - a column that stands on what holds it or hangs from
 // it, each block as thick as its place in the column says. The dripstone drips: what is over the block it hangs
-// from - water, lava - fills a cauldron under its tip, and makes clay of mud. The icicle melts where it is warm: all of it but the
-// block it hangs or stands by falls, or breaks.
+// from - water, lava - fills a cauldron under its tip, and makes clay of mud. The icicle melts where it is warm: all of it but
+// the block it hangs or stands by falls, or breaks.
 //
 // The rules are vanilla's, read from the 26.4 jar; each function names the method it follows:
 //   SpeleothemBlock (getStateForPlacement, calculateTipDirection, calculateSpeleothemThickness,
@@ -19,8 +19,9 @@
 // that broke: Fallable.onBrokenAfterFall).
 //
 // (the blocks of the class have one layout, ahead of which the icicle has its `attached`: gen.py). What falls onto a stalagmite's
-// tip is hurt the more for it (SpeleothemBlock.fallOnDamage, of the dripstone and the icicle: gen_physics, kFallStalagmite); what a cauldron does with a drop is
-// server/blocks/cauldrons.cpp. A trident that comes fast breaks one: Game::shot_hits_block (onProjectileHit).
+// tip is hurt the more for it (SpeleothemBlock.fallOnDamage, of the dripstone and the icicle: gen_physics, kFallStalagmite); what
+// a cauldron does with a drop is server/blocks/cauldrons.cpp. A trident that comes fast breaks one: Game::shot_hits_block
+// (onProjectileHit).
 //
 // What is NOT here:
 //   * the drops a client sees fall (animateTick: its own).
@@ -77,8 +78,8 @@ bool tip(BlockState s, bool merged_too) {
 // (An icicle is `attached` where a hand has placed it so, and nowhere else.)
 BlockState made(const BlockInfo& block, u32 thickness, u32 dir, bool wet, bool attached = false) {
     return static_cast<BlockState>(block.first_state + (melts(block) && !attached ? props::icicle::kAttachedStride : 0) +
-                                   thickness * sp::kThicknessStride +
-                                   (dir == world::kDown ? sp::kVertical_directionStride : 0) + (wet ? 0 : 1));
+                                   thickness * sp::kThicknessStride + (dir == world::kDown ? sp::kVertical_directionStride : 0) +
+                                   (wet ? 0 : 1));
 }
 BlockPos step(BlockPos p, u32 dir) { return {p.x, p.y + world::kStepY[dir], p.z}; }
 
@@ -179,8 +180,8 @@ bool Game::icicle_melts(BlockPos pos) const {
     const auto warm = [&](i32 down) {
         return world::is(state_for_client({pos.x, pos.y - down, pos.z}), world::tag::block::kMeltsIcicleAbove);
     };
-    return water_evaporates(pos) || world_.light().light(world::LightEngine::kBlock, pos.x, pos.y, pos.z) > kMeltsAbove || warm(1) ||
-           warm(2);
+    return water_evaporates(pos) || world_.light().light(world::LightEngine::kBlock, pos.x, pos.y, pos.z) > kMeltsAbove ||
+           warm(1) || warm(2);
 }
 
 // SpeleothemBlock.canTipGrow: before the tip is air - or the tip of its own block that points back at it, not
@@ -220,8 +221,8 @@ void Game::grow_speleothem(const BlockInfo& info, BlockPos from, u32 dir) {
 // (growStalagmiteBelow: the first tip that points up within ten blocks, or a new one on the first ground).
 void Game::random_tick_speleothem(BlockState state, const BlockInfo& info, BlockPos pos) {
     if (drips(info)) transfer_fluid(state, pos, random_float());  // PointedDripstoneBlock.randomTick: first of all
-    // IcicleBlock.randomTick: first of all, where it is warm, whatever is not the first of its column goes - what stands, and a tip
-    // that hangs down to something, breaks; the rest falls.
+    // IcicleBlock.randomTick: first of all, where it is warm, whatever is not the first of its column goes - what stands, and a
+    // tip that hangs down to something, breaks; the rest falls.
     if (melts(info) && !speleothem_starts(info, pos, tip_direction(state)) && icicle_melts(pos)) {
         if (tip_direction(state) == world::kUp || (tip(state, true) && !world::is_air(state_for_client(step(pos, world::kDown)))))
             break_block(pos, true);

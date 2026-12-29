@@ -492,10 +492,10 @@ def test_nautilus_charges_at_who_hurt_it(srv: Server):
     dashes = [s for s in a.sounds[mark:] if s[0] == S["kEntityNautilusDash"]]
     assert len(dashes) == 1 and dashes[0][3:] == (1.0, 1.0) and math.dist(dashes[0][2], (17.5, -59.5, 8.5)) < 0.7, dashes
     # Thrown away from it, to the west: 0.4 for the hit, of which the second throw leaves her half, and that is 0.4 as well - twice 0.2, the
-    # least there is of what goes by its speed (Mth.clamp): it has none. A tick in the water leaves four fifths of the 0.6, and of the 0.4
-    # up as much less her weight in it, before she is told (and the two have pushed each other a little: less than a twentieth).
+    # least there is of what goes by its speed (Mth.clamp): it has none. She is told it in the same tick, whole (and the two have pushed each
+    # other a little: less than a twentieth).
     vx, vy, vz = a.own_velocity
-    assert -0.48 - 0.05 < vx <= -0.4799 and abs(vy - (0.4 * 0.8 - 0.08 / 16)) < 1e-3 and abs(vz) < 0.01, a.own_velocity
+    assert -0.6 - 0.05 < vx <= -0.5999 and abs(vy - 0.4) < 1e-3 and abs(vz) < 0.01, a.own_velocity
     memory = _memories(a, wild)
     assert memory["attack_target"] == "-" and 78 <= int(memory["charge_cooldown_ticks"]) <= 80, memory
     assert _brain(a, wild)["activities"] == ["core", "idle"], _brain(a, wild)

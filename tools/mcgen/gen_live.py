@@ -70,7 +70,8 @@ BASES: dict[str, tuple[str, int, int]] = {
 # those that only the code names - the templates of a mansion, what a stone brick becomes with age, the growers of saplings.
 WORLDGEN = {
     "worldgen": """kNoiseLayers kBlendedLayers kNodes kSelect kSelectThresholds kSplineCoordinates kSplines kSplinePoints kMaterialRules kRuleChildren
-        kMaterialConditions kConditionBiomes kOreVeins kRandomNames kRandomNameText kBiomeCarverRows kPresetBiomes kSpawnPoints kSpawnParameters kPresets kBiomeSquares kClimate""",
+        kMaterialConditions kConditionBiomes kOreVeins kRandomNames kRandomNameText kBiomeCarverRows kPresetBiomes kSpawnPoints kSpawnParameters kPresets kBiomeSquares kClimate
+        kCornerNodes""",
     "worldgen::feature": """kInts kIntEntries kHeights kHeightEntries kPredicates kPredicateLists kPredicateBiomes kSpikes kTemplateRotations kDoubles kFixedPositions kModifiers kFeatures kChances
         kPlacedLists kWeighted kRules kRuleLists kOreTargets kOres kProviders kProviderEntries kProviderStates kRotations kIntStates kProviderLayers
         kNoiseProviders kSurvive kSurvivePairs kColumnLayers kColumns kBamboos kMushrooms kFungi kSimpleBlocks kProviderRules kDisks kMagmas kSprings
@@ -78,7 +79,7 @@ WORLDGEN = {
         kFloats kPatches kRootSystems kSpeleothems kSpeleothemClusters kLargeSpeleothems kCrevasses kGeodes kMultifaces kSculkPatches kProcessors kPositionTests
         kProcessorRules kLootTables kTemplateEntries kTemplateFeatures kFossilTemplates kFossils kPlaced kMealFeatures kPlacedMeal kPlacedSame kPlacedNames kNamedFeatures
         kStepLists kStepRows""",
-    "worldgen::jigsaw": "kElements kChildren kPools kPoolElements kPoolOfName kStructures kAliases kAliasGroups kAliasEntries kTagBytes",
+    "worldgen::jigsaw": "kElements kChildren kCornerChecks kPools kPoolElements kPoolOfName kStructures kAliases kAliasGroups kAliasEntries kTagBytes",
     "worldgen::structure": """kStepFirst kStepStructures kSetOrder kEntries kTags kTagStructures kOceanRuins kFossilHeights kPortalSetups kPortals
         kSetIce kSetFeaturesCannotReplace kMineshaftBlocking kMoreFrequentDrowned kCoralNautilus kMonumentSurrounding""",
     "worldgen::tpl": "kTemplates kPalettes kTags kJigsaws kEntities kNames kBlockBytes kBytes",

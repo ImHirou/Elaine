@@ -146,7 +146,8 @@ bool Game::meal_dripleaf(u32 how, BlockState state, const BlockInfo& info, Block
         const bool upper = off / small::kHalfStride % 2 == 0;
         const BlockPos beside{pos.x, pos.y + (upper ? -1 : 1), pos.z};
         const BlockState other = state_for_client(beside);
-        if (world::block_of(other) != world::block_of(state) || ((other - info.first_state) / small::kHalfStride % 2 == 0) == upper)
+        if (world::block_of(other) != world::block_of(state) ||
+            ((other - info.first_state) / small::kHalfStride % 2 == 0) == upper)
             return false;
         if (upper) return meal_dripleaf(how, other, info, beside);
         const u32 facing = off / small::kFacingStride;

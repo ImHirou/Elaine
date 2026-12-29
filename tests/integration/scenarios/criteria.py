@@ -602,7 +602,7 @@ def criteria_of_whom_one_deals_with(srv: Server):
                 break
         assert _asks_met(a, "husbandry/complete_catalogue") == tamed
 
-    for effect in ("absorption bad_omen blindness breath_of_the_nautilus conduit_power darkness dolphins_grace fire_resistance glowing haste "
+    for effect in ("absorption bad_omen blindness breath_of_the_nautilus conduit_power darkness dolphins_grace fire_resistance freezing glowing haste "
                    "hero_of_the_village hunger infested invisibility jump_boost levitation mining_fatigue nausea night_vision oozing poison raid_omen "
                    "regeneration resistance slow_falling slowness speed strength trial_omen water_breathing weakness weaving wind_charged wither").split():
         assert not _asks_has(a, "nether/all_effects"), effect

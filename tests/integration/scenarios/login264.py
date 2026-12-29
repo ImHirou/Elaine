@@ -186,20 +186,33 @@ def login264_a_player_keeps_the_name_it_said():
 def login264_what_comes_in_one_piece_is_read_as_it_was_written():
     """A client writes the answer that switches something on and what follows it - which is in the new form - into one piece: behind
     `login_acknowledged` its brand, its mods and its options, deflated (handleLoginFinished), and here behind `options_applied` what is
-    enciphered already. Whatever is behind the packet that switches is read in the new form, and nothing before it."""
+    enciphered already. Whatever is behind the packet that switches is read in the new form, and nothing before it: the view is the one
+    that those options ask for."""
     options = mc.mc_str("en_us") + struct.pack(">b", 5) + varint(0) + b"\x01\x7f" + varint(1) + b"\x00\x01" + varint(0)
-    brand = mc.mc_str("minecraft:brand") + mc.mc_str("vanilla" * 60)
+    brand, mods = mc.mc_str("minecraft:brand") + mc.mc_str("vanilla" * 60), mc.mc_str("minecraft:mod_list") + varint(0)
 
     def switched(c: Client, threshold: int) -> bytes:
         """`login_acknowledged` and what a client writes behind it, as one piece."""
         piece = c.frame("login_acknowledged")
         c.threshold, c.state = threshold, "configuration"
-        return piece + c.frame("custom_payload", brand) + c.frame("client_information", options)
+        return piece + c.frame("custom_payload", brand) + c.frame("custom_payload", mods) + c.frame("client_information", options)
 
     def comes_in(c: Client) -> None:
-        c.configure(view_distance=5)
+        c.configure(introduced=True)
         assert c.stored > 0 and c.deflated > 0
-        c.expect("login")
+        c.entity_id = mc.parse_login(c.expect("login"))["entity_id"]
+
+        def take_until(done) -> None:
+            name = ""
+            while not done(name):
+                name, r = c.recv_any()
+                if name != "pong_response":
+                    c.take(name, r)
+        take_until(lambda _: c.chunk_center and mc.view_chunks(*c.chunk_center, 5) <= set(c.chunks))
+        for i in range(5):          # (of a wider view more would have come by then)
+            c.send("ping_request", struct.pack(">q", i))
+            take_until(lambda name: name == "pong_response")
+        assert set(c.chunks) == mc.view_chunks(*c.chunk_center, 5), len(c.chunks)
     with _login264_online() as (srv, _):
         for early in (False, True):
             c, r = _login264_shown(srv, "Early" if early else "Notch")
