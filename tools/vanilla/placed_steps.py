@@ -243,8 +243,8 @@ def record_placed(lock: Lockstep, a: Acting, b: Acting, only) -> list:
         if drawn:
             rows = [[*row[:2], re.sub(r"^(item .*) at \[[^]]*\]$", r"\1", row[2]), *row[3:]] if row[1] in ("new", "gone") else row for row in rows]
         for row in rows:
-            if row[1] == "new" and row[2].startswith("stand") and 0 <= row[4][2] < 5:
-                row[4] = [*row[4][:2], "(drawn)"]       # (its head's own turn: LivingEntity's "Math.random() * 6.2831855f", taken for degrees)
+            if row[1] == "new" and row[2].startswith("stand"):
+                row[4] = [*row[4][:2], "(drawn)"]       # (its head's own turn: LivingEntity's "setYRot(random.nextFloat() * 360.0f)")
         note(name, rows, nothing)
 
     def last(kind: str = None) -> int:
