@@ -282,7 +282,9 @@ TEST(OlderFiles, AChunkHasTheBlocksItHad) {
         EXPECT_EQ(named(c.sections[2].get(4094)), "minecraft:jukebox+1");
         EXPECT_EQ(named(c.sections[2].get(4095)), "minecraft:snow_block+0");
         EXPECT_EQ(world::biome_name(c.biome[0]), "minecraft:badlands");
-        EXPECT_EQ(world::biome_name(c.biome[2]), "minecraft:jungle");
+        // (Of a section that lies beside another biome - a flat world's plains, about this chunk - only a block says what it is
+        // of.)
+        EXPECT_EQ(world::biome_name(c.biome_at(2, 8 << 8 | 8 << 4 | 8)), "minecraft:jungle");
         EXPECT_EQ(world::biome_name(c.biome[20]), "minecraft:plains");
     }
 }

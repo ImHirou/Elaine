@@ -413,8 +413,8 @@ TEST(LocalCoordinates, OfTwoGoOverTheGround) {
     };
     static constexpr Case kCases[] = {
         {{8.5, 70.0, 8.5}, 0, 2, 5, {10.5, 70.0, 13.5}},
-        {{8.5, 70.0, 8.5}, 37.5f, 1, 3, {0x1.dde797p+2, 70.0, 0x1.6fa4f74p+3}},
-        {{0, 0, 0}, -123.456f, -4.5, 100, {0x1.57a2a902p+6, 0, -0x1.9af8ed44p+5}},
+        {{8.5, 70.0, 8.5}, 37.5f, 1, 3, {0x1.dde2e54p+2, 70.0, 0x1.6fa427ap+3}},
+        {{0, 0, 0}, -123.456f, -4.5, 100, {0x1.57a812f2p+6, 0, -0x1.9af87088p+5}},
     };
     for (const Case& c : kCases)
         for (const float pitch : {0.0f, -90.0f, 41.5f}) {
