@@ -197,20 +197,17 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     if (flag(tag, "Silent")) c.bits |= cold::kSilent;
     if (const nbt::Tag name = tag.get("CustomName")) {
         base::ByteBuf text;
-        const text::Result r = text::transcode(name, text);
+        const text::Result r = text::transcode(name, text, true);
         if (r == text::Result::kUnsupported) {
             why = "Names with parts of a text this server does not read";
             return false;
         }
         if (r == text::Result::kOk) c.name.assign(text.data, text.data + text.len);
     }
-    if (const nbt::Tag tags = tag.get("Tags"); tags.type == nbt::kList && tags.size() <= 1024) {  // TAG_LIST_CODEC
-        bool strings = true;
-        for (const nbt::Tag t : tags.elements()) strings &= t.type == nbt::kString;
-        if (strings) {
-            for (const nbt::Tag t : tags.elements()) c.tags.push_back(nbt::to_utf8(t.str()));
-            base::each_once(c.tags);  // ("this.tags" is a set)
-        }
+    if (const nbt::Tag tags = tag.get("Tags"); tags.type == nbt::kList) {  // TAG_LIST_CODEC: strings, 1024 at the most
+        for (const nbt::Tag t : tags.elements())
+            if (t.type == nbt::kString && c.tags.size() < 1024) c.tags.push_back(nbt::to_utf8(t.str()));
+        base::each_once(c.tags);  // ("this.tags" is a set)
     }
     if (const nbt::Tag team = tag.get("Team"); team.type == nbt::kString) out.team = nbt::to_utf8(team.str());
     if (const nbt::Tag data = tag.get("data"); data.type == nbt::kCompound && data.size()) {  // CustomData.CODEC

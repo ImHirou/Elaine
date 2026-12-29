@@ -791,6 +791,7 @@ if(MC_TESTS)
       tests/unit/food_test.cpp
       tests/unit/dispense_behavior_test.cpp
       tests/unit/patched_test.cpp
+      tests/unit/kept_tags_test.cpp
       tests/unit/clouds_test.cpp
       tests/unit/bucketed_test.cpp
       tests/unit/trial_test.cpp
