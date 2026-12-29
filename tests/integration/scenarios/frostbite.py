@@ -225,3 +225,55 @@ def an_ice_ball_is_thrown_by_a_hand(srv: Server):
     collect(a, 2)
     assert len(of_type(a, "kIceBall")) == 1 and a.slots[36] == plain("kIceBall", 2), a.slots[36]
     assert any(s[0] == mc.SOUND["kEntityIceBallThrow"] for s in a.sounds)
+
+
+@test(spawn_mobs="true", level_seed=20261229)
+def frostbites_and_strays_come_under_the_sky(srv: Server):
+    """Monster.checkColdVariantSpawnRules: by night on frozen peaks a stray and a frostbite come up where a skeleton and a zombie do - but not
+    under a roof; and in ice caves, whose biome is of #spawns_cold_variants_underground, under a roof as well. In a drift of powder snow
+    nobody comes to whom it is a danger (EntityType.isBlockDangerous): a stray alone is let off (STRAY_IMMUNE_TO), a frostbite is not - and
+    in ice caves alone, for in the drift it is a shade darker than under the sky (canSeeSky: 15)."""
+    a = srv.client()
+    join(a, "Alice", view=10)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    a.ignore = a.ignore | {"chunks_biomes"}
+    run_command(a, "tick freeze")
+    run_command(a, "time set 18000")
+    # To the west a roof, five blocks up; to the north-east powder snow, two deep; to the south-east nothing.
+    run_command(a, "fill -72 -55 -64 -1 -55 79 stone")
+    run_command(a, "fill 16 -60 -64 79 -59 7 powder_snow")
+    KINDS = ("kStray", "kFrostbite", "kSkeleton", "kZombie", "kCreeper", "kSpider")
+
+    def came(biome: str, wanted: set) -> set:
+        """Who came where in thirty times ten ticks, and until all of these have; peace takes them between."""
+        for x in range(-72, 80, 32):
+            for z in range(-64, 80, 48):
+                said = said_one(a, f"fillbiome {x} -64 {z} {min(x + 31, 79)} -49 {z + 47} minecraft:{biome}")
+                assert said["translate"].startswith("commands.fillbiome.success"), said
+        out = set()
+        for turn in range(400):
+            if turn >= 30 and wanted <= out:
+                break
+            run_command(a, "difficulty peaceful")
+            step_game(a, 1)
+            run_command(a, "difficulty normal")
+            known = set(a.entities)
+            step_game(a, 10)
+            for kind in KINDS:
+                for i, e in of_type(a, kind).items():
+                    x, y, z = e.spawned[0]
+                    # (Well within each: a biome's edge is drawn, and one may have gone a step. Of a jockey's rider and its spider either counts.)
+                    where = ("roofed" if -66 < x < -6 and y < -56 else "drifted" if 20 < x < 74 and -58 < z < 2 and y < -58 else
+                             "open" if 20 < x < 74 and 14 < z < 74 and y < -58 else None)
+                    if i not in known and where:
+                        out.add((where, kind))
+        return out
+
+    # (Of thirty rounds some four hundred come under the roof: of a kind that may, not one, never.)
+    warm = KINDS[2:]
+    want = {("open", kind) for kind in KINDS} | {("roofed", kind) for kind in warm}
+    assert (got := came("frozen_peaks", want)) == want, got ^ want
+    want = {(where, kind) for where in ("open", "roofed") for kind in KINDS} | {("drifted", "kStray")}
+    assert (got := came("ice_caves", want)) == want, got ^ want
