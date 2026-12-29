@@ -698,6 +698,9 @@ endfunction()
 add_executable(server_exe src/main.cpp)
 mc_executable(server_exe)
 set_target_properties(server_exe PROPERTIES OUTPUT_NAME ${MC_EXE})
+# What the server calls itself: this name and `project`'s version, to which main.cpp adds Minecraft's (docs/versioning.md).
+set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS
+  "MC_SERVER_NAME=\"${MC_EXE}\";MC_SERVER_VERSION=\"${PROJECT_VERSION}\"")
 target_link_libraries(server_exe PRIVATE core mc_core_flags)
 mc_needs_generated(server_exe)
 mc_lto_cache(server_exe)
