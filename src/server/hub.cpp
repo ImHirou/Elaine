@@ -227,6 +227,20 @@ void Hub::read_mail(u32 game) {
                 files_.write(player_path({save.uuid_hi, save.uuid_lo}), static_cast<Bytes&>(*parcel).data);
                 break;
             }
+            case MailKind::kNotRead: {
+                Save of;
+                if (bytes.size() != sizeof of || !keeps_players()) break;
+                std::memcpy(&of, bytes.data(), sizeof of);
+                const std::string path = player_path({of.uuid_hi, of.uuid_lo});
+                if (!parcel) {
+                    set_aside(path, "whose it was joins as a new player", true);
+                    break;
+                }
+                const std::string aside = unreadable_name(path);
+                LOG_ERROR("not all of %s can be read (above): what it was is %s", path.c_str(), aside.c_str());
+                files_.write(aside, static_cast<Bytes&>(*parcel).data);
+                break;
+            }
             case MailKind::kWorld:
                 if (parcel) on_world(static_cast<const WorldState&>(*parcel));
                 break;
@@ -400,6 +414,7 @@ void Hub::file_read(void* hub, u64 id, std::span<const u8> bytes, bool found) {
         if (j.id != id) continue;
         j.state = Joining::kRead;
         j.has_file = found;
+        j.not_read = !found && self.files_.read_failed();
         j.file.assign(bytes.begin(), bytes.end());
         return;
     }
@@ -424,6 +439,27 @@ bool Hub::route(Joining& j) {
     if (const Refusal no = refusal(access_, ops_, j.uuid, j.address, wall_ms())) {
         LOG_INFO("%s is turned away: %s", j.name.c_str(), no.text().plain().c_str());
         refuse(j.conn, j.t, no.text());
+        return false;
+    }
+    // Nobody is let in as somebody new whose file is there: with its next save that would be written over.
+    if (UNLIKELY(j.not_read)) {
+        LOG_ERROR("%s is turned away: what is kept of it is there and cannot be read (above)", j.name.c_str());
+        refuse(j.conn, j.t,
+               text::Text::literal(
+                   "What this server keeps of you cannot be read. Nothing was changed: whoever runs it finds in its log why."));
+        return false;
+    }
+    if (UNLIKELY(j.has_file && player_is_newer(j.file))) {
+        LOG_ERROR(
+            "%s is turned away: %s was saved by a newer version of the game than %.*s. It is left as it is, for a server of that "
+            "version",
+            j.name.c_str(), player_path(j.uuid).c_str(), static_cast<int>(proto::gen::kVersionName.size()),
+            proto::gen::kVersionName.data());
+        refuse(
+            j.conn, j.t,
+            text::Text::literal("What this server keeps of you was saved by a newer version of the game than the one it runs, " +
+                                std::string(proto::gen::kVersionName) +
+                                ". Nothing was changed: it is there again with a server of that version."));
         return false;
     }
     // A seat is free: on_join turned away whoever would have made the players and those on their

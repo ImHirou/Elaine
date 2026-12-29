@@ -83,10 +83,11 @@ struct Reading {
         out = field.as_float();
         return true;
     }
-    // ExtraCodecs.floatRange(0, most).fieldOf(key): by Float.compareTo, for which a NaN is above all, and -0.0 under 0.0
+    // ExtraCodecs.floatRange(0, most).fieldOf(key): by Float.compareTo, for which a NaN is above all. (And -0.0 is under 0.0: but
+    // no tag has one, FloatTag.valueOf makes 0.0 of it - whether typed, or in a client's bytes. The writer does so here.)
     bool within(nbt::Tag in, std::string_view key, float most, float& out) {
         if (!number(in, key, out)) return false;
-        if (out >= 0.0f && out <= most && !std::signbit(out)) return true;
+        if (out >= 0.0f && out <= most) return true;
         return no("Value must be within range [0.0;" + std::to_string(static_cast<i32>(most)) + ".0]: " + std::string(key));
     }
     // FloatProviders.CODEC.fieldOf(key): a number, or {type, ...}

@@ -417,6 +417,10 @@ text::Text words(const std::string& s) { return text::Text::literal(s); }
 
 // An answer that no socket takes at once, and as it is sent.
 constexpr usize kLong = 4'000'000;
+// ...of messages that lie one straight behind the other: one is no longer than a component may say (Component.getString).
+void say_long(server::cmd::ConsoleLine& line) {
+    for (u32 i = 0; i < 4; ++i) line.listener->hear(words(std::string(kLong / 4, 'x')));
+}
 std::string long_answer(i32 id) {
     std::string out;
     for (usize i = 0; i < kLong; i += 4096) out += packet(id, 0, std::string(std::min<usize>(4096, kLong - i), 'x'));
@@ -544,7 +548,7 @@ TEST(RemoteConsole, ALongAnswerIsSentAsItIsRead) {
     a.let_in(), b.let_in();
     a.send(packet(2, 2, "long") + packet(3, 2, "behind"));
     server::cmd::ConsoleLine line = rig.line();
-    line.listener->hear(words(std::string(kLong, 'x')));
+    say_long(line);
     line.listener.reset();
     // While it is not read nothing more is read of what its client says - and the others are answered.
     for (i32 i = 0; i < 20; ++i) {
@@ -560,13 +564,29 @@ TEST(RemoteConsole, ALongAnswerIsSentAsItIsRead) {
     EXPECT_EQ(a.answer(), packet(3, 0, ""));
 }
 
+// RconConsoleSource.sendSystemMessage: "this.buffer.append(message.getString())", of which 26.4 has a mebi of letters at most.
+TEST(RemoteConsole, OneMessageHasAnEndAndTheNextIsBehindIt) {
+    Rig rig;
+    Admin a(rig.remote.rcon_port());
+    a.let_in();
+    a.send(packet(2, 2, "long"));
+    server::cmd::ConsoleLine line = rig.line();
+    line.listener->hear(words(std::string(1'048'576 + 5000, 'x')));
+    line.listener->hear(words("end"));
+    line.listener.reset();
+    std::string all;
+    for (usize i = 0; i < 1'048'576; i += 4096) all += packet(2, 0, std::string(4096, 'x'));
+    all += packet(2, 0, "end");
+    EXPECT_TRUE(a.take(all.size()) == all);
+}
+
 TEST(RemoteConsole, ALongAnswerIsReadToItsEndWhenItStops) {
     Rig rig;
     Admin a(rig.remote.rcon_port(), "127.0.0.1", 65536);
     a.let_in();
     a.send(packet(2, 2, "long"));
     server::cmd::ConsoleLine line = rig.line();
-    line.listener->hear(words(std::string(kLong, 'x')));
+    say_long(line);
     line.listener.reset();
     std::string got = a.take(4);  // (it is under way)
     u64 took = 0;

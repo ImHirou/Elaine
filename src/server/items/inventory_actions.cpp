@@ -91,6 +91,9 @@ bool Game::dispenser_may_use(const ItemStack& held) {
     const u64 bytes = item::patch_bytes(held);
     return LIKELY(bytes == 0) || dispensers_may(bytes);
 }
+void Game::dispensers_take_back(const ItemStack& held) {
+    dispensed_bytes_ -= std::min<u64>(dispensed_bytes_, item::patch_bytes(held));
+}
 bool Game::dispensers_may(u64 bytes) {
     dispensed_bytes_ -= std::min(dispensed_bytes_, (tick_ - dispensed_tick_) * kCopiedPerTick);
     dispensed_tick_ = tick_;

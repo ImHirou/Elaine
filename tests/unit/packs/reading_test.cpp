@@ -31,7 +31,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const std::string kMeta = "{\"pack\":{\"description\":\"a pack\",\"min_format\":121,\"max_format\":121}}";
+const std::string kMeta = "{\"pack\":{\"description\":\"a pack\",\"min_format\":129,\"max_format\":129}}";
 using Strings = std::vector<std::string>;
 
 struct Packs : testing::Test {
@@ -181,8 +181,8 @@ TEST_F(Packs, AViewHasWhateverLiesUnderData) {
     put("a/data/x/recipe/Upper.json", "no identifier");
     put("a/data/X/recipe/stick.json", "no namespace");
     put("b/pack.mcmeta",
-        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"overlays\":{\"entries\":["
-        "{\"directory\":\"o\",\"min_format\":121,\"max_format\":121}]}}");
+        "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129},\"overlays\":{\"entries\":["
+        "{\"directory\":\"o\",\"min_format\":129,\"max_format\":129}]}}");
     put("b/data/x/recipe/stick.json", "b");
     put("b/data/x/tags/block/logs.json", "b");
     put("b/o/data/x/tags/block/logs.json", "o");
@@ -212,7 +212,7 @@ TEST_F(Packs, AViewHasWhateverLiesUnderData) {
 
 TEST_F(Packs, AFilterTakesWhatLiesBelowOfAnyKindTheJarsToo) {
     const auto filter = [](const char* path) {
-        return "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":[{\"path\":\"" +
+        return "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129},\"filter\":{\"block\":[{\"path\":\"" +
                std::string(path) + "\"}]}}";
     };
     put("low/pack.mcmeta", filter("^recipe/"));
@@ -267,7 +267,7 @@ TEST_F(Packs, AKindIsReadWhereAPackTouchesIt) {
         EXPECT_EQ(std::find(of_planks.begin(), of_planks.end(), kind), of_planks.end()) << kind;
     // A tree's feature names `#logs`, which is made of `#logs_that_burn`, and that of `#oak_logs`.
     put("d/pack.mcmeta",
-        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":[{\"path\":"
+        "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129},\"filter\":{\"block\":[{\"path\":"
         "\"^(tags/block/oak_logs|structure/igloo/top)\"}]}}");
     const Strings of_logs = touched({"vanilla", "file/d"});
     for (const char* kind : {"structure", "tags/block", "worldgen/feature"})
@@ -285,7 +285,7 @@ TEST_F(Packs, StructuresAreFoundWhereTheyLie) {
     put("low/data/minecraft/structure/igloo/top.nbt", "beneath the jar's");
     put("low/data/minecraft/structure/no/such.nbt", "low");
     put("top/pack.mcmeta",
-        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":[{\"path\":"
+        "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129},\"filter\":{\"block\":[{\"path\":"
         "\"^structure/igloo/(middle|bottom)\"}]}}");
     put("top/data/x/structure/house.nbt", "top");
     put("top/data/minecraft/structure/igloo/bottom.nbt", "top");
@@ -375,9 +375,9 @@ TEST_F(Packs, TheOneAboveIsTheOneThatIsRead) {
 
 TEST_F(Packs, OverlaysLieOverThePackAndAFilterOverThoseBelow) {
     put("a/pack.mcmeta",
-        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"overlays\":{\"entries\":["
-        "{\"directory\":\"low\",\"min_format\":121,\"max_format\":121},{\"directory\":\"high\",\"min_format\":121,\"max_format\":"
-        "121},"
+        "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129},\"overlays\":{\"entries\":["
+        "{\"directory\":\"low\",\"min_format\":129,\"max_format\":129},{\"directory\":\"high\",\"min_format\":129,\"max_format\":"
+        "129},"
         "{\"directory\":\"other\",\"min_format\":88,\"max_format\":88}]}}");
     put("a/data/x/function/f.mcfunction", "say pack");
     put("a/data/x/function/g.mcfunction", "say pack");
@@ -391,7 +391,7 @@ TEST_F(Packs, OverlaysLieOverThePackAndAFilterOverThoseBelow) {
     EXPECT_EQ(lines(l, "x:g"), (Strings{"say low"}));
     EXPECT_EQ(lines(l, "y:h"), (Strings{"say high"}));
     put("b/pack.mcmeta",
-        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},"
+        "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129},"
         "\"filter\":{\"block\":[{\"namespace\":\"^x$\",\"path\":\"function/[fg]\\\\.\"}]}}");
     put("b/data/x/function/g.mcfunction", "say b");
     l = read({"file/a", "file/b"});
@@ -404,8 +404,8 @@ TEST_F(Packs, OverlaysLieOverThePackAndAFilterOverThoseBelow) {
 // An overlay that is the pack itself is the pack once; and one whose tag file is of nothing has a tag of nothing.
 TEST_F(Packs, AnOverlayOfItselfAndAnEmptyTag) {
     put("a/pack.mcmeta",
-        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"overlays\":{\"entries\":["
-        "{\"directory\":\".\",\"min_format\":121,\"max_format\":121}]}}");
+        "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129},\"overlays\":{\"entries\":["
+        "{\"directory\":\".\",\"min_format\":129,\"max_format\":129}]}}");
     put("a/data/x/function/f.mcfunction", "say pack");
     put("a/data/x/tags/function/t.json", "{\"values\":[\"x:f\",\"#x:empty\"]}");
     put("a/data/x/tags/function/empty.json", "");
@@ -494,7 +494,7 @@ TEST_F(Packs, AFunctionNamesWhatItsPackHolds) {
     for (const char* there : {"x:table", "x:predicate", "x:number", "x:jar"}) EXPECT_TRUE(l->function(there)) << there;
     EXPECT_FALSE(l->function("x:nobody"));
     put("b/pack.mcmeta",
-        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":["
+        "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129},\"filter\":{\"block\":["
         "{\"path\":\"^loot_table/gameplay/fishing.json\"}]}}");
     l = with({"vanilla", "file/a", "file/b"});
     EXPECT_TRUE(l->function("x:table"));
@@ -520,7 +520,7 @@ TEST_F(Packs, WhatTheJarHasOfItsOwnLiesWhereItsPackDoes) {
 
     const auto filter = [&](const std::string& paths) {
         put("b/pack.mcmeta",
-            "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":[" + paths + "]}}");
+            "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129},\"filter\":{\"block\":[" + paths + "]}}");
     };
     filter("{\"path\":\"^context_int_provider/brewing\"},{\"path\":\"^loot_table/blocks/stone.json\"}");
     u32 broken = 0;
@@ -567,7 +567,7 @@ TEST_F(Packs, WhatTheJarHasOfItsOwnLiesWhereItsPackDoes) {
 // with, and the packs that hold them are on whatever the world says of them.
 TEST_F(Packs, AWorldHasTheFeaturesItWasMadeWith) {
     put("asks/pack.mcmeta",
-        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},"
+        "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129},"
         "\"features\":{\"enabled\":[\"trade_rebalance\"]}}");
     Repository all = look();
     const std::string flag = "minecraft:trade_rebalance";
@@ -702,7 +702,7 @@ TEST_F(Packs, AWorldWhoseFileIsBrokenIsNotOpened) {
 
 // A pack that asks for more than is done for any is left out, and what the others hold is there.
 TEST_F(Packs, APackThatIsTooMuchIsRefusedAndTheOthersAreRead) {
-    const std::string never = "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":[" +
+    const std::string never = "{\"pack\":{\"description\":\"\",\"min_format\":129,\"max_format\":129},\"filter\":{\"block\":[" +
                               [] {
                                   std::string blocks;
                                   for (u32 i = 0; i < 20; ++i)

@@ -130,6 +130,33 @@ def frostbite_freezes_whom_it_hits(srv: Server):
 
 
 @test()
+def frostbite_throws_from_afar_and_at_who_cannot_be_reached(srv: Server):
+    """RangedZombie.shouldDoRangedAttack: it begins to throw at who is five blocks off or further, goes on until they are within three, and
+    then comes for them until they are five off again. Nearer than that it throws all the same at who it cannot hit and finds no way to: who
+    stands on a post beside it."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 1000 4 true")
+    FAR, NEAR = "RangedZombieRangedAttackGoal", "RangedZombieMeleeAttackGoal"
+    one = _frostbite(a, x + 4, y, z, NO_SPEED, FROST_BALL, _hurt_by("Alice"))
+    fights = lambda: [name for name in _running(a, one) if name in (FAR, NEAR)]        # noqa: E731
+    # (How far she is from it. A MeleeAttackGoal looks once in twenty ticks, and both are asked every other one.)
+    for off, runs in ((4.0, NEAR), (6.0, FAR), (4.0, FAR), (2.5, NEAR), (4.0, NEAR), (5.5, FAR)):
+        a.go(x + 4 - off, y, z, True)
+        step_game(a, 30)
+        assert fights() == [runs], (off, fights())
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    run_command(a, f"fill {math.floor(x) + 3} {math.floor(y)} {math.floor(z)} {math.floor(x) + 3} {math.floor(y) + 2} {math.floor(z)} stone")
+    run_command(a, f"tp @s {math.floor(x) + 3.5} {math.floor(y) + 3} {math.floor(z) + 0.5}")
+    one = _frostbite(a, x + 1, y, z, NO_SPEED, FROST_BALL, _hurt_by("Alice"))
+    before = set(of_type(a, "kIceBall"))
+    assert _until(a, lambda: set(of_type(a, "kIceBall")) - before, 80) is not None and fights() == [FAR], fights()
+
+
+@test()
 def frostbite_comes_with_a_ball_or_with_nothing(srv: Server):
     """Frostbite.populateDefaultEquipmentSlots: one in four has a ball of ice, and none has anything of a zombie's - no armour, on hard
     either. It has twenty-four points and goes at 0.21."""
@@ -194,7 +221,7 @@ def an_ice_ball_is_thrown_by_a_hand(srv: Server):
     run_command(a, "give @s ice_ball 3")
     hold(a, 0)
     look(a, 0.0, 0.0)
-    a.send("use_item", varint(0) + varint(1) + struct.pack(">ff", 0.0, 0.0))
-    settle(a)
+    use(a, 1, 0.0, 0.0)
+    collect(a, 2)
     assert len(of_type(a, "kIceBall")) == 1 and a.slots[36] == plain("kIceBall", 2), a.slots[36]
     assert any(s[0] == mc.SOUND["kEntityIceBallThrow"] for s in a.sounds)

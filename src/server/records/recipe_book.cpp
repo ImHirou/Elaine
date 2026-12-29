@@ -23,6 +23,7 @@
 #include "proto/frame.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
+#include "world/older.hpp"
 
 namespace server {
 
@@ -86,7 +87,6 @@ std::span<const u8> display_bytes(u32 display) {
 }
 
 constexpr u8 kBookVersion = 2, kBookOfBits = 1;
-constexpr u32 kKeptWords = (rb::kCount + 63) / 64;
 constexpr usize kKeyBytes = 8;
 
 }  // namespace
@@ -201,20 +201,22 @@ bool RecipeBook::load(std::span<const u8> bytes) {
     got.of_ = of_, got.client_of_ = client_of_;
     got.settings_ = r.u8v();
     if (version == kBookOfBits) {
-        // Until 2026-12-27 a bit for each of the jar's recipes, known and highlighted, behind how many the jar had - another
-        // number is another version's, and which is which nobody knows.
-        if (r.be16() != rb::kCount || r.remaining() != 2 * kKeptWords * sizeof(u64)) return false;
-        u64 sets[2][kKeptWords];
-        for (auto& set : sets)
-            for (u64& word : set) word = r.be64();
+        // Until 2026-12-27 a bit for each of the jar's recipes, known and highlighted, behind how many the jar had: 26.3's.
         const item::RecipeNames& jar = item::recipe_names(item::Recipes::the_jars());
-        for (u32 n = 0; n < kKeptWords * 64; ++n) {
-            if (!(sets[0][n / 64] >> n % 64 & 1)) {
-                if (sets[1][n / 64] >> n % 64 & 1) return false;
+        const std::vector<u16> then = world::older::recipes_26_3(jar.keys);
+        const usize words = (then.size() + 63) / 64;
+        if (then.empty() || r.be16() != then.size() || r.remaining() != 2 * words * sizeof(u64)) return false;
+        std::vector<u64> known(words), highlighted(words);
+        for (u64& word : known) word = r.be64();
+        for (u64& word : highlighted) word = r.be64();
+        for (u32 n = 0; n < words * 64; ++n) {
+            const bool bright = highlighted[n / 64] >> n % 64 & 1;
+            if (!(known[n / 64] >> n % 64 & 1)) {
+                if (bright) return false;
                 continue;
             }
-            if (n >= rb::kCount) return false;
-            got.enter(jar.keys[n], sets[1][n / 64] >> n % 64 & 1);
+            if (n >= then.size()) return false;
+            got.enter(jar.keys[then[n]], bright);
         }
     } else if (version == kBookVersion) {
         const u32 known = r.be32(), highlighted = r.be32();

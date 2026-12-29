@@ -273,11 +273,9 @@ bool Game::break_block(BlockPos pos, bool drop, i32 limit, u32 by) {
 }
 
 // Block.spawnDestroyParticles(level, pos, state): whoever is near sees and hears a block break
-// that breaks by itself - by the event of its class (StrawBedBlock has its own).
+// that breaks by itself - by the event of its class (StrawBedBlock has its own) -, a fire too.
 void Game::spawn_destroy_particles(BlockPos pos, BlockState state) {
     const world::BlockInfo& info = world::block_info_of(state);
-    // (BaseFireBlock.spawnDestroyByEntityParticles is empty: a fire that goes is not seen to break.)
-    if (info.kind == block_kind::kFire || info.kind == block_kind::kSoulFire) return;
     level_event(info.kind == block_kind::kBed ? info.alt[2] : kLevelEventDestroyBlock, pos, static_cast<i32>(state));
 }
 

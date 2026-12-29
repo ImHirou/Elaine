@@ -97,7 +97,7 @@ differences, each of which is a test of `Walker::amphibious` in `walk_nodes.cpp`
 - **`prefersShallowSwimming`** (`Walker::shallow`): a neighbour that is `WATER` more than ten blocks below the level of
   the sea costs one more - one more with every node it is a neighbour of: the malus of a node grows.
 - **A frog's class of it** (`Walker::frog`): what lies over a block of `#frog_prefer_jump_to` (a lily pad, a big
-  dripleaf) is `OPEN` - so a way down from there ends on the pad, which is a `TRAPDOOR` and no way to a frog - and it
+  dripleaf) is `OPEN` - so a way down from there ends on the pad, which is `DROP_DOWN` and no way to a frog - and it
   begins at its feet, not half a block over them.
 
 ## What only swims
@@ -200,8 +200,8 @@ that cannot move a step gets the node it stands in.
   (`states.pathfindable`: LAND, WATER, AIR). Vanilla keeps 4096 answers a level (`PathTypeCache`) and drops one when
   its block changes; a table has nothing to drop.
 - **`ai::cell_type(x, y, z)`** is `getPathTypeStatic`: the state's own type unless that is `OPEN`; then by the
-  type below - `OPEN`, `WATER`, `LAVA`, `WALKABLE` leave it `OPEN`; `FIRE`, `DAMAGING`, `STICKY_HONEY`,
-  `DAMAGE_CAUTIOUS` are passed up; `POWDER_SNOW` is `ON_TOP_OF_POWDER_SNOW`, `TRAPDOOR` `ON_TOP_OF_TRAPDOOR`;
+  type below - `OPEN`, `WATER`, `LAVA`, `WALKABLE` leave it `OPEN`; `FIRE`, `DAMAGING`, `STICKY`,
+  `DAMAGE_CAUTIOUS` are passed up; `POWDER_SNOW` is `ON_TOP_OF_POWDER_SNOW`, `DROP_DOWN` `ON_TOP_OF_DROP_DOWN`;
   anything else makes it `WALKABLE`, and then `checkNeighbourBlocks` looks at the 24 cells around it (x, then y,
   then z, the column itself left out) and the **first** it meets of `DAMAGING` (-> `DAMAGING_IN_NEIGHBOR`), `FIRE`
   or `LAVA` (-> `FIRE_IN_NEIGHBOR`), `WATER` (-> `WATER_BORDER`), `DAMAGE_CAUTIOUS` decides. The order is kept: a
@@ -234,7 +234,7 @@ that cannot move a step gets the node it stands in.
   no allocation a search) and belongs to one navigation or one goal at a time; whoever drops it gives it back
   (`PathPool::drop`). `Path::same_as` is `Path.sameAs`.
 - **Who asks for a way in every tick asks by `nav_move_to_again`** (`Leashable.closeRangeLeashBehaviour`: a mob on a lead; a cat that
-  wants to its owner's bed), or by `nav_move_to_entity_again` of an entity (`OcelotAttackGoal`):
+  wants to its owner's bed), or by `nav_move_to_entity_again` of an entity (`OcelotAttackGoal`, `RangedAttackGoal`):
   `nav_move_to(x, y, z)` to the bit, but that a search which would find what the last one found is not made - the same
   walker (`Walker`, `PathAsk`: compared whole), the same block, and no chunk about what it looked at changed since
   (`Chunk::frame_version` against `Dimension::changes()`; none is remembered where a shape was a block entity's). A field
@@ -311,7 +311,7 @@ kind, a kind is a byte:
   last look (the speed squared, when under 1), and a node that takes more than three times `distance / speed * 20`
   ticks ends the path too. Both looks begin anew with every node that is passed (`advance_path`: `PathNavigation.advancePath` ->
   `resetStuckCheck`) and with a path that is another than the one it had - being told to go where it is going already starts neither
-  over (`nav_move_to`). A flying navigation passes its nodes by its own `followThePath`, which starts nothing over.
+  over (`nav_move_to`). Only a flying navigation whose mob sits on somebody passes a node without that (`FlyingPathNavigation.tick`: "this.path.advance()").
 - **Asking**: `createPath(pos)` of the ground kind asks nothing where the target's chunk is not loaded, and first
   moves the target to the surface (`findSurfacePosition`: a player may say it is twenty million blocks up, so this
   loop, as any other down or up a column from where an entity is, begins inside the world); `maxPathLength` is the

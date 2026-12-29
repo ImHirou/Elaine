@@ -21,7 +21,6 @@
 // which here is as good as none; skipArenaLoadedCheck and removeAllGateways, which are a game test's.
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 
 #include "base/log.hpp"
 #include "server/game.hpp"
@@ -191,15 +190,12 @@ void Game::begin_fight() {
 bool Game::load_fight() {
     const std::string dir = info_.chunk_dir(dimension_);
     if (dir.empty()) return false;
-    std::FILE* file = std::fopen((dir + "/dragon_fight.bin").c_str(), "rb");
-    if (!file) return false;
-    std::vector<u8> bytes(64u << 10);
-    bytes.resize(std::fread(bytes.data(), 1, bytes.size(), file));
-    std::fclose(file);
+    const std::string path = dir + "/dragon_fight.bin";
+    std::vector<u8> bytes;
+    if (!file_there(path, bytes, Files::kMaxSize)) return false;
     KeptFight f;
     if (!read_fight(bytes, world_.min_y(), world_.max_y(), f)) {
-        LOG_ERROR("%s/dragon_fight.bin is not a file this server reads: the end itself is asked what became of the dragon",
-                  dir.c_str());
+        set_aside(path, "the end itself is asked what became of the dragon", info_.writes);
         return false;
     }
     static_cast<KeptFight&>(*fight_) = std::move(f);

@@ -116,7 +116,7 @@ TEST(LootValidation, NumbersConditionsAndSlots) {
               "ok");
     EXPECT_EQ(read("compute default {type:conditional,condition:{type:killed_by_player},on_true:1,on_false:" + level + "}"),
               "not valid");
-    const std::string score = "{type:score,target:{type:context,target:target_entity},score:a}";
+    const std::string score = "{type:from_int,input:{type:score,target:{type:context,target:target_entity},score:a}}";
     EXPECT_EQ(read("compute entity " + score), "ok");
     EXPECT_EQ(read("compute default " + score), "not valid");
     EXPECT_EQ(read("slots container.*"), "ok");

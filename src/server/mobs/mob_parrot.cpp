@@ -57,7 +57,8 @@ u32 Game::parrot_says() {
 }
 
 // imitateNearbyMobs(level, entity) - a parrot, or the player it sits on: one time in two it does one of the monsters within
-// twenty blocks, as whoever says it is heard. True: it did.
+// twenty blocks, as whoever says it is heard - of those that are not silent, and that it can do (NOT_PARROT_PREDICATE: "if
+// (input.isSilent()) return false; return MOB_SOUND_MAP.containsKey(input.getType())"). True: it did.
 bool Game::imitate_nearby(u32 row) {
     const entity::Cold* cold = ents_.cold(row);
     if (!alive(row) || (cold && (cold->bits & entity::cold::kSilent)) || random_int(2) != 0) return false;
@@ -65,11 +66,10 @@ bool Game::imitate_nearby(u32 row) {
     std::vector<u32>& about = imitated_;
     about.clear();
     each_near(area, [&](u32 other) {
-        if (mobs::parrot::kImitates[ents_.type[other]] != mobs::parrot::kNoImitation) about.push_back(other);
+        if (mobs::parrot::kImitates[ents_.type[other]] != mobs::parrot::kNoImitation && !silent(other)) about.push_back(other);
     });
     if (about.empty()) return false;
     const u32 mob = about[random_int(static_cast<u32>(about.size()))];
-    if (const entity::Cold* its = ents_.cold(mob); its && (its->bits & entity::cold::kSilent)) return false;
     const float up = random_float(), down = random_float();
     play_sound(mobs::parrot::kImitates[ents_.type[mob]], sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 0.7f,
                (up - down) * 0.2f + 1.0f);

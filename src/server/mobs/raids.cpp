@@ -14,7 +14,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <iterator>
 #include <limits>
 
@@ -835,18 +834,13 @@ bool read_raids(std::span<const u8> bytes, i32 min_y, i32 max_y, KeptRaids& k) {
 void Game::load_raids() {
     const std::string dir = info_.chunk_dir(dimension_);
     if (dir.empty()) return;
-    std::FILE* file = std::fopen((dir + "/raids.bin").c_str(), "rb");
-    if (!file) return;
+    const std::string path = dir + "/raids.bin";
     std::vector<u8> bytes;
-    u8 part[4096];
-    for (usize n; (n = std::fread(part, 1, sizeof part, file)) > 0 && bytes.size() < Files::kMaxSize;)
-        bytes.insert(bytes.end(), part, part + n);
-    std::fclose(file);
+    if (!file_there(path, bytes, Files::kMaxSize)) return;
     KeptRaids kept;
     // (Where any world can lie, for this one may have been another height when the raid began: DimensionType.MIN_Y, MAX_Y.)
     if (!read_raids(bytes, -2032, 2031, kept)) {
-        LOG_ERROR("%s/raids.bin is not a file this server reads: the raids that went on are forgotten", dir.c_str());
-        return;
+        return set_aside(path, "the raids that went on are forgotten", info_.writes);
     }
     next_raid_id_ = kept.next_id, raids_tick_ = kept.tick;
     for (const KeptRaid& r : kept.raids) add_raid(r);

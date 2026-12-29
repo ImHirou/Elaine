@@ -181,9 +181,9 @@ TEST(Fishing, AHookIsCastTheWayItsPlayerLooks) {
     EXPECT_EQ(m.vel[1], 0.23670409842300688);
     EXPECT_EQ(m.vel[2], 0.8571828770349739);
     EXPECT_NEAR(rot[0], -37.519474f, 1e-3f);
-    EXPECT_NEAR(rot[1], 12.353902f, 1e-3f);
+    EXPECT_NEAR(rot[1], 12.353901f, 1e-3f);
 
-    // Straight down and straight up: no steeper than five to one ("Mth.clamp(-(xSin / xCos), -5.0F, 5.0F)").
+    // Straight down and straight up: no steeper than five to one ("Math.clamp(-(xSin / xCos), -5.0F, 5.0F)").
     phys::hook_cast(m, rot, eyes, 90.0f, 0.0f, level);
     EXPECT_DOUBLE_EQ(m.vel[1] / m.vel[2], -5.0);
     phys::hook_cast(m, rot, eyes, -90.0f, 0.0f, level);
