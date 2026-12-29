@@ -829,6 +829,7 @@ void Game::shear_sheep(u32 row, const ItemStack& tool, u32 source) {
     const std::vector<ItemStack> wool = mob_loot(row, gen::loot::kShearSheep, &tool);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     for (const ItemStack& stack : wool) {
+        if (UNLIKELY(item::broken(stack))) continue;  // (spawnAtLocation: null, and "if (entity != null)" - nothing is drawn)
         for (u32 k = 0; k < stack.count(); ++k) {
             // "spawnAtLocation(level, drop.copyWithCount(1), 1.0f)" - an ItemEntity as its constructor throws it -
             // and "getDeltaMovement().add((nextFloat() - nextFloat()) * 0.1f, nextFloat() * 0.05f, (nextFloat() -
