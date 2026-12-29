@@ -118,6 +118,18 @@ def test_turtle_is_bred_for_an_egg(srv: Server):
     tag = "one" if mother is pair[0] else "two"
     assert _entity_tag(a, f"@e[tag={tag},limit=1]", "has_egg") == "0b" and _entity_tag(a, f"@e[tag={tag},limit=1]", "InLove") == "0"
 
+    # A silent one digs and lays as well, and nobody hears either: 2014 in the place of 2001, and no TURTLE_LAY_EGG.
+    run_command(a, "kill @e[type=!player]")
+    setblock(a, at, "air")
+    step_game(a, 21)
+    mother = _turtle(a, (x + 3.5, y, z + 0.5), NO_SPEED, _home(x + 3, y, z), "has_egg:1b,Silent:1b")
+    assert _until(a, lambda: _turtle_shows(mother, D_LAYING_EGG), 60) is not None, _running(a, mother)
+    a.sounds.clear()
+    events = len(a.level_events)
+    assert _until(a, lambda: not _turtle_shows(mother, D_LAYING_EGG), 210) is not None and not _turtle_shows(mother, D_HAS_EGG)
+    dug = [e[0] for e in a.level_events[events:] if e[0] in (DESTROY_BLOCK, 2014)]
+    assert dug == [2014] * 40 and mc.SOUND["kEntityTurtleLayEgg"] not in [s[0] for s in a.sounds], (dug, a.sounds)
+
 
 @test()
 def test_turtle_lays_at_home_on_sand_alone(srv: Server):
