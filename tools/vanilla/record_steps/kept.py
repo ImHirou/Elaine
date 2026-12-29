@@ -97,7 +97,9 @@ def record(p) -> dict:
             name, value = row.split("=", 1)
             p.console(f'summon item {p.w(3, 0, 3)} {{NoGravity:1b,PickupDelay:32767s,Tags:["kept"],Item:{{id:"minecraft:stone",count:1,'
                       f'components:{{"minecraft:{name}":{value},"minecraft:repair_cost":7}}}}}}')
-            out["kept_stacks"].append((row, {"has": flat(p.said(p.a, "data get entity @e[tag=kept,limit=1] Item.components"))}))
+            # (One at a time: two components whose names share a place in a tag's map stand in it in the order of vanilla's memory.)
+            out["kept_stacks"].append((row, {what: flat(p.said(p.a, f'data get entity @e[tag=kept,limit=1] Item.components."minecraft:{of}"'))
+                                             for what, of in (("has", name), ("beside", "repair_cost"))}))
             p.console("kill @e[tag=kept]")
             p.run(1)
         many = ",".join(f'"t{i}"' for i in range(1025))
