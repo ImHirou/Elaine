@@ -28,6 +28,7 @@ import json
 import socket
 import struct
 import sys
+import time
 import zlib
 from pathlib import Path
 
@@ -202,6 +203,41 @@ def record(port: int, out: str, name: str, console: str, only: list[str]) -> Non
             rows.append(["status asked for twice", ["silence", answers]])
         except (ConnectionError, OSError):
             rows.append(["status asked for twice", ["closed", answers]])
+        c.close()
+    if wanted("the game rule behind each number"):
+        c = reach(port, name, "play", type_line)
+        type_line(f"op {name}")
+
+        def screen() -> dict:
+            """Every rule by its name, as the screen of the rules is told them: asked for until it is answered (the console's line may be read later)."""
+            for _ in range(200):
+                c.send("client_command", varint(2))
+                c.send("client_command", varint(1))     # REQUEST_STATS: answered by the game behind that (a ping is not, by vanilla)
+                told = None
+                while (got := c.recv_any())[0] != "award_stats":
+                    if got[0] == "game_rule_values":
+                        told = {got[1].str(): got[1].str() for _ in range(got[1].varint())}
+                    elif got[0] == "keep_alive":
+                        c.send("keep_alive", got[1].take(8))
+                if told:
+                    return told
+                time.sleep(0.05)
+            raise AssertionError("no operator, or no screen")
+
+        was = screen()
+        for number, rule in enumerate(mc.GAME_RULE):
+            for value in ("true", "false", "3", "4"):       # (what it is not, of its own kind: the others are passed over, or change nothing)
+                c.send("set_game_rule", mc.set_game_rule((number, value)))
+                now = screen()
+                if changed := {k: v for k, v in now.items() if v != was[k]}:
+                    break
+            rows.append([f"the game rule behind the number {number}", ["set", sorted(changed)]])        # (what it was may be another here: ours is started with spawn_mobs off)
+            for k in changed:
+                c.send("set_game_rule", mc.set_game_rule((number, was[k])))
+            back = screen()
+            assert back == was or len(changed) != 1, (rule, {k: v for k, v in back.items() if v != was[k]})
+            was = back
+        type_line(f"deop {name}")
         c.close()
     for i, (what, state, packet, payload) in enumerate(CASES):
         if not wanted(what):

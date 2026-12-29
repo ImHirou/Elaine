@@ -767,7 +767,9 @@ def features_what_is_saved():
             print(f"            {name:16} {memory:7.1f} KiB a player, {joined:6} bytes a join, {still:.3f} ms a tick standing, {walking:.3f} walking")
         finally:
             srv.stop()
-    assert said["none"][0] < said["all three"][0] and said["none"][1] < said["all three"][1], said
+    # (The memory is asked of a release: what a build with sanitizers keeps beside each allocation is more than what is measured, and by chance.)
+    assert said["none"][1] < said["all three"][1], said
+    assert said["none"][0] < said["all three"][0] or "release" not in EXE, said
 
 
 @test(alone=True, slow=True)

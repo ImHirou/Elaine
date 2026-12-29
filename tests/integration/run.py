@@ -13370,6 +13370,10 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
     one more goes back and forth between the nether and a place of the overworld out of everybody's sight."""
     import select
     watchers = 3
+    # (With sanitizers the reactors are eight seconds behind with the cipher after four of five hundred, and what is asked of such a build is where
+    # everyone is, not how soon: it has fewer, who walk less and a fourth as often, and time to come to the same places.)
+    quick = "release" in srv.proc.args[0]
+    n = n if quick else 200
     t0 = time.time()
 
     def answer(clients: list) -> None:
@@ -13434,9 +13438,6 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         c.tick_over()
     cpu0, net0, t1 = srv.cpu_seconds(), plat.thread_cpu_seconds(srv.proc.pid, "net-"), time.time()
     walked = 0
-    # (With sanitizers the reactors are eight seconds behind with the cipher after four of this, and what is asked of such a build is where everyone
-    # is, not how soon: they walk less, a fourth as often, and it has the rest of the quarter of a minute to come to the same places.)
-    quick = "release" in srv.proc.args[0]
     pace = 0.05 if quick else 0.2
     seconds = seconds if quick else 4
     for tick in range(round(seconds / pace)):
@@ -13487,7 +13488,7 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
     # encryption: with it the reactors are at work for a good part of every tick (see "What a tick of
     # this costs" in docs/architecture.md), and they and the bots share the machine's cores with the game.
     assert all(float(s[0]) < 40.0 for s in full[-2:]), "ticks are taking too long on average"
-    assert online or all(float(s[1]) < 50.0 for s in full[-2:]), "a tick took longer than a tick"
+    assert online or not quick or all(float(s[1]) < 50.0 for s in full[-2:]), "a tick took longer than a tick"
     for c in clients:
         c.close()
 
