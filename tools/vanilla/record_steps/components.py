@@ -17,6 +17,7 @@ def once(swings: list) -> list:
 
 class Bench:
     """B with something in the hand, and what came of what B did with it."""
+    home = None         # where B stands as the module begins: the parts before may have taken it elsewhere
 
     def __init__(self, p):
         self.p, self.seq = p, 0
@@ -24,9 +25,11 @@ class Bench:
         p.console("clear @a")
         p.console(f"effect clear {p.b.name}")
         p.console(f"gamemode survival {p.b.name}")
+        p.console(f"tp {p.b.name} {self.home[0]} {self.home[1]} {self.home[2]}")
         # (A player heals, and in a peaceful world is fed, by ticks of its own, one a loop of the server: so not at all, and full to begin with.)
         p.console("gamerule natural_health_regeneration false")
         p.console(f"effect give {p.b.name} saturation 1 20 true")
+        p.console(f"effect give {p.b.name} instant_health 1 4 true")    # (what the parts before took: all of them together are a life)
         p.run(3)
         p.console(f"effect clear {p.b.name}")
         p.b.send("set_carried_item", struct.pack(">h", 0))
@@ -328,6 +331,9 @@ def burnt(p) -> list:
     p.run(1)
     p.console(f"summon tnt {x + 1.5} {y} {z + 0.5} {{fuse:1}}")
     out.append(("blown up", {"left": lies(4)}))
+    # (How deep it dug is drawn, and what is set there later would fall.)
+    for low, high, of in ((-3, -2, "dirt"), (-1, -1, "grass_block")):
+        p.console(f"fill {x - 6} {y + low} {z - 6} {x + 8} {y + high} {z + 6} {of} replace air")
     p.console("kill @e[type=item]")
     drop(("stone", ""))
     p.run(1)
@@ -961,6 +967,7 @@ def of_mobs(p) -> list:
 
 def record(p) -> dict:
     parts = {"components_eaten": eaten, "components_worn": worn, "components_mined": mined, "components_burnt": burnt, "components_waited": waited, "components_weapon": armed, "components_damage_type": typed, "components_reach": reached, "components_stab": stabbed, "components_charge": charged, "components_block": blocked, "components_saved": saved, "components_mended": mended, "components_hidden": hidden, "components_swung": swung, "components_composted": composted, "components_burning": burning, "components_brewed": brewed, "components_allowed": allowed, "components_transformed": transformed, "components_mobs": of_mobs}
+    Bench.home = tuple(p.b.pos)
     out = {part: play(p) for part, play in parts.items() if not p.only or part in p.only}
     p.console("gamerule natural_health_regeneration true")
     p.console("gamerule mob_drops true")

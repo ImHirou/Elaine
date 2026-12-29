@@ -133,18 +133,19 @@ def record(p) -> dict:
             p.console(f"experience set {a.name} 0 levels")
             p.console(f"experience set {a.name} 0 points")
             holds(a, "stick" + ench(name))
-            # (What a mob wears makes it worth one to three points more, by a draw: where it is worth something it wears nothing.)
-            p.console(f'summon husk {p.w(0, 0, 0)} {{NoAI:1b,Tags:["it"],Health:0.1f,DeathLootTable:"minecraft:empty"}}' if name == "mob_experience" else
-                      f'summon husk {p.w(0, 0, 0)} {{NoAI:1b,Tags:["it"],Health:0.1f,DeathLootTable:"minecraft:empty",equipment:{{chest:{{id:"diamond_chestplate"'
+            p.console(f'summon husk {p.w(0, 0, 0)} {{NoAI:1b,Tags:["it"],Health:0.1f,DeathLootTable:"minecraft:empty",equipment:{{chest:{{id:"diamond_chestplate"'
                       + (f',components:{{enchantments:{{"{MINE}keeps":1}}}}' if name == "keeps" else "") + "}},drop_chances:{chest:"
                       + ("1.0f" if name == "keeps" else "0.001f") + "}}")
             p.run(24)
+            total = lambda: int(said(f"data get entity {a.name} XpTotal").split()[-1])
+            before = total()
             strike()
             if name != "mob_experience":
                 p.console(f"tp {a.name} {p.w(-6, 0, 0)}")       # (or it would now and then pick up what falls)
             p.run(25)
             steps.append((f"a husk dies of {name}", {"items": said("execute if entity @e[type=item]"),
-                                                     "worth": [said(f"experience query {a.name} {what}") for what in ("levels", "points")] if name == "mob_experience" else []}))
+                                                     # (All of it, and not what is over a level: which orb of two comes first is in the last bit of that.)
+                                                     "worth": total() - before if name == "mob_experience" else None}))
 
         # A mace, from two blocks up.
         for name in ("plain", "smash"):
