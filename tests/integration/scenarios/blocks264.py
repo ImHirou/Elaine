@@ -649,3 +649,38 @@ def warden_is_angry_at_who_took_a_frame_down(srv: Server):
         assert ("TendrilClicks" in _warden_heard(a, mark)) == bool(anger), (line, a.sounds[mark:])
         assert _warden_anger(a) == anger, (line, _warden_anger(a))
     assert _place(a, e, "disturbance_location") == (12, -60, 18), _brain(a, e)
+
+
+@test()
+def sign_that_may_run_commands_has_no_filtered_lines():
+    """SignBlockEntity.resolveLines, SignText.Mutable: one with `allow_op_features` goes through "asMutable()" as it is loaded, whose filtered lines are made of
+    `messages` too - and two lists that are one are not kept. Any other keeps them. What an item's component lays over a sign afterwards is there until the
+    sign is loaded again."""
+    lines = 'messages:["a","b","",""],filtered_messages:["*","b","",""]'
+    with _PacksWorld() as w:
+        a, _ = _login_in(w)
+        plain_, may, later = (8, -60, 11), (10, -60, 11), (12, -60, 11)
+        setblock(a, plain_, f"oak_sign{{front_text:{{{lines}}},back_text:{{{lines}}}}}")
+        setblock(a, may, f"oak_sign{{allow_op_features:1b,front_text:{{{lines}}},back_text:{{{lines}}}}}")
+        setblock(a, later, f"oak_sign{{front_text:{{{lines}}}}}")
+        said = {pos: block_data(w.srv, pos) for pos in (plain_, may, later)}
+        assert said[plain_].count("filtered_messages") == 2 and said[later].count("filtered_messages") == 1, said
+        assert "filtered_messages" not in said[may] and said[may].count('messages: ["a", "b", "", ""]') == 2, said[may]
+        # ---- it is given the right by a tag: all of it is loaded anew
+        run_command(a, "data merge block 12 -60 11 {allow_op_features:1b}")
+        said = block_data(w.srv, later)
+        assert "allow_op_features: 1b" in said and "filtered_messages" not in said and '"a"' in said, said
+        # ---- and one an item has laid its lines over: they are there, and are gone with the next start
+        placed = (8, -60, 12)
+        run_command(a, "item replace entity @s weapon.mainhand with oak_sign[block_entity_data={id:\"minecraft:sign\",allow_op_features:1b},"
+                       f"sign_text_front={{{lines}}}]")
+        click(a, (8, -61, 12), 1, 700)
+        collect(a)
+        said = block_data(w.srv, placed)
+        assert "allow_op_features: 1b" in said and said.count("filtered_messages") == 1, said
+        w.stop()
+        a, _ = _login_in(w)
+        said = {pos: block_data(w.srv, pos) for pos in (plain_, may, later, placed)}
+        assert said[plain_].count("filtered_messages") == 2, said
+        assert not [pos for pos in (may, later, placed) if "filtered_messages" in said[pos]] and '"a"' in said[placed], said
+        w.stop()
