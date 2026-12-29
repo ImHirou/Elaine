@@ -336,7 +336,9 @@ TEST_F(PackBiomes, WhatIsWrongIsNamed) {
     EXPECT_EQ(of(placed(R"({"type":"offset","x":-16,"y":0,"z":{"type":"uniform","min_inclusive":-3,"max_inclusive":16}})")), "");
     expect(placed(in_square + "," + in_square + "," + further + "," + further), "must be at most [-16, 31]");
     expect(placed(R"({"type":"offset","x":-16,"y":0,"z":0},{"type":"offset","x":0,"y":0,"z":-1})"), "must be at most [-16, 31]");
-    expect(placed(R"({"type":"fixed_placement","positions":[]})"), "List must have contents");
+    // (A feature that cannot be read is left out, and the biome is one: no position is none of a list.)
+    EXPECT_EQ(of(placed(R"({"type":"fixed_placement","positions":[]})")), "");
+    EXPECT_TRUE(worldgen::steps_of(kMine) == 0 || worldgen::features_of(kMine, 0).empty());
     expect(biome_of("", "[]", "[]", ",\"temperature_modifier\":\"warm\""), "Unknown element name: warm");
     expect(biome_of("\"visual/none\":1"), "minecraft:environment_attribute]: minecraft:visual/none");
     expect(biome_of("\"gameplay/fast_lava\":true"),

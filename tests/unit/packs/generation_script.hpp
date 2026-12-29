@@ -173,6 +173,7 @@ struct Script {
     std::string name, refused, no_functions;
     struct Of {
         bool legacy;
+        i32 min_y, height, sea;  // what its heights are counted from (VerticalAnchor.Context)
         std::vector<Function> functions;
     };
     std::vector<Of> functions;
@@ -180,7 +181,7 @@ struct Script {
 
     explicit Script(std::span<const u8> bytes) {
         In in(bytes);
-        EXPECT_TRUE(in.magic("WGPACK02"));
+        EXPECT_TRUE(in.magic("WGPACK03"));
         name = in.str(), refused = in.str();
         if (!refused.empty()) return;
         no_functions = in.str();
@@ -188,6 +189,7 @@ struct Script {
         for (i32 n = no_functions.empty() ? fn.whole() : 0; n > 0; --n) {
             Of& of = functions.emplace_back();
             of.legacy = fn.num<u8>() != 0;
+            of.min_y = fn.whole(), of.height = fn.whole(), of.sea = fn.whole();
             for (i32 k = fn.whole(); k > 0; --k) {
                 Function& f = of.functions.emplace_back();
                 f.name = fn.str(), f.wrong = fn.str();
