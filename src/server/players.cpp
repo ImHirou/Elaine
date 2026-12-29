@@ -321,9 +321,17 @@ void Game::came_down(u32 pi) {
     const double fell = b.landed_distance;
     b.landed = false;
     b.fall_distance = fell;
+    // ServerPlayer.checkFallDamage: "new BlockParticleOption(BLOCK, onState), <the middle of the block's top>, (int)
+    // Math.clamp(50.0 * fallDistance, 0.0, 200.0), 0.3f, 0.3f, 0.3f, 0.15f"
+    if (UNLIKELY(std::exchange(players_[pi].dusty, false))) {
+        constexpr double kAbout = 0.30000001192092896;
+        send_particles(gen::particle::kBlock, at.x + 0.5, at.y + 1.0, at.z + 0.5,
+                       static_cast<i32>(std::clamp(50.0 * fell, 0.0, 200.0)), kAbout, kAbout, kAbout, 0.15000000596046448, 0, on);
+    }
     // LivingEntity.checkFallDamage: "if (onGround && fallDistance > 0.0) { onChangedBlock(level, pos); ..." (`b` is not good
     // behind it: ice may make something of what grew in the water.)
     if (UNLIKELY(movers_[slot].boots) && !players_[pi].spectator()) run_boots(pi);
+    raise_dust(pi, on, at, fell);
     fall_on(pi, on, at, fell, players_[pi].shift);
     Tracks::reset_fall_distance(*this, pi);  // (a death drops things: the Movers may have moved)
 }

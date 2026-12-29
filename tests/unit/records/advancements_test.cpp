@@ -704,7 +704,7 @@ TEST(Advancements, ATriggerIsHeardWhileAnythingListens) {
     EXPECT_EQ(a.listens(), 0u);
 }
 
-// Whoever has the five roots, and with them the two below each, is sent 87 advancements, in the order in which a HashSet has
+// Whoever has the five roots, and with them the two below each, is sent 88 advancements, in the order in which a HashSet has
 // them: so the tabs of its screen lie. (31 * namespace + path of String.hashCode; the order below is java.util.HashSet's own.)
 TEST(Advancements, TheTabsLieInTheOrderOfASet) {
     Advancements a;
@@ -714,7 +714,7 @@ TEST(Advancements, TheTabsLieInTheOrderOfASet) {
     }
     Advancements::News news;
     ASSERT_TRUE(a.news(news));
-    EXPECT_EQ(news.added.size(), 87u);
+    EXPECT_EQ(news.added.size(), 88u);
     // (Of each it is told how far it is. Where one stands there that is not done nobody sees: WhatIsDoneIsToldInVanillasOrder.)
     EXPECT_EQ(std::set<u32>(news.progress.begin(), news.progress.end()), std::set<u32>(news.added.begin(), news.added.end()));
     std::vector<std::string_view> roots;

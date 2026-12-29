@@ -21,6 +21,7 @@
 #pragma once
 
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -108,6 +109,10 @@ inline bool numbers_of(i32 version, const Numbers*& out) {
     if (LIKELY(version == proto::gen::kWorldVersion)) return out = nullptr, true;
     return older_numbers(version, out);
 }
+// Whether what every older version's numbers are can be worked out, by all its steps: asked as a world is opened, whichever
+// version it was last written by, for files of each may be in it still - and one that cannot be read is made anew. False, with
+// `err`: this build is wrong, and is to open none.
+bool all_worked_out(std::string& err);
 // ...of one that says none, for it is of before any did.
 inline bool numbers_unsaid(const Numbers*& out) { return numbers_of(kUnsaid, out); }
 
@@ -120,6 +125,9 @@ inline u32 now(const Numbers* old, const proto::reg::Registry& r, u32 number) {
     return LIKELY(!old) ? proto::reg::from_file(r, number) : old->now(r, number);
 }
 inline u32 jar_count(const Numbers* old, const proto::reg::Registry& r) { return old ? old->jar(r) : r.jar; }
+
+// Which recipe of now each of 26.3's is, by the keys of those there are (item::recipe_key). None: they are not those it had.
+std::vector<u16> recipes_26_3(std::span<const u64> keys);
 
 // ---------------------------------------------------------------------------- a step, as older_rows.hpp has it
 

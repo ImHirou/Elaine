@@ -548,7 +548,7 @@ void Game::lay_eggs_due() {
         std::vector<ItemStack> laid = mob_loot(row, gen::loot::kChickenLay);
         const bool any = !laid.empty();
         // "this::spawnAtLocation": an item where it stands, that can be picked up in ten ticks.
-        for (ItemStack& stack : laid) spawn_item(std::move(stack), x, y, z, 10);
+        for (ItemStack& stack : laid) spawn_at_location(std::move(stack), x, y, z);
         if ((row = ents_.by_slot(slot)) == kNone) continue;
         // "playSound(SoundEvents.CHICKEN_EGG, 1.0f, (random.nextFloat() - random.nextFloat()) * 0.2f + 1.0f)"
         if (any) {

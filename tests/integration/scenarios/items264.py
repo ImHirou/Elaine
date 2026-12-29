@@ -154,29 +154,35 @@ def items_a_lily_pad_goes_on_the_water_its_holder_looks_at(srv: Server):
         settle(a, b)
         held = server_menu(b)
         return (held[36] or (None, 0))[1], sum(s[1] for s in held if s and s[0] == I["kBowl"])
-    assert left() == (3, 1)
+    got = left()
+    assert got == (3, 1), got
     use(b, 2, 90.0, 45.0)                       # grass, on which no pad stands
-    assert left() == (2, 2) and not tag_of_block(a, (int(SPAWN[0]), y, z), "lily_pad")
+    got = left()
+    assert got == (2, 2) and not tag_of_block(a, (int(SPAWN[0]), y, z), "lily_pad"), got
     use(b, 3, 90.0, -45.0)                      # the sky
-    assert left() == (1, 3)
-    # ---- on its cooldown it is nothing, whichever way it was used
-    run_command(a, "clear Bob")
-    run_command(a, f"item replace entity Bob hotbar.0 with {PAD},use_cooldown={{seconds:60}}] 4")
-    settle(a, b)
-    use(b, 4, 90.0, 45.0)
-    assert left() == (3, 1)
-    use(b, 5, 90.0, 45.0)
-    use(b, 6, 90.0, -45.0)
-    assert left() == (3, 1)
-    # ---- one that is an axe: the log over the stone he looks at is stripped, and the pad is not used up by that
+    got = left()
+    assert got == (1, 3), got
+    # ---- one that is an axe: the log over the stone he looks at is stripped, and one is used up by that (`consume_on_use`: true unless a transform says otherwise)
     run_command(a, "clear Bob")
     run_command(a, "scoreboard players reset Bob pads")
     run_command(a, "item replace entity Bob hotbar.0 with lily_pad[block_transformer=axe] 4")
     setblock(a, (x, y, z), "stone")
     setblock(a, (x, y + 1, z), "oak_log")
     use(b, 7, -90.0, math.degrees(math.atan2(eye - (y + 0.5), x - (SPAWN[0] + 2))))
-    assert left() == (4, 0) and tag_of_block(a, (x, y + 1, z), "stripped_oak_log")
+    got = left()
+    assert got == (3, 0) and tag_of_block(a, (x, y + 1, z), "stripped_oak_log"), got
     assert said_one(a, "scoreboard players get Bob pads")["with"][1] == 1
+    # ---- on its cooldown it is nothing, whichever way it was used
+    run_command(a, "clear Bob")
+    run_command(a, f"item replace entity Bob hotbar.0 with {PAD},use_cooldown={{seconds:60}}] 4")
+    settle(a, b)
+    use(b, 4, 90.0, 45.0)
+    got = left()
+    assert got == (3, 1), got
+    use(b, 5, 90.0, 45.0)
+    use(b, 6, 90.0, -45.0)
+    got = left()
+    assert got == (3, 1), got
 
 
 @test()

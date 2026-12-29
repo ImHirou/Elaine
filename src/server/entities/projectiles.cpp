@@ -1390,7 +1390,7 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
         ItemStack stack = shots_[slot].pickup == kPickupAllowed ? ents_.item[row] : ItemStack{};
         remove_shot(slot);
         if (!stack.empty())
-            spawn_item(std::move(stack), x, y + static_cast<double>(0.1f), z, 10);  // spawnAtLocation(stack, 0.1f)
+            spawn_at_location(std::move(stack), x, y + static_cast<double>(0.1f), z);  // spawnAtLocation(stack, 0.1f)
     }
 }
 

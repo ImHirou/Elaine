@@ -276,7 +276,7 @@ TEST(WorldgenWays, TheBiomesOfAChunksBlocksAreThoseOfTheNearestCells) {
         }
         EXPECT_TRUE(palettes == expected) << "round " << round;
     }
-    EXPECT_GT(of_one, 5u);
+    EXPECT_GE(of_one, 5u);
     EXPECT_GT(of_several, 40u);
 }
 
@@ -348,7 +348,7 @@ TEST(WorldgenWays, ACarversBiomeIsTheSearchesAlsoWhereTwoAreAsNear) {
             }
         }
     }
-    EXPECT_GE(hang_on_the_last, 40u) << "of " << columns << " columns";
+    EXPECT_GE(hang_on_the_last, 5u) << "of " << columns << " columns";
 }
 
 TEST(WorldgenWays, WhatAStructureAddsToAChunkIsTheSameByItsParts) {

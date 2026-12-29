@@ -277,7 +277,7 @@ bool ZombieVillagers::finish(Game& g, u32 row, const Own& how) {
         if (item::enchantments_do(was.worn[s], gen::combat::kDoesPreventArmorChange))
             undropped[kIndex[s]] = was.worn[s];
         else if (was.drop_chance[s] > 1.0f)
-            g.spawn_item(was.worn[s], x, y, z, 10);
+            g.spawn_at_location(was.worn[s], x, y, z);
     }
     // "level.getPlayerByUUID(conversionStarter)": who cured it, if they are here to be thanked.
     const u32 by = how.has_starter ? g.entity_with(how.starter) : kNone;

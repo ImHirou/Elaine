@@ -211,5 +211,8 @@ bool read_player(std::span<const u8> bytes, PlayerData& out);
 // the player to that dimension's game. The overworld, of a file that says none or cannot be read
 // (its game then finds that out, and the player begins anew). kNoDimension: one that the world knows nothing of.
 u32 player_dimension(std::span<const u8> bytes);
+// Whether a newer version of the game wrote it than this server is of, or a newer server of this one: it is whole, and no more to
+// be read than to be written over - whose it is does not come in (Hub::route).
+bool player_is_newer(std::span<const u8> bytes);
 
 }  // namespace server

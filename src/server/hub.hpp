@@ -111,8 +111,9 @@ class Hub {
         u32 seat = kNone;
         bool has_file = false;
         std::vector<u8> file;
-        Strays strays;        // what its connection has sent: nobody holds its player yet
-        bool closed = false;  // ...and whether it closed while it was on its way
+        bool not_read = false;  // there is a file, and the disk did not give it
+        Strays strays;          // what its connection has sent: nobody holds its player yet
+        bool closed = false;    // ...and whether it closed while it was on its way
         // It is to go - somebody else logged in under its profile meanwhile, it was banned: its game puts it out when it
         // has it, and tells it this key. Empty: it stays. (Of a text that is there for good.)
         std::string_view kick{};

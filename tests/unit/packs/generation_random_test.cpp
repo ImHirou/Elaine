@@ -257,7 +257,8 @@ class Maker {
         const i32* const its = kSizes[whole(0, static_cast<i32>(std::size(kSizes)) - 1)];
         if (!once_in(5)) return in_cells(input, its[0], its[1]);
         // Any way along each axis.
-        static constexpr std::string_view kModes[] = {"nearest", "linear", "cosine", "cubic", "b_spline"};
+        static constexpr std::string_view kModes[] = {"nearest_neighbor", "interpolate_linear", "interpolate_cosine",
+                                                      "interpolate_cubic", "b_spline_cubic"};
         const auto axis = [&](i32 most) {
             return "{\"mode\":" + in_quotes(one_of(kModes)) + ",\"cell_size\":" + std::to_string(whole(1, most)) + "}";
         };

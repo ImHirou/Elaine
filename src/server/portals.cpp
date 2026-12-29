@@ -1019,18 +1019,13 @@ constexpr u8 kPortalsVersion = 1, kPlacedPortalsVersion = 2;
 void Game::load_portals() {
     const std::string dir = info_.chunk_dir(dimension_);
     if (dir.empty()) return;
-    std::FILE* f = std::fopen((dir + "/portals.bin").c_str(), "rb");
-    if (!f) return;
+    const std::string path = dir + "/portals.bin";
     std::vector<u8> bytes;
-    u8 part[4096];
-    for (usize n; (n = std::fread(part, 1, sizeof part, f)) > 0 && bytes.size() < (64u << 20);)
-        bytes.insert(bytes.end(), part, part + n);
-    std::fclose(f);
+    if (!file_there(path, bytes, Files::kMaxSize)) return;
     Reader r(bytes.data(), bytes.size());
     const u8 version = r.u8v();
     if (version != kPortalsVersion && version != kPlacedPortalsVersion) {
-        LOG_WARN("%s/portals.bin is not a file this server wrote: no portal is known until it is used", dir.c_str());
-        return;
+        return set_aside(path, "no portal is known until it is used", info_.writes);
     }
     const u32 height = static_cast<u32>(world_.max_y() - world_.min_y() + 1);
     // (The dimension may begin elsewhere by now, or end: a data pack that came, or went.)
@@ -1047,7 +1042,10 @@ void Game::load_portals() {
         }
         if (r.ok && !list.empty()) portal_blocks_[chunk_key(cx, cz)] = std::move(list);
     }
-    if (!r.ok) LOG_WARN("%s/portals.bin ends too early: the portals behind that are known when they are used", dir.c_str());
+    if (!r.ok) {
+        set_aside(path, "the portals that it lacks are known when they are used", info_.writes);
+        portals_unsaved_ = true;
+    }
 }
 
 void Game::save_portals() {

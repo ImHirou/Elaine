@@ -266,7 +266,8 @@ void write_untrusted(base::ByteBuf& out, const ItemStack& s);
 // go through -, but what a data pack may add to has the numbers that the world has given (proto/registries.hpp, "In a file of
 // ours"). What a stack names that is there no more it has lost: that enchantment, that layer of a banner, that component; the
 // rest it keeps, and is written so from then on. `old`: whose the numbers are, and the form of each component, where an older
-// version of the game wrote the file (world/older.hpp); null: this version's.
+// version of the game wrote the file (world/older.hpp); null: this version's. Of one that is not to be read, `r` stands behind it
+// all the same: what follows is what it was.
 Verdict read_kept(proto::Reader& r, ItemStack& out, const world::older::Numbers* old);
 void write_kept(base::ByteBuf& out, const ItemStack& s);
 
