@@ -278,10 +278,10 @@ struct ClassCode<Wolf> {
             return true;
         }
         if (!held.empty() && g.owned_by(row, pi)) {
-            if (base::among(mobs::wolf::kCollarDyes, item)) {
-                const item::Patches::Found dye = item::effective(held, item::component::kDye);
-                if (dye.state != item::Patches::State::kSet || dye.value.empty() || dye.value[0] == collar(g, row))
-                    return false;  // ("return super.mobInteract(player, hand)": it does not sit down for that)
+            // A dye - and one of the colour its collar has already is as an empty hand: it sits down for it, or gets up.
+            const bool dyes = base::among(mobs::wolf::kCollarDyes, item);
+            if (const item::Patches::Found dye = item::effective(held, item::component::kDye);
+                dyes && dye.state == item::Patches::State::kSet && !dye.value.empty() && dye.value[0] != collar(g, row)) {
                 // "level().playSound(player, this, SoundEvents.DYE_USE, SoundSource.PLAYERS)": that player's client makes its
                 // own.
                 g.entity_sound(g.ents_.slot[row], gen::sound::kItemDyeUse, cb::Sound::kSourcePlayers, 1.0f, 1.0f, pi);
@@ -292,16 +292,16 @@ struct ClassCode<Wolf> {
             }
             const bool armored = g.wears_rightly(row, eq::kBody);  // isWearingBodyArmor
             // isEquippableInSlot(itemStack, BODY)
-            if (held.equip_slot() == eq::kBody && g.can_use_slot(row, eq::kBody) && item::fits(held, entity_type::kWolf) &&
-                !armored && g.age_of(row) >= 0) {
+            if (!dyes && held.equip_slot() == eq::kBody && g.can_use_slot(row, eq::kBody) &&
+                item::fits(held, entity_type::kWolf) && !armored && g.age_of(row) >= 0) {
                 g.equip_in_world(row, eq::kBody, held.with_count(1));  // setItemSlotAndDropWhenKilled
                 g.ents_.make_cold(row).drop_chance[eq::kBody] = pickup::kGuaranteedDrop;
                 g.consume(pi, hand);
                 used = Used::kSuccess;
                 return true;
             }
-            if (const ItemStack& armor = g.equipment(row, eq::kBody);
-                g.sits(row) && armored && armor.damageable() && item::damage_value(armor) > 0 && loot::mends(armor, held)) {
+            if (const ItemStack& armor = g.equipment(row, eq::kBody); !dyes && g.sits(row) && armored && armor.damageable() &&
+                                                                      item::damage_value(armor) > 0 && loot::mends(armor, held)) {
                 // ("itemStack.shrink(1)": and Player.interactOn gives a creative player its count back)
                 g.consume(pi, hand);
                 g.mob_play_sound(row, snd::kItemWolfArmorRepair, 1.0f, 1.0f);

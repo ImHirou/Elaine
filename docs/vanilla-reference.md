@@ -29,7 +29,8 @@ there are no static-registry ids: no tags, no block ids. Never substitute ids fr
 third-party mirrors.
 
 `tools/mcgen/cdiff.py --old <version> <class>...` says what another version changed in a class: the pseudo-code of the
-two jars as a diff, with the numbers of labels, jumps and lambdas taken out (`--codec`: the wire codec; `OldName=NewName`:
+two jars as a diff, with the numbers of labels, jumps and lambdas taken out and each jump named by the statement it lands on -
+where nothing but that is another, the method still does another thing (`--codec`: the wire codec; `OldName=NewName`:
 a class that was renamed; `--names --from <file>`: one line a class of a list - the same, changed, new or gone). It reads the
 jars and runs javap, so it is as safe as `pseudo`. A class that is "changed" is read: most differences of a new version are
 mechanical, and the ones that are not look like them.
