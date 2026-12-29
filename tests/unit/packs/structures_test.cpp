@@ -39,6 +39,7 @@
 #include "worldgen/structure.hpp"
 #include "worldgen/template.hpp"
 #include "worldgen/template_view.hpp"
+#include "worldgen/terrain.hpp"
 
 #include PROTO_GEN_SPAWNING_HPP
 #include PROTO_GEN_WORLDGEN_FEATURES_HPP
@@ -583,8 +584,8 @@ TEST_F(PackStructures, WhatAStructureMaySayOfItself) {
     EXPECT_EQ(wide.pad_bottom, 4);
     EXPECT_EQ(wide.pad_top, 0);  // (lenientOptionalFieldOf)
     EXPECT_EQ(wide.max_horizontal, 116);
-    EXPECT_EQ(wide.max_vertical, 4064);  // DimensionType.Y_SIZE
-    EXPECT_EQ(wide.heightmap, wg::kWorldSurfaceWg);
+    EXPECT_EQ(wide.max_vertical, 4064);            // DimensionType.Y_SIZE
+    EXPECT_EQ(wide.heightmap, wg::kOceanFloorWg);  // (MOTION_BLOCKING)
     ASSERT_NE(wide.height, 0);
     const ft::Height& height = ft::kHeights[wide.height - 1u];
     EXPECT_EQ(height.op, ft::HeightOp::kTrapezoid);
@@ -623,6 +624,41 @@ TEST_F(PackStructures, WhatAStructureMaySayOfItself) {
     const st::FossilHeight& bone = st::kFossilHeights[structure("x:bone").param];
     ASSERT_NE(bone.height, 0);
     EXPECT_EQ(ft::kHeights[bone.height - 1u].min_anchor, ft::Anchor::kSeaLevel);
+}
+
+// ChunkGenerator.getFirstFreeHeight: a fluid counts for the two maps of the surface, and for no other.
+TEST_F(PackStructures, AStartIsLaidOnWaterByTheMapsOfTheSurfaceAlone) {
+    const std::pair<const char*, u32> kMaps[] = {
+        {"WORLD_SURFACE_WG", wg::kWorldSurfaceWg}, {"WORLD_SURFACE", wg::kWorldSurfaceWg},
+        {"OCEAN_FLOOR_WG", wg::kOceanFloorWg},     {"OCEAN_FLOOR", wg::kOceanFloorWg},
+        {"MOTION_BLOCKING", wg::kOceanFloorWg},    {"MOTION_BLOCKING_NO_LEAVES", wg::kOceanFloorWg}};
+    Strings files = {"template_pool/p=" + pool_of(single())};
+    for (usize i = 0; i < std::size(kMaps); ++i)
+        files.push_back("structure/s" + std::to_string(i) + "=" +
+                        jigsaw_file(std::string(R"(,"project_start_to_heightmap":")") + kMaps[i].first + "\""));
+    read(files);
+    EXPECT_EQ(wrong, Strings{});
+    for (usize i = 0; i < std::size(kMaps); ++i)
+        EXPECT_EQ(jigsaw("x:s" + std::to_string(i)).heightmap, kMaps[i].second) << kMaps[i].first;
+
+    // Where the sea is deep the one lies on it, and the other on its bed.
+    const worldgen::NoiseWorld world(20261227);
+    worldgen::Sampler sampler(world.noises(), false);
+    i32 x = 0;
+    const auto deep = [&] {
+        return worldgen::base_height(world, sampler, x, 8, wg::kWorldSurfaceWg) -
+               worldgen::base_height(world, sampler, x, 8, wg::kOceanFloorWg);
+    };
+    while (x < 16 * 2000 && deep() < 10) x += 16 * 8;
+    ASSERT_GE(deep(), 10);
+    const auto lowest = [&](const char* id) {
+        worldgen::OwnStart start;
+        EXPECT_TRUE(worldgen::start_anywhere({world}, worldgen::find_structure(id), x >> 4, 0, start)) << id;
+        return start.start.start->pieces ? worldgen::pieces_of(*start.start.start, start.start.base)->box.y0 : 0;
+    };
+    EXPECT_GE(lowest("x:s1"), lowest("x:s4") + 5);
+    EXPECT_EQ(lowest("x:s0"), lowest("x:s1"));
+    EXPECT_EQ(lowest("x:s3"), lowest("x:s5"));
 }
 
 TEST_F(PackStructures, SetsOfEveryKind) {

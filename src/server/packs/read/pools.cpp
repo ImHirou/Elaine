@@ -361,10 +361,10 @@ u16 Pools::structure(Record& in, bool bends) {
     if (in.has("project_start_to_heightmap")) {
         const u32 map = in.one_of("project_start_to_heightmap", kHeightmaps);
         namespace wg = proto::gen::worldgen;
-        // (26.4's ChunkGenerator.getFirstFreeHeight counts a fluid for WORLD_SURFACE[_WG] alone, and solid ground for every other
-        // map - which is not what the line below gives MOTION_BLOCKING and MOTION_BLOCKING_NO_LEAVES, in a pack of one's own.)
-        const bool floor = map == world::heightmap::kOceanFloorWg || map == world::heightmap::kOceanFloor;
-        row.heightmap = floor ? wg::kOceanFloorWg : wg::kWorldSurfaceWg;
+        // (ChunkGenerator.getFirstFreeHeight: over whatever is no air for the surface's two, over what is solid for all others -
+        // for MOTION_BLOCKING too, which counts a fluid in a chunk.)
+        const bool surface = map == world::heightmap::kWorldSurfaceWg || map == world::heightmap::kWorldSurface;
+        row.heightmap = surface ? wg::kWorldSurfaceWg : wg::kOceanFloorWg;
     }
     // MaxDistance.CODEC: a number for both ways, or {horizontal, vertical}, of which the second is all the height there is.
     if (Record::is_record(in.look("max_distance_from_center").json)) {
