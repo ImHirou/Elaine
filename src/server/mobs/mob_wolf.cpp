@@ -300,9 +300,8 @@ struct ClassCode<Wolf> {
                 used = Used::kSuccess;
                 return true;
             }
-            if (const ItemStack& armor = g.equipment(row, eq::kBody);
-                !dyes && g.sits(row) && armored && armor.damageable() && item::damage_value(armor) > 0 &&
-                loot::mends(armor, held)) {
+            if (const ItemStack& armor = g.equipment(row, eq::kBody); !dyes && g.sits(row) && armored && armor.damageable() &&
+                                                                      item::damage_value(armor) > 0 && loot::mends(armor, held)) {
                 // ("itemStack.shrink(1)": and Player.interactOn gives a creative player its count back)
                 g.consume(pi, hand);
                 g.mob_play_sound(row, snd::kItemWolfArmorRepair, 1.0f, 1.0f);

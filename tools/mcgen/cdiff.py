@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What a version of the game changed in classes: the pseudo-code (mcgen.py pseudo) of each class in the old jar against that
 in the new one, as a unified diff, with the numbers of labels, jumps and lambdas taken out - they move with every line that is
-added or taken away above them.
+added or taken away above them. A jump is named by the statement it lands on: one that goes elsewhere than it did is a change like any
+other, though no statement is another (26.4's Wolf.mobInteract, where a dye of the collar's own colour came to have it sit down).
 
     python3 tools/mcgen/cdiff.py --old 26.3 Zombie net.minecraft.world.level.biome.Biome
     python3 tools/mcgen/cdiff.py --old 26.3 --codec ClientboundExplodePacket     # the wire codec alone (mcgen.py codec)
@@ -67,19 +68,91 @@ def printed(version: str, classes: list[str], codec: bool) -> dict[str, str]:
     return out
 
 
+LABEL = re.compile(r"^\s*(L\d+):$")
+JUMP = re.compile(r"goto (L\d+)")
+ENDS = re.compile(r"(return|throw)\b")
+
+
+def name_jumps(body: list[str]) -> list[str]:
+    """The lines of one method, each jump named by the statement it lands on instead of by a number: the first that does something, behind
+    whatever jumps lead on from there. One that is there several times is told by which of them it is, unless it ends the method."""
+    at: dict[str, int] = {}
+    for i, line in enumerate(body):
+        if m := LABEL.match(line):
+            at[m[1]] = i
+    said = [JUMP.sub("goto", line.strip()) for line in body]
+    times: dict[str, list[int]] = {}
+    for i, line in enumerate(body):
+        if not LABEL.match(line):
+            times.setdefault(said[i], []).append(i)
+
+    def lands(label: str) -> str:
+        i, been = at.get(label), set()
+        while i is not None and i < len(body):
+            on = re.match(r"\s*goto (L\d+);$", body[i])
+            if LABEL.match(body[i]):
+                i += 1
+            elif on and i not in been:
+                been.add(i)
+                i = at.get(on[1])
+            else:
+                same = times[said[i]]
+                which = "" if len(same) == 1 or ENDS.match(said[i]) else f" ({same.index(i) + 1} of {len(same)})"
+                return said[i].rstrip(";") + which
+        return "the end"
+
+    return ["  L:" if LABEL.match(line) else JUMP.sub(lambda m: f"goto [{lands(m[1])}]", line) for line in body]
+
+
+def named(text: str) -> str:
+    """The pseudo-code of a class with its jumps named, a method at a time."""
+    out: list[str] = []
+    body: list[str] | None = None
+    for line in text.splitlines():
+        if body is None:
+            out.append(line)
+            if re.match(r"  \S.*\{$", line):
+                body = []
+        elif line == "  }":
+            out += [*name_jumps(body), line]
+            body = None
+        else:
+            body.append(line)
+    return "\n".join(out + name_jumps(body or []))
+
+
+def self_test() -> int:
+    """What a diff has to show, and what not: tools/ci/checks.sh runs it."""
+    def method(*body: str) -> str:
+        return "\n".join(["public class A", "  void f() {", *body, "  }"])
+    was = method("    if (own) goto L5;", "    dye();", "    return 1;", "  L5:", "    goto L9;", "  L7:", "    sit();", "    return 1;", "  L9:", "    return 0;")
+    moved = method("    if (own) goto L6;", "    dye();", "    return 1;", "  L6:", "    goto L8;", "  L8:", "    sit();", "    return 1;", "  L9:", "    return 0;")
+    renumbered = was.replace("L5", "L105").replace("L9", "L109")
+    around = method("    if (own) goto L5;", "    dye();", "    return 1;", "  L7:", "    sit();", "    return 1;", "  L5:", "    return 0;")
+    assert "goto [return 0]" in named(was) and "goto [sit()]" in named(moved), named(moved)
+    assert named(was) != named(moved), "a jump that lands elsewhere is not shown"
+    assert named(was) == named(renumbered), "a label's number is shown"
+    assert "if (own) goto [return 0];" in named(around), named(around)
+    twice = [method("    if (a) goto L1;", "    x();", "    y();", "  L1:", "    x();", "    z();"), method("    if (a) goto L1;", "  L1:", "    x();", "    y();", "    x();", "    z();")]
+    assert "goto [x() (2 of 2)]" in named(twice[0]) and "goto [x() (1 of 2)]" in named(twice[1]), "which of two it is"
+    assert named(method("  L1:", "    goto L1;")) == method("  L:", "    goto [goto];"), "one that goes round and round ends"
+    return 0
+
+
 def lines(version: str, text: str, codec: bool) -> list[str]:
     if codec:
         out = mcgen.codec_summary(text)
     else:
         out = pseudo.pseudo(mcgen.with_strings(text, version), None, counts=True).replace(mcgen.STRING_END, "")
-    out = re.sub(r"(?m)^\s*L\d+:$", "  L:", out)
-    out = re.sub(r"goto L\d+", "goto L", out)
+        out = named(out)
     out = re.sub(r"(lambda\$\w+?\$)\d+", r"\1N", out)
     return out.splitlines()
 
 
 def main() -> int:
     mcgen.utf8_mode()
+    if sys.argv[1:] == ["--self-test"]:
+        return self_test()
     ap = argparse.ArgumentParser(prog="cdiff", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("classes", nargs="*", help="a class, or OldName=NewName")
     ap.add_argument("--old", required=True, help="the version before")
