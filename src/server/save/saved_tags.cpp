@@ -449,7 +449,8 @@ bool read_brushable_tag(nbt::Tag tag, bool with_components, nbt::Tag components,
 }
 
 // SignBlockEntity.loadAdditional: allow_op_features, front_text, back_text, is_waxed. A text
-// that is wrong is an empty one (SignText.EMPTY); one this server does not read is refused.
+// that is wrong is an empty one (SignText.EMPTY); one this server does not read is refused. One that may run commands loses its
+// filtered lines with it (resolveLines: "data.asMutable()" - in a level or not).
 struct SignTag {
     base::ByteBuf text[2];
     bool waxed = false, allow_op = false;
@@ -466,6 +467,7 @@ bool read_sign_tag(nbt::Tag tag, SignTag& out, std::string& why) {
             return false;
         }
         if (v != item::Verdict::kOk) out.text[side].clear();
+        if (out.allow_op) drop_filtered_lines(out.text[side]);
     }
     return true;
 }

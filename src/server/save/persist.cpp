@@ -549,6 +549,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                 if (sides[side].empty() || item::check_value(item::component::kSignTextFront, sides[side], checked[side],
                                                              item::Known::kNothing, of.old) != item::Verdict::kOk)
                     continue;
+                if (flags & kSignAllowsOp) drop_filtered_lines(checked[side]);  // (as of any that is loaded: read_sign_tag)
                 signs_[data].text[side].assign(checked[side].data, checked[side].data + checked[side].len);
             }
             signs_[data].waxed = (flags & kSignWaxed) != 0;
