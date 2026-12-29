@@ -6721,10 +6721,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("tp @e[tag=prey,type=slime] %r %d %r" % (w((8, 9, 13))[0] + 0.5, w((8, 9, 13))[1], w((8, 9, 13))[2] + 0.5))
         lock.sync()
         lost = wait(lambda: "the slime" in (remembers(eid, "unreachable_tongue_targets", who) or ""), 400)
-        lock.run(21)
-        a.absorb()
-        facts.update({"it could not get there within 400": lost is not None, "and lets it be": activities(eid),
-                      "knows": memories(eid, who, {"nearest_attackable", "attack_target", "unreachable_tongue_targets"})})
+        # (Its sensor forgets it within twenty ticks - and where a stroll was drawn meanwhile, it has it for its target until that is over: ShootTongue
+        # is asked of nobody who is on the way somewhere.)
+        idle = wait(lambda: activities(eid) == ["core", "idle"] and memories(eid, who, {"attack_target"})["attack_target"] == "-", 90)
+        facts.update({"it could not get there within 400": lost is not None, "and lets it be": idle is not None,
+                      "knows": memories(eid, who, {"unreachable_tongue_targets"})})
         facts["after it again within 200"] = wait(lambda: remembers(eid, "attack_target", who) == "the slime", 200) is not None
         out.append(("a frog and what it cannot eat", facts))
 

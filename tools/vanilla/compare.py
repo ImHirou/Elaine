@@ -573,6 +573,8 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
         # Whoever joins stands on the block of the world's spawn, as with ours (--respawn-radius=0), and not somewhere about it.
         vanilla.type("setworldspawn 8 -60 8")
         vanilla.type("gamerule minecraft:respawn_radius 0")
+        # ...and nothing grows by itself on either (ours: --random-tick-speed=0): a part that wants it says so to both.
+        vanilla.type("gamerule minecraft:random_tick_speed 0")
         print(f"both servers are up after {time.time() - t0:.0f} s" + (" (vanilla stood ready)" if vanilla.waited else ""))
         servers = {"vanilla": (vanilla, vanilla.port), "ours": (ours, our_port)}
         for n, probe in enumerate(probes):
