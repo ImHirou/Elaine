@@ -1085,7 +1085,7 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
 // LivingEntity.dropFromLootTable(level, source, playerKilled, lootTable, ...), with Entity.spawnAtLocation for what is
 // done with each stack: what `table` (a row of gen::loot::kTables; kNone: the table of the entity's type,
 // EntityType.getDefaultLootTable) gives, as items where the entity is. `player_killed`: LAST_DAMAGE_PLAYER is the player
-// whose hit it remembers, if there is one. How many stacks there were. (They are entities: the row is found again after.)
+// whose hit it remembers, if there is one. How many of its stacks lie there. (They are entities: the row is found again after.)
 u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool player_killed, u32 table) {
     namespace dmg = gen::damage;
     const u32 np = static_cast<u32>(players_.size());
@@ -1143,8 +1143,8 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
         const ItemStack stack = loot::stack_of(drops[i]);
         // LootTable.createStackSplitter, and Entity.spawnAtLocation of each: setDefaultPickUpDelay.
         const i32 most = static_cast<i32>(stack.max_stack());
-        for (i32 left = drops[i].count; left > 0; left -= most, ++made)
-            spawn_at_location(stack.with_count(static_cast<u32>(std::min(left, most))), x, y, z);
+        for (i32 left = drops[i].count; left > 0; left -= most)
+            made += spawn_at_location(stack.with_count(static_cast<u32>(std::min(left, most))), x, y, z) != kNone;
     }
     return made;
 }
@@ -1160,8 +1160,9 @@ u32 Game::drop_from_table_of(u32 row, const entity::DamageSource& source, bool p
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     std::vector<ItemStack> made;
     Tables::death(*this, table, row, source, player < players_.size() ? player : kNone, seed, made);
-    for (ItemStack& stack : made) spawn_at_location(std::move(stack), x, y, z);
-    return static_cast<u32>(made.size());
+    u32 lie = 0;
+    for (ItemStack& stack : made) lie += spawn_at_location(std::move(stack), x, y, z) != kNone;
+    return lie;
 }
 
 // Block.dropResources: what the table gives is popped out of the block, and then the block's own
