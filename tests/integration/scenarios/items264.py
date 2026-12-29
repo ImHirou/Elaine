@@ -357,6 +357,7 @@ def items_a_kept_stack_loses_no_more_than_is_wrong_in_it(srv: Server):
         got = _entity_tag_of_block(a, "%d %d %d" % at, f'Items[0].components."minecraft:{name}"' + (f".{rest}" if rest else ""))
         assert got == want, (path, got)
     run_command(a, f'summon pig {x + 4} {y} {z} {{NoAI:1b,PersistenceRequired:1b,Tags:["kept",5,"b"]}}')
-    assert _entity_tag(a, "@e[type=pig,limit=1]", "Tags") == '["kept", "b"]'
+    tags = _entity_tag(a, "@e[type=pig,limit=1]", "Tags")
+    assert sorted(tags.strip("[]").split(", ")) == ['"b"', '"kept"'], tags      # (a set: in no order)
     said = run_command(a, f"give @s potion[potion_contents={{{effects}}}]")["said"]
     assert said and all(m.get("translate") != "commands.give.success.single" for m in said), said

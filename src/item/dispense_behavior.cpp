@@ -159,8 +159,8 @@ struct Reading {
 void put_drawn(nbt::Writer& w, std::string_view name, const DrawnFloat& f) {
     if (f.kind == DrawnFloat::kConstant) return w.put_float(name, f.v[0]);
     w.begin_compound(name);
-    w.put_string("type", kDrawn[f.kind]);
     for (u32 i = 0; i < kDrawnCount[f.kind]; ++i) w.put_float(kDrawnFields[f.kind][i], f.v[i]);
+    w.put_string("type", kDrawn[f.kind]);
     w.end_compound();
 }
 
@@ -190,7 +190,6 @@ bool read_dispense_behaviors(nbt::Tag tag, std::vector<DispenseBehavior>& out, s
 
 void write_dispense_behaviors(std::span<const DispenseBehavior> all, nbt::Writer& w) {
     for (const DispenseBehavior& b : all) {
-        w.put_string("type", dispense_type_name(b.type));
         if (b.type == Dispense::kShootProjectile) {
             w.begin_list("offset", nbt::kDouble, 3);
             for (const double v : b.offset) w.put_double(v);
@@ -207,6 +206,7 @@ void write_dispense_behaviors(std::span<const DispenseBehavior> all, nbt::Writer
         } else if (b.type == Dispense::kTransformBlock) {
             w.put_string("transformer", reg::registries[reg::block_transformer::kRegistry].names[b.transformer]);
         }
+        w.put_string("type", dispense_type_name(b.type));  // (behind the fields: KeyDispatchCodec.encode)
         w.end_compound();
     }
 }
