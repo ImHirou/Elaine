@@ -45,8 +45,8 @@ void expect_particle(const Bytes& tag, const Bytes& wire, const Bytes& saved) {
 }
 
 TEST(Particles, AreAsTheirCodecsHaveThem) {
-    // The ids of minecraft:particle_type: block 1, dragon_breath 15, dust 21, entity_effect 28, flame 39.
-    expect_particle(nb::compound({nb::s("type", "flame")}), {39}, nb::compound({nb::s("type", "minecraft:flame")}));
+    // The ids of minecraft:particle_type: block 1, dragon_breath 15, dust 21, entity_effect 28, flame 40.
+    expect_particle(nb::compound({nb::s("type", "flame")}), {40}, nb::compound({nb::s("type", "minecraft:flame")}));
     // ColorParticleOption: an int, opaque or not - or four floats, red, green, blue and how opaque.
     expect_particle(nb::compound({nb::s("type", "minecraft:entity_effect"), nb::i("color", 0x80FF1002)}),
                     {28, 0x80, 0xFF, 0x10, 0x02},
@@ -64,12 +64,12 @@ TEST(Particles, AreAsTheirCodecsHaveThem) {
     expect_particle(nb::compound({nb::s("type", "dust"), nb::i("color", 0x00FF0000), f("scale", kOne)}),
                     {21, 0, 0xFF, 0, 0, 0x3F, 0x80, 0, 0},
                     nb::compound({nb::s("type", "minecraft:dust"), nb::i("color", 0x00FF0000), f("scale", kOne)}));
-    // ItemParticleOption (item 57): an ItemStackTemplate - the name of an item, or a stack - as ItemStackTemplate.STREAM_CODEC
+    // ItemParticleOption (item 58): an ItemStackTemplate - the name of an item, or a stack - as ItemStackTemplate.STREAM_CODEC
     // has it.
-    expect_particle(nb::compound({nb::s("type", "item"), nb::s("item", "stone")}), {57, 1, 1, 0, 0},
+    expect_particle(nb::compound({nb::s("type", "item"), nb::s("item", "stone")}), {58, 1, 1, 0, 0},
                     nb::compound({nb::s("type", "minecraft:item"), nb::c("item", {nb::s("id", "minecraft:stone")})}));
     expect_particle(
-        nb::compound({nb::s("type", "item"), nb::c("item", {nb::s("id", "stone"), nb::i("count", 3)})}), {57, 1, 3, 0, 0},
+        nb::compound({nb::s("type", "item"), nb::c("item", {nb::s("id", "stone"), nb::i("count", 3)})}), {58, 1, 3, 0, 0},
         nb::compound({nb::s("type", "minecraft:item"), nb::c("item", {nb::s("id", "minecraft:stone"), nb::i("count", 3)})}));
 }
 

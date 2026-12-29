@@ -488,7 +488,7 @@ TEST(Furnace, NumbersOnlyATagGives) {
     Furnace cold;
     cold.cook = 10, cold.cook_total = -5;
     cold.tick();
-    EXPECT_EQ(cold.cook, -5);
+    EXPECT_EQ(cold.cook, 0);  // "Math.clamp(cookingTimer - 2, 0, Math.max(0, cookingTotalTime))"
 }
 
 // ---------------------------------------------------------------------------- menus

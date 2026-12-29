@@ -243,7 +243,7 @@ struct ClassCode<Panda> {
         g.wake(slot);
         if (!g.mob_drops_) return;
         const double x = g.ents_.x[row], y = g.ents_.y[row], z = g.ents_.z[row];
-        for (ItemStack& stack : g.mob_loot(row, gen::loot::kPandaSneeze)) g.spawn_item(std::move(stack), x, y, z, 10);
+        for (ItemStack& stack : g.mob_loot(row, gen::loot::kPandaSneeze)) g.spawn_at_location(std::move(stack), x, y, z);
     }
 
     // handleEating: one that sits with something in its paws begins to eat it, and is at it for five seconds or so. What of that
@@ -338,7 +338,7 @@ struct ClassCode<Panda> {
             eat(g, row, true);
             const ItemStack had = g.equipment(row, eq::kMainhand);
             if (!had.empty() && !g.players_[pi].instabuild()) {
-                g.spawn_item(had, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], 10);  // spawnAtLocation
+                g.spawn_at_location(had, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]);  // spawnAtLocation
                 row = g.ents_.by_slot(slot);
             }
             g.equip_in_world(row, eq::kMainhand, ItemStack(held.item(), 1));
@@ -462,7 +462,7 @@ struct ClassCode<Panda> {
     static void sit_stop(T& t, const Row&, void* state) {
         Game& g = t.g;
         if (const ItemStack held = g.equipment(t.row, eq::kMainhand); !held.empty()) {
-            g.spawn_item(held, t.self.x, t.self.y, t.self.z, 10);  // spawnAtLocation
+            g.spawn_at_location(held, t.self.x, t.self.y, t.self.z);  // spawnAtLocation
             t.row = g.ents_.by_slot(t.slot);
             g.equip_in_world(t.row, eq::kMainhand, ItemStack());
             const i32 seconds = static_cast<i32>(t.next_int(like(g, t.row, panda::kLazy) ? 50 : 150)) + 10;

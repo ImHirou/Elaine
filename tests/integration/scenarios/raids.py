@@ -57,6 +57,13 @@ def _raids_read(data: bytes) -> tuple:
     return last, raids
 
 
+def _poi_head(r) -> int:
+    """The head of poi.bin, of a world that a server of this version has written: the file's version, the data version its numbers are of, and
+    how high its lowest section is - which is told (src/world/poi.cpp: Index::put_file_head)."""
+    assert (r.u8(), r.i16()) == (3, mc.META["world_version"])
+    return r.i8()
+
+
 class RaidVillage:
     """The world of a village, and the server that runs it: `srv`, from start() to stop()."""
 
@@ -78,7 +85,7 @@ class RaidVillage:
         with open(path, "rb") as f:
             data = bytearray(f.read())
         r = mc.Reader(bytes(data))
-        assert r.u8() == 1
+        assert _poi_head(r) == -4
         for _ in range(r.varint()):
             r.take(8)                       # its chunk's x and z
             for _ in range(r.u8()):

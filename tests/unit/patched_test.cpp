@@ -1325,7 +1325,7 @@ TEST(PatchedNoCodec, IsSteppedOverOnTheWayIntoATag) {
 // What is gone through with every bite, and hashed with a click, has a bound where it is read.
 TEST(PatchedConsumable, AListOfEffectsHasAnEnd) {
     const auto eats = [](u32 n, const Bytes& each) {
-        Bytes b = be32(0.05f) + vi(1) + vi(0) + str("a:b") + Bytes{0, 1} + vi(n);
+        Bytes b = be32(0.05f) + vi(1) + Bytes{1} + vi(0) + str("a:b") + Bytes{0, 1} + vi(n);
         for (u32 i = 0; i < n; ++i) b = std::move(b) + each;
         return b;
     };

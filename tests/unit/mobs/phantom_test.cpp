@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // How a phantom flies (server/mobs/phantoms.hpp), with no game: PhantomMoveControl.tick, selectNext, its size. The numbers were
-// worked out once more, from the jar's expressions (26.3), by another program than the one under test.
+// worked out once more, from the jar's expressions (26.4), by another program than the one under test.
 #include "server/mobs/phantoms.hpp"
 
 #include <gtest/gtest.h>
@@ -34,24 +34,24 @@ TEST(Phantom, FliesAsItsMoveControlSays) {
         ASSERT_TRUE(ph::steer(f, to, tick == 30));
         for (int a = 0; a < 3; ++a) f.pos[a] = f.pos[a] + f.vel[a];
         if (tick == 1)
-            expect_flight(f, {0x1.809a1e6dcf204p-10, -0x1.9135a2ce465d2p-8, 0x1.696fdb6010009p-8}, -4.0f, -29.662534713745117f,
+            expect_flight(f, {0x1.80134662d46dfp-10, -0x1.9146eead706d4p-8, 0x1.697079e4131b1p-8}, -4.0f, -29.662534713745117f,
                           0.125f, "the first tick: four degrees, and faster by a fortieth");
         if (tick == 2)
-            expect_flight(f, {0x1.331701a84ba2ep-8, -0x1.909c21fadc5bfp-7, 0x1.678749543003ap-7}, -8.0f, -29.619409561157227f,
+            expect_flight(f, {0x1.32d3de052e5fap-8, -0x1.90a305900e40cp-7, 0x1.6788454f8e5bap-7}, -8.0f, -29.619394302368164f,
                           0.15000000596046448f, "the second");
         if (tick == 20)
-            expect_flight(f, {0x1.3c24e71ada877p-3, -0x1.834087a4c8373p-5, 0x1.22e8079a1ffcbp-6}, -76.0247802734375f,
-                          -28.75969886779785f, 0.24500000476837158f, "the twentieth, straight on");
+            expect_flight(f, {0x1.3c23721c83e7ep-3, -0x1.834332f8e6d29p-5, 0x1.22efd3a1e9743p-6}, -76.02503204345703f,
+                          -28.759008407592773f, 0.24500000476837158f, "the twentieth, straight on");
         if (tick == 30)
-            expect_flight(f, {0x1.d5fcbbc80f64cp-3, -0x1.6225fc59bd6b4p-4, 0x1.3b991ef5f7960p-6}, -257.1517333984375f,
-                          -31.568838119506836f, 0.125f, "the thirtieth: turned about, and as slow as it began");
+            expect_flight(f, {0x1.d5fcd8a10b366p-3, -0x1.6225707262be3p-4, 0x1.3ba0fc23974fbp-6}, -257.15228271484375f,
+                          -31.567787170410156f, 0.125f, "the thirtieth: turned about, and as slow as it began");
         if (tick == 40)
-            expect_flight(f, {-0x1.dec821d0e1c0bp-4, -0x1.716576dfa3abfp-5, 0x1.f602c86398fa4p-7}, 62.8482666015625f,
-                          -23.67455291748047f, 0.20000000298023224f, "the fortieth, on its way round");
+            expect_flight(f, {-0x1.decad5fce10fcp-4, -0x1.716734b61fd80p-5, 0x1.f5fcc5733d200p-7}, 62.84771728515625f,
+                          -23.673540115356445f, 0.20000000298023224f, "the fortieth, on its way round");
     }
-    EXPECT_EQ(f.pos[0], 0x1.0f81188ce8a96p+2);
-    EXPECT_EQ(f.pos[1], 0x1.37bbfbae8dbe3p+6);
-    EXPECT_EQ(f.pos[2], 0x1.4ae5155d276d1p+0);
+    EXPECT_EQ(f.pos[0], 0x1.0f7f36b7fec4bp+2);
+    EXPECT_EQ(f.pos[1], 0x1.37bbf09529586p+6);
+    EXPECT_EQ(f.pos[2], 0x1.4ae82b3132f33p+0);
 }
 
 // Over or under the place it goes to there is no way to turn: nothing is done - but that one that ran into something has turned
@@ -82,9 +82,9 @@ TEST(Phantom, ApproachesAndDoesNotPass) {
 // than it with what its height is on top.
 TEST(Phantom, GoesRoundItsAnchorFifteenDegreesAtATime) {
     ph::Circle c{0.0f, 7.5f, 2.25f, -1.0f};
-    const double want[3][3] = {{0x1.acfa3f2p+6, 0x1.f2p+5, -0x1.5f0d062p+4},
-                               {0x1.a9fad46p+6, 0x1.f2p+5, -0x1.7bff264p+4},
-                               {0x1.a5360f4p+6, 0x1.f2p+5, -0x1.94da52p+4}};
+    const double want[3][3] = {{0x1.acfa3f2p+6, 0x1.f2p+5, -0x1.5f0fdeap+4},
+                               {0x1.a9fb32ap+6, 0x1.f2p+5, -0x1.7bff264p+4},
+                               {0x1.a536948p+6, 0x1.f2p+5, -0x1.94da52p+4}};
     for (const auto& at : want) {
         double to[3];
         ph::next_on(c, {100, 64, -20}, to);

@@ -2,7 +2,7 @@
 // The dragon of the end, what of it is arithmetic: how it flies (src/phys/dragon.*) and the nodes it finds its way by
 // (src/ai/dragon_nodes.*).
 //
-// tests/unit/data/dragon_flights.bin is what tools/vanilla/dragon_probe.py recorded on a vanilla 26.3 server (`compare.py
+// tests/unit/data/dragon_flights.bin is what tools/vanilla/dragon_probe.py recorded on a vanilla 26.4 server (`compare.py
 // dragon_probe -k flight --keep <dir>`, then `dragon_probe.py emit`): dragons that fly to a place nothing draws - one that dies,
 // one that lands, one that hovers -, their state after every tick. Little-endian: u32 flights, then per flight
 //   u8 length and that many bytes: its name; u8 its phase; u8 whether there is a wall of obsidian in its way, 6 x i32 where
@@ -71,8 +71,11 @@ std::vector<FlightRecord> flights() {
     return out;
 }
 
-// checkWalls, of the one wall there is: does the box of a part reach into a block of it?
+// checkWalls, of what there is that a dragon does not take away (#dragon_immune): does the box of a part reach into a block of
+// the wall in its way - or into the bedrock under the flat world, which one that lands from high up dives down to?
 bool in_wall(const FlightRecord& f, const world::Aabb& box) {
+    constexpr i32 kBedrock = -64;
+    if (proto::floor_int(box.min[1]) <= kBedrock && proto::floor_int(box.max[1]) >= kBedrock) return true;
     bool in = f.wall;
     for (u32 a = 0; a < 3; ++a) in &= proto::floor_int(box.min[a]) <= f.at[a + 3] && proto::floor_int(box.max[a]) >= f.at[a];
     return in;

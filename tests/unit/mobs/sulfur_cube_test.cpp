@@ -206,6 +206,8 @@ TEST(SulfurCube, WantsWhatACubeWantsAndABlock) {
     EXPECT_FALSE(mob.in_part);
 }
 
+// (Worked out from SulfurCube.knockback as the jar has it, beside this code. "Mth.sin" takes the nearest of its table since 26.4,
+// where it took the one below: a quarter of these are others by that.)
 TEST(SulfurCube, IsKickedByWhatIsInItAndHowHardItWasHit) {
     // Stone, by a fist and a level look, which goes over it: half as far as it might, and half as high again.
     near(kick(blow(0.0f, 0.0f, -60.0, 0.4125f, 0.24f, 0.4000000059604645, 1.0f)), {0.0, 0.05760000050067901, 0.0989999994635582},
@@ -216,11 +218,11 @@ TEST(SulfurCube, IsKickedByWhatIsInItAndHowHardItWasHit) {
          {0.1, 0.49308228883743277, 0.5078654408454895}, "foot");
     // Five degrees past it: it goes off eight more to that side.
     near(kick(blow(5.0f, 20.6f, -60.0, 0.4125f, 0.09f, -1.0, 7.0f)),
-         {0.11274764023781034, 0.5714823246002197, 0.8024288822123191}, "aside");
+         {0.11274831410184645, 0.5714822888374328, 0.8024444971544555}, "aside");
     // From two blocks over it, and from under it (wool): down and up with who stands there.
-    near(kick(blow(0.0f, 45.0f, -58.0, 0.4125f, 0.18f, -1.0, 7.0f)), {0.0, -0.2922504901885986, 0.8730978965759277},
+    near(kick(blow(0.0f, 45.0f, -58.0, 0.4125f, 0.18f, -1.0, 7.0f)), {0.0, -0.29219831228256227, 0.8730978965759277},
          "from above");
-    near(kick(blow(0.0f, -15.0f, -62.0, 0.4125f, 0.18f, -1.0, 7.0f)), {0.0, 1.1429645776748656, 0.29658809304237366},
+    near(kick(blow(0.0f, -15.0f, -62.0, 0.4125f, 0.18f, -1.0, 7.0f)), {0.0, 1.1429645776748656, 0.2967299222946167},
          "from below");
 }
 

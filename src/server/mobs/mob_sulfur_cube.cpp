@@ -104,7 +104,7 @@ bool SulfurCubeCode::young(const Game& g, u32 row) { return g.age_of(row) < 0; }
 bool SulfurCubeCode::drop_block(Game& g, u32 row, ItemStack block) {
     const double up =
         static_cast<double>(entity_type::kInfo[entity_type::kSulfurCube].height) * static_cast<double>(CubeCode::size(g, row));
-    return g.spawn_item(std::move(block), g.ents_.x[row], g.ents_.y[row] + up, g.ents_.z[row], 10) != kNone;
+    return g.spawn_at_location(std::move(block), g.ents_.x[row], g.ents_.y[row] + up, g.ents_.z[row]) != kNone;
 }
 
 // equipItem: a grown one takes one of `stack` in - what was in it lies on top of it - unless it holds one of the same item

@@ -124,6 +124,7 @@ struct PortalShape;  // (world/portal_shape.hpp)
 namespace server {
 namespace record {
 struct Of;  // server/save/persist.hpp
+struct Unread;
 }
 struct LootWork;                                          // server/items/loot_context.hpp
 namespace of_place = proto::gen::environment::attribute;  // Game::says
@@ -531,6 +532,7 @@ class Game {
         // the height alone.)
         bool impulse = false;
         u8 impulse_grace = 0;
+        bool dusty = false;  // ServerPlayer.spawnExtraParticlesOnFall: it came down on somebody with a mace, and has yet to land
         double impulse_y = 0, impulse_x = 0, impulse_z = 0;
         // LivingEntity.recentKineticEnemies: what the spear it holds out has touched, and at which
         // tick of the game - not again for the weapon's contact cooldown. Empty but while it charges.
@@ -1108,6 +1110,7 @@ class Game {
     // One of them alone: these two are write_group's and read_group's.
     void write_entity(u32 slot, base::ByteBuf& out);
     bool read_entity(proto::Reader& r, const record::Of& of, const Placed* at, u32& slot, i64 ahead = 0);
+    record::Unread* unread_ = nullptr;  // where read_entity says what it could not read, of a chunk's
     bool twin_read_ = false;  // ...the last that was read is in this world already: passed over
     void read_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_made_block_entities(world::Chunk& c, std::span<const u8> bytes);
@@ -1822,6 +1825,8 @@ class Game {
     // ---- item entities (server/entities/item_entities.cpp)
     u32 spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay = 40, u64 age = 0);
     u32 spawn_item(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, u64 pickup_delay, u64 age = 0);
+    // Entity.spawnAtLocation: what falls of an entity - nothing of a stack that is empty, or as worn as it can be.
+    u32 spawn_at_location(ItemStack stack, double x, double y, double z);
     u32 add_item(Uuid uuid, float yaw, ItemStack stack, double x, double y, double z, double vx, double vy, double vz,
                  u64 pickup_delay, u64 age, i8 health);
     // (`told`, of this and of what removes an orb, a shot, a cloud, a spawner of items: the scoreboard knows that it is no more
@@ -3901,6 +3906,7 @@ class Game {
     void breathe(u32 row, bool eyes_in_water, double eye_y);
     bool breathes_water(u32 row) const;  // LivingEntity.canBreatheUnderwater
     bool gasp(u32 row, i32 before, bool dry);
+    void raise_dust(u32 row, world::BlockState on, proto::BlockPos at, double fell);
     void fall_on(u32 row, world::BlockState state, proto::BlockPos at, double distance, bool carefully);
     bool cause_fall_damage(u32 row, double distance, float modifier, u32 type);
     void play_block_fall_sound(u32 row, u32 but);

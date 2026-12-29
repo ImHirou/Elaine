@@ -572,7 +572,7 @@ TEST_F(PackEffects, WhatIsWrong) {
     EXPECT_TRUE(is_wrong(values("damage", add("1"), "\"x:mine\""), "Registry does not exist")) << says;
     EXPECT_TRUE(is_wrong(values("damage", add("1"),
                                 "{\"type\":\"int_value_check\",\"value\":{\"type\":\"score\",\"target\":\"attacking_player\","
-                                "\"score\":\"a\"},\"range\":1}"),
+                                "\"score\":\"a\"},\"test\":1}"),
                          "last_damage_player"))
         << says;
     EXPECT_TRUE(is_wrong(values("damage", add("1"), "{\"type\":\"inverted\",\"term\":\"x:mine\"}"), "Registry does not exist"))

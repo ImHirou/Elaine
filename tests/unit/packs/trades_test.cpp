@@ -406,7 +406,7 @@ TEST_F(PackTrade, WhatIsNoTrade) {
         {if_it("{\"type\":\"random_chance\",\"chance\":\"x:some\"}"),
          "Registry does not exist: minecraft:context_float_provider"},
         {if_it(
-             "{\"type\":\"int_value_check\",\"value\":{\"type\":\"score\",\"target\":\"attacker\",\"score\":\"a\"},\"range\":1}"),
+             "{\"type\":\"int_value_check\",\"value\":{\"type\":\"score\",\"target\":\"attacker\",\"score\":\"a\"},\"test\":1}"),
          "minecraft:attacking_entity"},
         // (Nobody asks the second where the first is never so - but it is read, and there is no such registry yet.)
         {with("\"merchant_predicate\":{\"type\":\"match_tool\"},\"given_item_modifier\":\"x:some\""),

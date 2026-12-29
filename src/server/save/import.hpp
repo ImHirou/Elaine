@@ -55,8 +55,8 @@
 //           compound, u32 count, count x (u32 n + an entity's compound) - compounds in network form
 //           (type byte, no name), numbers little-endian.
 //
-// The vanilla files are opened for reading and never written. Each of them, and each chunk, says its own data version: it may be of
-// any that a world of ours may be of (world/older.hpp) - the numbers are of no matter, there are names -, and the tags of its
+// The vanilla files are opened for reading and never written. Each of them, and each chunk, says its own data version: it may be
+// of any that a world of ours may be of (world/older.hpp) - the numbers are of no matter, there are names -, and the tags of its
 // entities and block entities are brought up as a template's are (nbt/upgrade).
 #pragma once
 

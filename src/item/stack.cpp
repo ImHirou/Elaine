@@ -73,7 +73,17 @@ Verdict read_untrusted(proto::Reader& r, ItemStack& out) {
     return read(r, out, nullptr, [&](PatchId& patch) { return patches().read_untrusted(r, patch); });
 }
 Verdict read_kept(proto::Reader& r, ItemStack& out, const world::older::Numbers* old) {
-    return read(r, out, old, [&](PatchId& patch) { return patches().read_kept(r, patch, old); });
+    const proto::Reader begins = r;
+    const Verdict v = read(r, out, old, [&](PatchId& patch) { return patches().read_kept(r, patch, old); });
+    if (LIKELY(v == Verdict::kOk)) return v;
+    // One that is none is none by itself, and what lies behind it is read: each value of a patch says how long it is.
+    r = begins;
+    if (static_cast<i32>(r.varint()) <= 0) return v;
+    r.varint();
+    const u32 added = r.varint(), removed = r.varint();
+    for (u32 i = 0; i < added && r.ok; ++i) r.varint(), r.bytes(r.varint());
+    for (u32 i = 0; i < removed && r.ok; ++i) r.varint();
+    return v;
 }
 
 void write_untrusted(base::ByteBuf& out, const ItemStack& s) {

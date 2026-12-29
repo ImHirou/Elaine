@@ -1154,6 +1154,24 @@ void Game::play_block_fall_sound(u32 row, u32 but) {
 }
 
 // Block.fallOn, of the block `state` and what lives: what the block makes of the fall.
+// LivingEntity.checkFallDamage, ahead of Block.fallOn: who comes down harder than it may without harm throws up chips of what it
+// comes down on - from under its middle, or from the side of the block that is nearest to that, where another holds it up.
+void Game::raise_dust(u32 row, world::BlockState on, BlockPos at, double fell) {
+    // calculateFallPower: "fallDistance + 1.0E-6 - getAttributeValue(SAFE_FALL_DISTANCE)"
+    const double power =
+        static_cast<double>(floor_int(fell + 1.0E-6 - ents_.attrs.value(ents_.slot[row], attr::kSafeFallDistance)));
+    if (LIKELY(!(power > 0.0)) || world::is_air(on)) return;
+    double x = ents_.x[row], z = ents_.z[row];
+    const double y = ents_.y[row];
+    if (at.x != floor_int(x) || at.z != floor_int(z)) {
+        const double dx = x - at.x - 0.5, dz = z - at.z - 0.5;
+        const double most = std::max(std::fabs(dx), std::fabs(dz));
+        x = at.x + 0.5 + dx / most * 0.5, z = at.z + 0.5 + dz / most * 0.5;
+    }
+    const double scale = std::min(0.20000000298023224 + power / 15.0, 2.5);
+    send_particles(gen::particle::kBlock, x, y, z, static_cast<i32>(150.0 * scale), 0.0, 0.0, 0.0, 0.15000000596046448, 0, on);
+}
+
 void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distance, bool carefully) {
     const gp::Material& on = gp::kMaterials[gp::kState[state] >> gp::kMaterialShift];
     // ShelfMushroomBlock.bounceOn: what comes down on it and is thrown up again is heard to. (Vanilla tells the
@@ -1400,6 +1418,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         }
         for (const double fell : landings) {
             if (!(fell > 0.0)) continue;
+            raise_dust(row, landed_on, landed_at, fell);
             fall_on(row, landed_on, landed_at, fell, carefully);
             if ((row = ents_.resolve(self)) == kNone) return false;
         }
