@@ -575,6 +575,7 @@ class Game {
         // It died: its client shows the death screen, and nothing it sends acts until it asks to
         // come back (ServerGamePacketListenerImpl.waitingForRespawn).
         bool dead = false;
+        bool put_out = false;  // it was told to go (kick), and leaves with this loop (let_go)
         // CombatTracker: the hits it took of late - what a death message is made of - and whether
         // something alive is hurting it (player_combat_enter / _end).
         struct CombatEntry {
@@ -1144,7 +1145,11 @@ class Game {
     void kick_idle();
     u64 flush();                              // returns the bytes handed to the reactors
     void kick(u32 pi, std::string_view key);  // ...of the client's language file
+    // It is told to go, and what it sends is nobody's from here on; but it is in the world, for whoever counts or names the
+    // players, until this loop comes to its connection (let_go).
     void kick(u32 pi, const text::Text& reason);
+    void tell_to_go(u32 pi, const text::Text& reason);
+    void let_go();
     void remove_player(u32 pi);
     void post(u32 ri, const net::OutMsg& m);
     void init_titles();
@@ -6838,6 +6843,7 @@ class Game {
     base::ByteBuf text_scratch_;                          // one text component, encoded, on its way into a packet
     base::ByteBuf chat_name_, chat_target_, chat_shown_;  // a chat message being encoded...
     chat::Relay chat_relay_;                              // ...and told
+    std::vector<entity::Handle> put_out_;                 // who was told to go in this loop (let_go)
     std::vector<entity::Handle> unheard_from_;            // whose clients say nothing of what they are sent (kick_unheard)
     std::vector<u8> touched_;                             // per reactor: needs a wake after flush
     std::vector<u32> viewers_, border_;

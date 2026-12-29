@@ -12218,6 +12218,11 @@ def spectate_command(srv: Server):
     assert command_told(a, "spectate Alice Bob")[1] == [tr("commands.spectate.success.started", player_name("Alice"))]
     assert camera(told_by(b, CAMERA)) == [("at", (10.5, -60.0, 8.5)), ("camera", ida)]
     assert b.said(mark) == []
+    # He sneaks, and has his own eyes again: that is his tick's (ServerPlayer.tick), and what the tick did to him is told behind it.
+    b.order = []
+    b.send("player_input", bytes([INPUT_SHIFT]))
+    assert camera(told_by(b, CAMERA)) == [("at", (10.5, -60.0, 8.5)), ("camera", b.entity_id)]
+    assert b.order.index("set_camera") < b.order.index("set_entity_data"), b.order
     srv.console("spectate")
     srv.wait_log("A player is required to run this command here")
 
