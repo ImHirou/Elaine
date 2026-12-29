@@ -361,8 +361,8 @@ u32 Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, BeeR
     // (Made in the middle of the hive: where it comes out goes by how large it is, which is known once it is there.)
     const double x = pos.x + 0.5, y = pos.y + 0.5, z = pos.z + 0.5;
     std::string refused;
-    // (LivingEntity's constructor turns it at random - by a number of degrees that is no more than 2π.)
-    const u32 slot = summon(bee.type, x, y, z, made.root(), refused, random_float() * 6.2831855f);
+    // (LivingEntity's constructor turns it at random.)
+    const u32 slot = summon(bee.type, x, y, z, made.root(), refused, random_float() * 360.0f);
     if (slot == kNone) {
         LOG_DEBUG("a bee did not leave its hive at %d, %d, %d: %s", pos.x, pos.y, pos.z, refused.c_str());
         return kNone;

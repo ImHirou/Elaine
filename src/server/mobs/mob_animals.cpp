@@ -707,8 +707,8 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     u32 made = ents_.by_slot(slot);
     const std::string team = Teams::of(*this, row);  // (ConversionParams.single: "mob.getTeam()")
     // "to.copyPosition(from)": where it is, its yaw and its pitch. Where its head looks nobody sets: it is as LivingEntity's
-    // constructor has it, "random.nextFloat() * 6.2831855f" - of degrees, so to the south -, and is shown so.
-    ents_.pitch[made] = ents_.pitch[row], ents_.head_yaw[made] = random_float() * 6.2831855f;
+    // constructor has it, "random.nextFloat() * 360.0f", and is shown so.
+    ents_.pitch[made] = ents_.pitch[row], ents_.head_yaw[made] = random_float() * 360.0f;
     ents_.vx[made] = ents_.vx[row], ents_.vy[made] = ents_.vy[row], ents_.vz[made] = ents_.vz[row];
     if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
         movers_[slot].body.fall_distance = fall;
@@ -799,6 +799,10 @@ void Game::convert_common(u32 old_slot, u32 slot, bool keep_pick_up) {
         // (...and of a young hoglin, which is one by its age: a zoglin that is a baby for good.)
         if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZoglin) && baby) set_baby_zoglin(made, true);
     }
+    // "if (from instanceof Bucketable fromBucketable && to instanceof Bucketable toBucketable) toBucketable.setFromBucket(
+    // fromBucketable.fromBucket())"
+    if (const entity::Cold* from = ents_.cold(ents_.by_slot(old_slot)); UNLIKELY(from && from->from_bucket))
+        set_from_bucket(ents_.by_slot(slot));
     // "to.setSharedFlagOnFire(from.isOnFire())": it is seen to burn until its first tick, which puts out a fire that is none.
     row = ents_.by_slot(old_slot), made = ents_.by_slot(slot);
     if (UNLIKELY(on_fire(row))) ents_.set_shared_flag(made, entity::shared_flag::kOnFire, true);
@@ -937,10 +941,23 @@ Game::Used Game::mob_interact_shared(u32 pi, u32 row, u32 hand) {
         hurt_and_break(pi, hand, 1);
         return Used::kSuccessServer;
     }
-    // ...and what dyes its wool, while it has that (server/mobs/interact.cpp)
-    if ((mob.classes & mobs::kClassSheep) && !(ents_.cold(row) && (ents_.cold(row)->wool & kWoolSheared)) &&
-        item::tag_holds("minecraft:item", "minecraft:sheep_wool_dyes", item))
-        return dye_sheep(pi, row, hand);
+    // ...and a dye (#sheep_wool_dyes), of which one that has its wool takes the colour - heard by everybody but the player, whose
+    // client made the sound itself; the colour it has already is no more than the end of the click
+    if ((mob.classes & mobs::kClassSheep) && gen::tag::has(mobs::kSheepDyes, item) && alive(row)) {
+        const entity::Cold* c = ents_.cold(row);
+        const u8 wool = c ? c->wool : 0;
+        if (!(wool & kWoolSheared)) {
+            const item::Patches::Found dye = item::effective(held, item::component::kDye);
+            if (dye.state != item::Patches::State::kSet || dye.value.empty() || dye.value[0] > kWoolColor ||
+                (wool & kWoolColor) == dye.value[0])
+                return Used::kConsume;
+            const u8 colour = dye.value[0];
+            entity_sound(slot, gen::sound::kItemDyeUse, cb::Sound::kSourcePlayers, 1.0f, 1.0f, pi);
+            set_wool(row, colour);
+            consume(pi, hand);
+            return Used::kSuccess;
+        }
+    }
     if (mob.classes & mobs::kClassMushroomCow) {
         // ---- MushroomCow.mobInteract: a bowl is filled with its stew, shears make a cow of it
         if (item == it::kBowl && !baby) {
@@ -1080,7 +1097,7 @@ bool Game::can_lock_age(u32 type, u32 item) {
 
 // AgeableMob.setAgeLocked(mob, ...) around its class's setAgeLockedData: "setAgeLocked(!isAgeLocked());
 // setAge(getBabyStartAge()); ageLockParticleTimer = 40" - the timer is the caller's -; the flower is used up, one that is kept
-// young is kept (setPersistenceRequired), and it is heard - at the block it stands in, by everybody.
+// young is kept (setPersistenceRequired), and it is heard - at the block it stands in, by everybody, unless it is silent.
 void Game::lock_age(u32 pi, u32 row, u32 hand) {
     entity::Cold& c = ents_.make_cold(row);
     c.bits ^= entity::cold::kAgeLocked;
@@ -1095,6 +1112,7 @@ void Game::lock_age(u32 pi, u32 row, u32 hand) {
     wake(ents_.slot[row]);
     consume(pi, hand);
     if (locked) ents_.make_cold(row).bits |= entity::cold::kPersistent;
+    if (silent(row)) return;
     play_sound(locked ? gen::sound::kItemGoldenDandelionUse : gen::sound::kItemGoldenDandelionUnuse, cb::Sound::kSourcePlayers,
                static_cast<double>(floor_int(ents_.x[row])) + 0.5, static_cast<double>(floor_int(ents_.y[row])) + 0.5,
                static_cast<double>(floor_int(ents_.z[row])) + 0.5, 1.0f, 1.0f);

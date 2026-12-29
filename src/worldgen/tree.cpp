@@ -129,9 +129,16 @@ struct TreeBuilder {
     }
 
     void straight_trunk(i32 height, Pos o) {
-        place_below_trunk({o.x, o.y - 1, o.z});
-        for (i32 y = 0; y < height; ++y) place_log({o.x, o.y + y, o.z});
-        attach({o.x, o.y + height, o.z}, 0, false);
+        const i32 wide = trunk().b ? sample(ft::kInts[trunk().a], random) : 1;  // trunk_width
+        if (UNLIKELY(wide > 1) && (wide > 1024 || !region.pay(i64{wide} * wide * (height + 1) * kLeaf))) return region.stop();
+        const Pos corner{o.x - (wide - 1) / 2, o.y, o.z - (wide - 1) / 2};
+        const auto each = [&](i32 y, auto&& place) {  // BlockPos.betweenClosed
+            for (i32 z = 0; z < wide; ++z)
+                for (i32 x = 0; x < wide; ++x) place(Pos{corner.x + x, corner.y + y, corner.z + z});
+        };
+        each(-1, [&](Pos p) { place_below_trunk(p); });
+        for (i32 y = 0; y < height; ++y) each(y, [&](Pos p) { place_log(p); });
+        attach({corner.x, corner.y + height, corner.z}, 0, wide == 2);  // (FoliageAttachment.doubleTrunk: of two by two alone)
     }
 
     void forking_trunk(i32 height, Pos o) {
@@ -1226,39 +1233,34 @@ struct TreeBuilder {
     // TreeFeature.updateLeaves: how far every leaf is from a log, as far as that is under seven -
     // counted outwards from the logs, a leaf at a time off the nearest set that has any.
     void update_leaves(Shape& shape, const Box& box) {
-        const auto fill_set = [&](const JavaHashSet& set) {
-            set.each([&](i32 x, i32 y, i32 z) {
-                if (box.inside(x, y, z)) shape.fill({x, y, z});
-            });
-        };
-        fill_set(work.decorations);
-        fill_set(work.roots);
-        JavaHashSet* to_check = work.to_check;
-        for (u32 i = 0; i < 7; ++i) to_check[i].clear();
-        work.trunks.each([&](i32 x, i32 y, i32 z) { to_check[0].add(x, y, z); });
-        i32 smallest = 0;
-        for (;;) {
-            while (smallest < 7 && to_check[smallest].empty()) ++smallest;
-            if (smallest >= 7) break;
-            Pos p;
-            to_check[smallest].pop_first(p.x, p.y, p.z);
-            if (!box.inside(p.x, p.y, p.z)) continue;
-            if (smallest != 0) {
-                const u16 state = block(p);
-                region.set_block(p.x, p.y, p.z, prop::with(state, Prop::kDistance, static_cast<u32>(smallest - 1)), 19);
+        const auto fill = [&](const JavaHashSet& set) { set.each([&](i32 x, i32 y, i32 z) { shape.fill({x, y, z}); }); };
+        fill(work.trunks);
+        fill(work.decorations);
+        fill(work.roots);
+        // Outwards from the logs, a step at a time; of the blocks that are as far the last found goes first
+        // (LongArrayList.popLong).
+        std::vector<Pos>&to_check = work.to_check, &next = work.next_to_check;
+        to_check.clear(), next.clear();
+        work.trunks.each([&](i32 x, i32 y, i32 z) { to_check.push_back({x, y, z}); });
+        for (i32 distance = 1;;) {
+            if (to_check.empty()) {
+                if (next.empty()) break;
+                std::swap(to_check, next);
+                ++distance;
             }
-            shape.fill(p);
+            const Pos p = to_check.back();
+            to_check.pop_back();
             for (u32 direction = 0; direction < 6; ++direction) {
                 const Pos n = moved(p, direction);
                 if (!box.inside(n.x, n.y, n.z) || shape.full(n)) continue;
-                const i32 distance = optional_leaf_distance(block(n));
-                if (distance < 0) continue;
-                const i32 next = std::min(distance, smallest + 1);
-                if (next >= 7) continue;
-                to_check[next].add(n.x, n.y, n.z);
-                smallest = std::min(smallest, next);
+                const u16 state = block(n);
+                if (optional_leaf_distance(state) < distance) continue;  // (less than nought: it has none)
+                region.set_block(n.x, n.y, n.z, prop::with(state, Prop::kDistance, static_cast<u32>(distance - 1)), 19);
+                shape.fill(n);
+                if (distance + 1 < 7) next.push_back(n);
             }
         }
+        fill(work.foliage);  // (TreeFeature.place)
     }
 
     // TreeFeature.place

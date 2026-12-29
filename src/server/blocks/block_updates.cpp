@@ -822,8 +822,9 @@ void Game::tick_block(BlockState state, BlockPos pos) {
             break;
         case block_kind::kBubbleColumn: update_bubble_column(pos, state, state_for_client({pos.x, pos.y - 1, pos.z})); break;
         case block_kind::kFrostedIce: tick_frosted_ice(state, pos); break;  // server/blocks/ice.cpp
-        case block_kind::kBrittleIce: break;  // (BrittleIceBlock has no tick: that one was asked for says when it may crack again)
-        case block_kind::kDragonEgg:                                        // DragonEggBlock: a FallingBlock
+        case block_kind::kBrittleIce:
+            break;                    // (BrittleIceBlock has no tick: that one was asked for says when it may crack again)
+        case block_kind::kDragonEgg:  // DragonEggBlock: a FallingBlock
             if ((st::kHooks[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kFallThrough) && pos.y >= world_.min_y())
                 fall(pos, state);
             break;

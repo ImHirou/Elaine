@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/packs/read/pools.hpp"
 
+#include <yyjson.h>
+
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "server/packs/read/feature_rows.hpp"
+#include "server/packs/read/generation.hpp"
 #include "worldgen/template_view.hpp"
 
 #include PROTO_GEN_WORLDGEN_HPP
@@ -67,6 +71,7 @@ Pools::Pools(const Reading& r, WorldRows& rows, Once& out)
 void Pools::done() {
     out_.rows.take(jg::kPools, std::move(pools_));
     out_.rows.take(jg::kElements, std::move(elements_));
+    if (!checks_.empty()) out_.rows.take(jg::kCornerChecks, std::move(checks_));
     out_.rows.take(jg::kChildren, std::move(children_));
     out_.rows.take(jg::kPoolElements, std::move(pool_elements_));
     out_.rows.take(jg::kStructures, std::move(structures_));
@@ -173,12 +178,65 @@ u16 Pools::feature_of(Record& in) { return features_of(r_, out_).placed(in, "fea
 
 bool Pools::same(const jg::Element& a, const jg::Element& b) const {
     if (a.type != b.type || a.rigid != b.rigid || a.liquid != b.liquid || a.children != b.children) return false;
+    if (a.checks != b.checks || a.check_count != b.check_count) return false;
     if (a.type != jg::ElementType::kList)
         return a.a == b.a && rows_.same({a.processors, a.processor_count}, {b.processors, b.processor_count});
     for (u32 i = 0; i < a.children; ++i)
         if (children_[a.a + i] != children_[b.a + i] && !same(elements_[children_[a.a + i]], elements_[children_[b.a + i]]))
             return false;
     return true;
+}
+
+void Pools::constraint(Record& in, jg::Element& out) {
+    static constexpr std::string_view kCorners[] = {"top", "bottom", "all"};
+    // InclusiveRange.codec: one number, two of them, or {min_inclusive, max_inclusive}.
+    const auto range = [](Record& its, std::string_view key, double& from, double& to) {
+        yyjson_val* const json = its.look(key).json;
+        if (!json) return void(its.no("No key " + std::string(key)));
+        if (yyjson_is_num(json)) {
+            from = to = yyjson_get_num(json);
+        } else if (yyjson_is_arr(json) && yyjson_arr_size(json) == 2 && yyjson_is_num(yyjson_arr_get(json, 0)) &&
+                   yyjson_is_num(yyjson_arr_get(json, 1))) {
+            from = yyjson_get_num(yyjson_arr_get(json, 0)), to = yyjson_get_num(yyjson_arr_get(json, 1));
+        } else {
+            its.within(key, [&](Record& ends) { from = ends.real("min_inclusive"), to = ends.real("max_inclusive"); });
+        }
+        if (its.good() && from > to)
+            its.no("min_inclusive must be less than or equal to max_inclusive (" + std::string(key) + ")");
+    };
+    const std::vector<Record::Both> all = in.elements("corner_constraint");
+    if (in.good() && (all.empty() || all.size() > 10)) in.no("A corner_constraint is of one to ten checks");
+    std::vector<jg::CornerCheck> made;
+    for (const Record::Both& one : all) {
+        if (!in.good()) return;
+        std::string why;
+        Record its(r_, one.json, one.tag, why);
+        jg::CornerCheck& check = made.emplace_back();
+        check.function = Generators::of(r_, out_).corner(its, "density_function");
+        double fewest = 0, most = 0;
+        if (its.good()) range(its, "acceptable_density", check.least, check.most);
+        check.padding = static_cast<u8>(its.whole_or("padding", 0, 0, 8));
+        check.corners = static_cast<jg::Corners>(its.one_of_or("corners", kCorners, 2));
+        if (its.good()) range(its, "required_corners", fewest, most);
+        if (its.good() && (std::trunc(fewest) < 1 || std::trunc(most) > 8))
+            its.no("Value outside of range [1:8] (required_corners)");
+        if (its.good() && check.corners != jg::Corners::kAll && std::trunc(most) > 4)
+            its.no("There are no more than four corners at the " + std::string(kCorners[static_cast<u32>(check.corners)]));
+        if (!its.good()) return void(in.no(why + " (corner_constraint)"));
+        check.fewest = static_cast<u8>(fewest), check.most_corners = static_cast<u8>(most);
+    }
+    if (!in.good()) return;
+    // (One that says what another does is that one: then two elements may be the same.)
+    const auto equal = [](const jg::CornerCheck& a, const jg::CornerCheck& b) {
+        return a.least == b.least && a.most == b.most && a.function == b.function && a.corners == b.corners &&
+               a.padding == b.padding && a.fewest == b.fewest && a.most_corners == b.most_corners;
+    };
+    const auto at = std::ranges::search(checks_, made, equal);
+    out.checks = static_cast<u32>(at.begin() - checks_.begin()), out.check_count = static_cast<u8>(made.size());
+    if (!at.empty()) return;
+    if (!r_.files.may().step(checks_.size()) || !r_.files.may().keep(made.size() * sizeof(jg::CornerCheck)))
+        return void(in.no(r_.files.may().why()));
+    checks_.insert(checks_.end(), made.begin(), made.end());
 }
 
 // StructurePoolElement.CODEC. `rigid`: how the list it is in is projected, which holds for what is in it
@@ -229,6 +287,7 @@ u16 Pools::element(Record& in, const bool* rigid, u32 deep) {
         return in.no("Unknown registry key in ResourceKey[minecraft:root / minecraft:worldgen/structure_pool_element]: " + type),
                0;
     }
+    if (kind != "empty_pool_element" && in.good() && in.has("corner_constraint")) constraint(in, row);
     if (!in.good()) return 0;
 
     for (usize i = 0; i < elements_.size(); ++i)

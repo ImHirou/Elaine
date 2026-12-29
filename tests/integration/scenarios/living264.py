@@ -3,6 +3,10 @@
 # vehicle held, fireballs high over the world.
 
 
+def _living_blocks(a: Client, line: str) -> None:
+    assert said_one(a, line)["translate"] in ("commands.fill.success", "commands.setblock.success"), line
+
+
 def _living_number(a: Client, tag: str, path: str) -> float:
     return float(_entity_tag(a, f"@e[tag={tag},limit=1]", path).rstrip("dfsb"))
 
@@ -13,7 +17,7 @@ def test_living264_the_effect_freezing_freezes(srv: Server):
     (LivingEntity.aiStep) -, slower for it though it stands on nothing; frozen through it is hurt by a point and a half every fortieth tick of its
     life. Who is on fire does not freeze (Entity.canFreeze) and what is dead already cannot have it (#immune_to_freezing). It is heard to begin."""
     a = wet_start(srv)
-    x, y, z = SPAWN
+    x, y, z = SPAWN[0], int(SPAWN[1]), SPAWN[2]
     frost, INT = mc.DATA["kTicksFrozen"], mc.SERIALIZER["kInt"]
     cow = _mob(a, "kCow", f"summon cow {x + 3} {y} {z} {{{NO_SPEED},Tags:[cold]}}")
     hung = _mob(a, "kArmorStand", f"summon armor_stand {x - 3} {y + 5} {z} {{NoGravity:1b,Tags:[hung]}}")
@@ -25,7 +29,8 @@ def test_living264_the_effect_freezing_freezes(srv: Server):
     begins = [s for s in a.heard[mark:] if s[0] == mc.SOUND["kEventMobEffectFreezing"]]
     assert len(begins) == 3, a.heard[mark:]
     skeleton = _mob(a, "kSkeleton", f"summon skeleton {x} {y} {z + 5} {{NoAI:1b,Tags:[dead]}}")
-    assert said_one(a, "effect give @e[tag=dead] freezing 1000")["extra"][0]["translate"].startswith("commands.effect.give.failed")
+    refused = said_one(a, "effect give @e[tag=dead] freezing 1000")
+    assert refused.get("extra", [{}])[0].get("translate") == "commands.effect.give.failed.single", refused
 
     step_game(a, 50)
     assert cow.data[frost] == (INT, 50), cow.data.get(frost)
@@ -58,13 +63,13 @@ def test_living264_a_fall_is_what_its_way_was(srv: Server):
     """Entity.updateFallDistanceAndCheckFallDamage: a fall hurts by as far as the ways of its ticks took it down, and by no more than what is left
     of it under a cobweb it came through (#fall_damage_resetting) - and is over on the ground."""
     a = wet_start(srv)
-    x, y, z = SPAWN
+    x, y, z = SPAWN[0], int(SPAWN[1]), SPAWN[2]
     # Two shafts of glass, a block wide: in one hangs a cobweb, six blocks over the ground.
     for at in (x + 4, x + 8):
-        run_command(a, f"fill {int(at) - 1} {y} {int(z) - 1} {int(at) + 1} {y + 32} {int(z) + 1} glass hollow")
-        run_command(a, f"setblock {int(at)} {y + 32} {int(z)} air")
-        run_command(a, f"fill {int(at)} {y} {int(z)} {int(at)} {y} {int(z)} air")
-    run_command(a, f"setblock {int(x) + 4} {y + 6} {int(z)} cobweb")
+        _living_blocks(a, f"fill {int(at) - 1} {y} {int(z) - 1} {int(at) + 1} {y + 32} {int(z) + 1} glass hollow")
+        _living_blocks(a, f"setblock {int(at)} {y + 32} {int(z)} air")
+        _living_blocks(a, f"fill {int(at)} {y} {int(z)} {int(at)} {y} {int(z)} air")
+    _living_blocks(a, f"setblock {int(x) + 4} {y + 6} {int(z)} cobweb")
     for tag, at in (("webbed", x + 4), ("plain", x + 8)):
         run_command(a, f"summon sheep {at} {y + 25} {z} {{{NO_SPEED},Tags:[{tag}],attributes:[{{id:\"minecraft:max_health\",base:100.0d}}],Health:100f}}")
     step_game(a, 200)
@@ -79,7 +84,7 @@ def test_living264_what_a_vehicle_held_falls_by_the_rule(srv: Server):
     """ContainerEntity.chestVehicleRemoved: "if (reason.shouldDestroy() && getGameRules().get(ENTITY_DROPS)) Containers.dropContents(...)", of a
     cart and of a boat that are killed: with the rule off what they held is gone with them."""
     a = wet_start(srv)
-    x, y, z = SPAWN
+    x, y, z = SPAWN[0], int(SPAWN[1]), SPAWN[2]
     for rule, left in (("true", 5), ("false", 0)):
         run_command(a, f"gamerule entity_drops {rule}")
         for kind in ("chest_minecart", "oak_chest_boat"):
@@ -96,7 +101,7 @@ def test_living264_a_fireball_bursts_high_over_the_world(srv: Server):
     """AbstractHurtingProjectile.killIfTooHigh: more than thirty blocks over the highest there is, a ghast's fireball bursts where it is, a
     wither's skull and a wind charge do, and a blaze's is only gone. One that is no higher than that flies on."""
     a = wet_start(srv)
-    x, y, z = SPAWN
+    x, y, z = SPAWN[0], int(SPAWN[1]), SPAWN[2]
     top = 319                                                                  # Level.getMaxY
     run_command(a, f"tp Alice {x} {top + 1} {z}")
     settle(a)
@@ -118,8 +123,8 @@ def test_living264_a_frame_on_a_ceiling_drops_lower(srv: Server):
     """ItemFrame.dropItem: "getDirection() == Direction.DOWN ? -0.25f : 0.0f" - what one that hangs from a ceiling was, and what it held, lie a
     quarter of a block under it; of one on a wall, where it was."""
     a = wet_start(srv)
-    x, y, z = SPAWN
-    run_command(a, f"fill {int(x) + 4} {y + 2} {int(z)} {int(x) + 4} {y + 3} {int(z)} stone")
+    x, y, z = SPAWN[0], int(SPAWN[1]), SPAWN[2]
+    _living_blocks(a, f"fill {int(x) + 4} {y + 2} {int(z)} {int(x) + 4} {y + 3} {int(z)} stone")
     for facing, at in ((0, (int(x) + 4, y + 1, int(z))), (5, (int(x) + 5, y + 2, int(z)))):
         run_command(a, f'summon item_frame {at[0]} {at[1]} {at[2]} {{Facing:{facing}b,Item:{{id:"minecraft:apple",count:1}}}}')
         assert len(of_type(a, "kItemFrame")) == 1
@@ -136,11 +141,11 @@ def test_living264_a_fire_hisses_once_in_a_while(srv: Server):
     """Entity.playEntityOnFireExtinguishedSound: "if (extinguishSoundCooldown > 0) return; extinguishSoundCooldown = 20; if (isSilent()) return":
     one that is lit again and again in a pool is heard to go out once in twenty ticks, and one that is silent never."""
     a = wet_start(srv)
-    x, y, z = SPAWN
+    x, y, z = SPAWN[0], int(SPAWN[1]), SPAWN[2]
     hiss = mc.SOUND["kEntityGenericExtinguishFire"]
-    run_command(a, f"fill {int(x) + 3} {y - 1} {int(z) - 1} {int(x) + 9} {y - 1} {int(z) + 1} water")
+    _living_blocks(a, f"fill {int(x) + 3} {y - 1} {int(z) - 1} {int(x) + 9} {y - 1} {int(z) + 1} water")
     for tag, at, silent in (("loud", x + 4, ""), ("mute", x + 8, ",Silent:1b")):
-        run_command(a, f"summon cow {at} {y - 1} {z} {{{NO_SPEED},Tags:[{tag}]{silent}}}")
+        run_command(a, f"summon cow {at} {y - 1} {z} {{NoAI:1b,Tags:[{tag}]{silent}}}")
     step_game(a, 3)
 
     def heard(tag: str, ticks: int) -> int:

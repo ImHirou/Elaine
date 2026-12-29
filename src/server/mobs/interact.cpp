@@ -124,9 +124,9 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
     const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
     if (held.empty() || !living(row)) return Used::kPass;
     // ("gameEvent(ENTITY_INTERACT, entity.position(), Context.of(this))": the same, of what the stack does.)
-    const auto by_stack = [&](Used used) { return used == Used::kPass ? used : told(used); };
     if (const Used used = equip_on_target(pi, row, hand); used != Used::kPass) return told(used);
-    if (held.item() == gen::item::kNameTag) return by_stack(name_with_tag(pi, row, hand));
+    if (held.item() == gen::item::kNameTag)
+        if (const Used used = name_with_tag(pi, row, hand); used != Used::kPass) return told(used);
     return Used::kPass;
 }
 
@@ -303,23 +303,6 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
     if (const i32 v = value(variant, variants); v >= 0) set_variant(row, static_cast<u32>(v));
     if (sound != co::kCount)
         if (const i32 v = value(sound, sounds); v >= 0) set_sound_variant(row, static_cast<u32>(v));
-}
-
-// Sheep.mobInteract, of an item of #sheep_wool_dyes and a sheep that has its wool: it takes the colour that the stack dyes in -
-// one of it less - and it is heard by everybody but the player, whose client made the sound itself. CONSUME of the colour it
-// has, and of a stack that has lost its own.
-Game::Used Game::dye_sheep(u32 pi, u32 row, u32 hand) {
-    const Inventory& inv = players_[pi].menu.inv;
-    const item::Patches::Found dye =
-        item::effective(hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand], item::component::kDye);
-    if (dye.state != item::Patches::State::kSet || dye.value.empty() || dye.value[0] > 15) return Used::kConsume;
-    const entity::Cold* c = ents_.cold(row);
-    const u8 wool = c ? c->wool : 0;
-    if ((wool & 15) == dye.value[0]) return Used::kConsume;  // "getColor() == dyeColor"
-    entity_sound(ents_.slot[row], gen::sound::kItemDyeUse, cb::Sound::kSourcePlayers, 1.0f, 1.0f, pi);
-    set_wool(row, static_cast<u8>((wool & 16) | dye.value[0]));
-    consume(pi, hand);
-    return Used::kSuccess;
 }
 
 }  // namespace server

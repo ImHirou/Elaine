@@ -12,6 +12,7 @@
 
 #include "phys/mth.hpp"
 
+#include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -84,17 +85,15 @@ float DragonPhases::fly_speed(u8 phase) {
     }
 }
 
-// AbstractDragonSittingPhase.onHurt: an arrow and a wind charge do nothing to one that sits, and are set alight. (One that
-// hovers "sits" too, and is hurt by them: DragonHoverPhase is none of those.)
+// AbstractDragonSittingPhase.onHurt: what flies does nothing to one that sits, and is set alight. (One that hovers "sits" too,
+// and is hurt by it: DragonHoverPhase is none of those.)
 float DragonPhases::on_hurt(Game& g, const Dragon& d, const entity::DamageSource& source, float damage) {
     if (d.phase != kSittingFlaming && d.phase != kSittingScanning && d.phase != kSittingAttacking) return damage;
+    // "if (source.is(DamageTypeTags.CANNOT_HURT_PERCHING_ENDER_DRAGON)) { if (source.getDirectEntity() != null)
+    // source.getDirectEntity().igniteForSeconds(1.0f); return 0.0f; }": an arrow, a trident, a wind charge, and what is thrown
+    if (!source.is(gen::damage::kTagCannotHurtPerchingEnderDragon)) return damage;
     const u32 direct = source.direct == entity::kNoEntity ? kNoRow : g.ents_.by_slot(source.direct);
-    if (direct == kNoRow) return damage;
-    const u32 type = g.ents_.type[direct];  // "getDirectEntity() instanceof AbstractArrow" - a trident is one -, "... WindCharge"
-    if (type != entity_type::kArrow && type != entity_type::kSpectralArrow && type != entity_type::kTrident &&
-        type != entity_type::kWindCharge)
-        return damage;
-    g.ignite(direct, 1.0f);
+    if (direct != kNoRow) g.ignite(direct, 1.0f);
     return 0.0f;
 }
 

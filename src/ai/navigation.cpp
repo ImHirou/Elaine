@@ -59,11 +59,23 @@ ALWAYS_INLINE void entity_pos_at(const PathNode& n, const Self& self, double out
     out[0] = static_cast<double>(n.x) + half, out[1] = static_cast<double>(n.y), out[2] = static_cast<double>(n.z) + half;
 }
 
-void reset_stuck_timeout(Nav& nav) {
+void reset_timeout(Nav& nav) {
     nav.timeout_node[0] = nav.timeout_node[1] = nav.timeout_node[2] = 0;
     nav.timeout_timer = 0;
     nav.timeout_limit = 0;
     nav.stuck = false;
+}
+
+// PathNavigation.resetStuckCheck: from here on it has a hundred ticks to get anywhere. `mob`: getTempMobPos.
+void reset_stuck_check(Nav& nav, const double mob[3]) {
+    nav.last_stuck_check = nav.tick;
+    nav.last_stuck_pos[0] = mob[0], nav.last_stuck_pos[1] = mob[1], nav.last_stuck_pos[2] = mob[2];
+}
+
+// PathNavigation.advancePath: on to the next node - and one that gets on is not stuck.
+void advance_path(Nav& nav, const double mob[3]) {
+    ++nav.path->next;
+    reset_stuck_check(nav, mob);
 }
 
 // GroundPathNavigation.findSurfacePosition: a target in the air is the ground below it (or, with none, the
@@ -135,7 +147,7 @@ Path* create_path(Mind& m, const Self& self, NavEnv& env, std::span<const proto:
         found->debug = debug;
         nav.target = found->target, nav.has_target = true;
         nav.reach = reach;
-        reset_stuck_timeout(nav);
+        reset_timeout(nav);
     } else {
         delete debug;
     }
@@ -198,8 +210,7 @@ void stuck_detection(Mind& m, NavEnv& env, const double mob[3]) {
         } else {
             nav.stuck = false;
         }
-        nav.last_stuck_check = nav.tick;
-        nav.last_stuck_pos[0] = mob[0], nav.last_stuck_pos[1] = mob[1], nav.last_stuck_pos[2] = mob[2];
+        reset_stuck_check(nav, mob);
     }
     if (nav.done()) return;
     const PathNode& node = nav.path->nodes()[nav.path->next];
@@ -213,7 +224,7 @@ void stuck_detection(Mind& m, NavEnv& env, const double mob[3]) {
         nav.timeout_limit = speed > 0.0f ? to_node / static_cast<double>(speed) * 20.0 : 0.0;
     }
     if (nav.timeout_limit > 0.0 && static_cast<double>(nav.timeout_timer) > nav.timeout_limit * 3.0) {
-        reset_stuck_timeout(nav);  // timeoutPath
+        reset_timeout(nav);  // timeoutPath
         nav_stop(nav, env.pool);
     }
     nav.last_timeout_check = env.game_time;
@@ -224,7 +235,7 @@ void follow_the_path(Mind& m, const Self& self, NavEnv& env) {
     Nav& nav = m.nav;
     const double mob[3] = {self.x, temp_mob_y(nav, self, env.blocks), self.z};  // getTempMobPos
     nav.max_distance_to_waypoint = self.width > 0.75f ? self.width / 2.0f : 0.75f - self.width / 2.0f;
-    Path& p = *nav.path;
+    const Path& p = *nav.path;
     const PathNode& node = p.nodes()[p.next];
     const double xd = std::fabs(self.x - (static_cast<double>(node.x) + 0.5));
     const double yd = std::fabs(self.y - static_cast<double>(node.y));
@@ -235,7 +246,7 @@ void follow_the_path(Mind& m, const Self& self, NavEnv& env) {
     // canCutCorner: not by what burns or pricks, and not through a door - Frog.FrogPathNavigation's: nor beside water.
     const bool may_cut = node.type != path::kFireInNeighbor && node.type != path::kDamagingInNeighbor &&
                          node.type != path::kWalkableDoor && !(node.type == path::kWaterBorder && nav.kind == mobs::kNavFrog);
-    if (close || (may_cut && should_target_next_node(nav, self, env, mob))) ++p.next;
+    if (close || (may_cut && should_target_next_node(nav, self, env, mob))) advance_path(nav, mob);
     stuck_detection(m, env, mob);
 }
 
@@ -317,6 +328,7 @@ bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double spee
         nav_stop(nav, env.pool);
         return false;
     }
+    bool changed = false;
     if (path != nav.path) {
         // "if (!newPath.sameAs(this.path)) this.path = newPath": the one it has is kept - and how far along it
         // the mob is - where the new one has the same nodes.
@@ -325,6 +337,7 @@ bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double spee
         } else {
             env.pool.drop(nav.path);
             nav.path = path;
+            changed = true;
         }
     }
     if (nav.done()) return false;
@@ -343,9 +356,10 @@ bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double spee
     }
     if (nav.path->count == 0) return false;
     nav.speed_modifier = speed_modifier;
-    nav.last_stuck_check = nav.tick;
-    nav.last_stuck_pos[0] = self.x, nav.last_stuck_pos[1] = temp_mob_y(nav, self, env.blocks);
-    nav.last_stuck_pos[2] = self.z;
+    if (changed) {  // (one that is told again and again to go where it goes already is stuck all the same)
+        const double mob[3] = {self.x, temp_mob_y(nav, self, env.blocks), self.z};
+        reset_stuck_check(nav, mob);
+    }
     return true;
 }
 
@@ -374,11 +388,11 @@ bool move_to_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, proto
             }
         }
         if (same && asking(m, self, env) == last.who) {
-            // createPath: "targetPos = path.getTarget(); this.reachRange = reachRange; resetStuckTimeout()" - and moveTo keeps
+            // createPath: "targetPos = path.getTarget(); this.reachRange = reachRange; resetTimeout()" - and moveTo keeps
             // the path it has, which is done: false.
             nav.target = last.found, nav.has_target = true;
             nav.reach = reach;
-            reset_stuck_timeout(nav);
+            reset_timeout(nav);
             return false;
         }
     }
@@ -490,7 +504,8 @@ void nav_tick(Mind& m, const Self& self, NavEnv& env, Mind* moves) {
     if (can_update_path(nav, self)) {
         follow_the_path(m, self, env);
     } else if (UNLIKELY(flying(nav))) {
-        // FlyingPathNavigation.tick, of one that sits on somebody: a node whose cell it is in is passed.
+        // FlyingPathNavigation.tick, of one that sits on somebody: a node whose cell it is in is passed ("this.path.advance()":
+        // its stuck check goes on).
         double at[3];
         entity_pos_at(nav.path->nodes()[nav.path->next], self, at);
         if (floor_i(self.x) == floor_i(at[0]) && floor_i(self.y) == floor_i(at[1]) && floor_i(self.z) == floor_i(at[2]))
@@ -499,9 +514,9 @@ void nav_tick(Mind& m, const Self& self, NavEnv& env, Mind* moves) {
         // In the air: a node it is falling past, in its column and below it, is passed.
         double at[3];
         entity_pos_at(nav.path->nodes()[nav.path->next], self, at);
-        const double y = temp_mob_y(nav, self, env.blocks);
-        if (y > at[1] && !self.on_ground && floor_i(self.x) == floor_i(at[0]) && floor_i(self.z) == floor_i(at[2]))
-            ++nav.path->next;
+        const double mob[3] = {self.x, temp_mob_y(nav, self, env.blocks), self.z};
+        if (mob[1] > at[1] && !self.on_ground && floor_i(self.x) == floor_i(at[0]) && floor_i(self.z) == floor_i(at[2]))
+            advance_path(nav, mob);
     }
     if (nav.done()) return;
     double at[3];

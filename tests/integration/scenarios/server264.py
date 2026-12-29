@@ -9,13 +9,14 @@ def a_block_done_too_early_breaks_in_its_time(srv: Server):
     it, by the ticks since it was begun ("gameTicks - delayedTickStart"): of dirt, a fifteenth a tick by hand, it is gone some
     fifteen ticks after the first packet - and not at once, however long the player has been here."""
     a, b, _, _ = hurt_start(srv)
+    a.send("move_player_status_only", b"\x01")      # (on the ground: in the air a block takes five times as long)
     pos = (int(SPAWN[0]) + 1, -61, int(SPAWN[2]) + 1)
     run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} dirt")
-    settle(a, ticks=40)         # (sixty ticks and more of a player's: a fifteenth of each of them is four blocks of dirt)
+    collect(a, 40)              # (sixty ticks and more of a player's: a fifteenth of each of them is four blocks of dirt)
     before = len(a.level_events)
     dig(a, pos, 1)
-    settle(a, ticks=3)
-    dig(a, pos, 2, action=2)    # STOP_DESTROY_BLOCK
+    assert collect(a, 3) == {}
+    dig(a, pos, 2, STOP_DESTROY)
     went = 3
     while pos not in (got := collect(a, 1)):
         went += 1
@@ -30,13 +31,14 @@ def a_block_that_should_be_gone_makes_no_dust(srv: Server):
     """...and one that a client goes on with past its time - it never says that it is done - is cracked to the end and no more
     is heard of it: the level events 2019 and 2020 are of a progress from nought to one."""
     a, b, _, _ = hurt_start(srv)
+    a.send("move_player_status_only", b"\x01")      # (on the ground: in the air a block takes five times as long)
     pos = (int(SPAWN[0]) + 1, -61, int(SPAWN[2]) + 1)
     run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} dirt")
-    settle(a, b)
+    collect(b)
     before = len(b.level_events)
     dig(a, pos, 1)
     assert collect(a, 30) == {}         # (it is the client that breaks it)
-    settle(b)
+    collect(b)
     events = [e for e in b.level_events[before:] if e[0] in MINING_EVENTS]
     assert [e[0] for e in events] == [2020 if spent % 4 == 0 else 2019 for spent in range(1, 15)], events
     assert {e[1] for e in events} == {pos}, events
@@ -69,3 +71,25 @@ def who_looks_on_appears_where_the_world_begins(srv: Server):
     assert appears("Guest2") == (20.5, -40.0, 4.5)
     run_command(a, "defaultgamemode creative")
     assert appears("Guest3") == (20.5, -59.0, 4.5)
+
+
+@test()
+def a_move_is_told_in_the_tick_it_is_made(srv: Server):
+    """ServerLevel.tick, "entityTracking" behind the entities' ticks: what they did is told in that tick, where 26.3 told it with the
+    next. A command is read as a tick begins, and all that the tick before it told is here by its answer: so when that told of a move
+    - every third time, of a pig -, the pig is where it was told to be, to the last step."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, f"summon pig {SPAWN[0]} {SPAWN[1] + 2} {SPAWN[2] + 3} {{{NO_SPEED},NoGravity:1b,Motion:[0.5d,0.0d,0.0d]}}", ticks=1)
+    pig, told = None, []
+    for _ in range(18):
+        was = pig and pig.pos
+        said = run_command(a, "data get entity @e[type=pig,limit=1] Pos", ticks=1)["said"]
+        (pig,) = of_type(a, "kPig").values()
+        if was and pig.pos != was:
+            at = tag_numbers(shown(said[0]["with"][-1]))
+            told.append(max(abs(p - q) for p, q in zip(at, pig.pos)))
+    assert len(told) >= 4 and max(told) < 1 / 2048, told

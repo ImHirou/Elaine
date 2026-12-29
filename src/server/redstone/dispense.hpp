@@ -29,6 +29,6 @@ struct ShotBy {
     std::vector<item::DispenseBehavior> own;  // what `written` lies in
     item::Sound written;                      // a sound the stack has said; none: the row's
 };
-void shot_by(const ItemStack& stack, ShotBy& out);
+void shot_by(const item::ItemStack& stack, ShotBy& out);
 
 }  // namespace server

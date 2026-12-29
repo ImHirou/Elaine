@@ -89,8 +89,8 @@ void Game::call_reinforcement(entity::Handle self, const DamageSource& source) {
             !mob_may_spawn(type, SpawnReason::kReinforcement, px, py, pz, false))
             continue;
 
-        // (LivingEntity's constructor: "setYRot(random.nextFloat() * 6.2831855f)" - degrees, and so hardly a turn.)
-        const u32 slot = summon(type, px, py, pz, random_float() * 6.2831855f);
+        // (LivingEntity's constructor: "setYRot(random.nextFloat() * 360.0f)".)
+        const u32 slot = summon(type, px, py, pz, random_float() * 360.0f);
         u32 made = ents_.by_slot(slot);
         if (made == kNone) return;
         if (ai::Mind* mind = mind_of(slot)) set_target(made, *mind, ents_.resolve(whom));

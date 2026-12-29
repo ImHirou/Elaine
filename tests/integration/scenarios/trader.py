@@ -99,7 +99,7 @@ def trader_sells_what_its_tag_says(srv: Server):
 def trader_deals_with_one_at_a_time(srv: Server):
     """Who trades has the merchant for itself (WanderingTrader.mobInteract: isTrading): another's click opens nothing. A trade is
     over when the trader is hurt (TradeWithPlayerGoal), dies, or is sent elsewhere (AbstractVillager.teleport): the screen shuts -
-    and the next may have it. With nothing to sell nothing opens, and the egg of a villager opens nothing either."""
+    and the next may have it. With nothing to sell nothing opens; and a hand with the egg of a villager is a hand like any other."""
     a = wet_start(srv)
     b = srv.client()
     join(b, "Bob")
@@ -135,8 +135,11 @@ def trader_deals_with_one_at_a_time(srv: Server):
     run_command(a, f"kill {TRADER_ONE}")
     step_game(a, 30)
     trader = _trader(a, goods)
-    _use_on(a, trader, I["kVillagerSpawnEgg"])
-    assert a.window is None
+    _use_on(a, trader, I["kVillagerSpawnEgg"])      # (an egg of another kind is nothing to it: it sells)
+    settle(a)
+    assert a.window is not None
+    close_window(a)
+    settle(a)
     hold(a, 5)
     assert _trader_click(a, trader)
 

@@ -142,13 +142,16 @@ void Game::play_step(u32 row, phys::Body& b) {
             break;
         case steps::kSound: {
             u32 sound = how.sound;
-            if (const mobs::SoundSet* set = how.set ? sound_set(row) : nullptr; set && set->step != mobs::kNoSound)
+            if (const mobs::SoundSet* set = how.set ? sound_set(row) : nullptr) {
+                if (UNLIKELY(set->step == mobs::kNoSound)) break;  // "getSoundSet().stepSound().ifPresent(..)"
                 sound = set->step;
-            else if ((how.when == steps::kYoung && young) || (how.when == steps::kOnSand && base::among(steps::kCamelSand, id)) ||
-                     (how.when == steps::kInLava && phys::is_in_lava(b)))
+            } else if ((how.when == steps::kYoung && young) ||
+                       (how.when == steps::kOnSand && base::among(steps::kCamelSand, id)) ||
+                       (how.when == steps::kInLava && phys::is_in_lava(b))) {
                 sound = how.other;
-            else if (UNLIKELY(how.when == steps::kGreen))
+            } else if (UNLIKELY(how.when == steps::kGreen)) {
                 sound = steps::kCopperGolem[ents_.shown(row, gen::entity_data::copper_golem::kWeatherState) & 3];
+            }
             play(sound, how.volume, 1.0f);
             break;
         }
