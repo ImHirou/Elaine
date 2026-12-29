@@ -944,7 +944,8 @@ TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
     EXPECT_EQ(read(r, "locate structure #"), "Can't find tag 'minecraft:' of type 'minecraft:worldgen/structure' @18");
     EXPECT_EQ(read(r, "locate structure a:b:c"), "Invalid ID @17");
     EXPECT_EQ(read(r, "locate structure #a:b:c"), "Invalid ID @18");  // behind the '#'
-    EXPECT_EQ(read(r, "locate structure Village"), "Expected whitespace to end one argument, but found trailing data @17");
+    // (No letter of it is one of an identifier's: it is nothing that is looked up, and not what stands behind it that is wrong.)
+    EXPECT_EQ(read(r, "locate structure Village"), "Can't find element 'minecraft:' of type 'minecraft:worldgen/structure' @17");
     EXPECT_EQ(read(r, "locate structure"), "Unknown or incomplete command. See below for error @16");
     EXPECT_EQ(read(r, "locate biome #minecraft:is_ocean"), "ok");
 }
