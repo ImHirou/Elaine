@@ -501,6 +501,9 @@ std::shared_ptr<const EnchantmentDoes> read_location_effects(const Reading& r, R
     auto made = std::make_shared<EnchantmentDoes>();
     made->of_the_jar = own, made->has = does_bit(combat::kDoesLocationChanged);
     if (!r.files.may().keep(sizeof *made)) its.no("there is more of it than is kept");
+    // (Asked for whole ahead of its parts, as those of an enchantment are: a client is told of it as it stands. What goes by a
+    // level is read out of its record and not by its name, and was not told: no client takes a `replace_disk` without a radius.)
+    (void)its.tag(kField);
     EffectReader(r, out, functions, why).effects(its, kField, combat::kDoesLocationChanged, *made);
     return its.good() && !made->effects.front().second.empty() ? made : nullptr;
 }
