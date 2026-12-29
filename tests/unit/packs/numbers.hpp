@@ -26,7 +26,7 @@ using Strings = std::vector<std::string>;
 
 // UpscaleFunction along straight lines, of cells as deep as they are wide.
 inline std::string in_cells(const std::string& input, i32 xz = 4, i32 y = 8) {
-    const auto line = [](i32 size) { return R"({"mode":"linear","cell_size":)" + std::to_string(size) + "}"; };
+    const auto line = [](i32 size) { return R"({"mode":"interpolate_linear","cell_size":)" + std::to_string(size) + "}"; };
     return R"({"type":"upscale","x":)" + line(xz) + R"(,"y":)" + line(y) + R"(,"z":)" + line(xz) + R"(,"input":)" + input + "}";
 }
 

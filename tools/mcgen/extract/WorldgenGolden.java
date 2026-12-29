@@ -564,6 +564,28 @@ final class WorldgenGolden {
         if (failed[0] != null) throw failed[0];
     }
 
+    /** A climate that two biomes are equally near to, and nobody nearer: null if none of some hundred is one. */
+    static float[] asNear(Climate.ParameterList<Holder<Biome>> list, Random script) {
+        for (int tries = 0; tries < 400; ++tries) {
+            float[] c = new float[6];
+            for (int i = 0; i < 6; ++i) c[i] = script.nextFloat() * 2.8f - 1.4f;
+            c[4] = script.nextFloat() * 1.4f - 0.2f;
+            Climate.TargetPoint target = Climate.target(c[0], c[1], c[2], c[3], c[4], c[5]);
+            long least = Long.MAX_VALUE;
+            Holder<Biome> nearest = null;
+            boolean two = false;
+            for (var pair : list.values()) {
+                long far = pair.getFirst().fitness(target);
+                if (far > least) continue;
+                two = far == least && (two || pair.getSecond() != nearest);
+                if (far < least) nearest = pair.getSecond();
+                least = far;
+            }
+            if (two) return c;
+        }
+        return null;
+    }
+
     static int climate(Path file, WorldgenRef.World world) throws Exception {
         Out o = new Out();
         o.magic("WGCLIM01");
@@ -572,7 +594,7 @@ final class WorldgenGolden {
         Holder<MultiNoiseBiomeSourceParameterList> preset =
             world.registries().lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD);
         Climate.ParameterList<Holder<Biome>> list = preset.value().parameters();
-        // The values the faces of the boxes lie at: a climate exactly on one is in two boxes.
+        // The values the faces of the boxes lie at: a climate exactly on one is in the box that begins there.
         java.util.TreeSet<Long> faces = new java.util.TreeSet<>();
         for (var pair : list.values())
             for (Climate.Parameter p : new Climate.Parameter[] {pair.getFirst().temperature(), pair.getFirst().humidity(), pair.getFirst().continentalness(),
@@ -589,8 +611,10 @@ final class WorldgenGolden {
         for (String name : names) o.str(name);
 
         // Searches one after the other, each sequence on a thread that has searched nothing: a
-        // climate that wanders, and lands on a face now and then.
+        // climate that wanders, and lands on a face now and then - and on one that two biomes are as near to, time and
+        // again from beside it: there the one the search before found stays.
         final int sequences = 24, steps = 96;
+        final int[] between = new int[1];
         o.i32(sequences);
         for (int s = 0; s < sequences; ++s) {
             o.i32(steps);
@@ -598,10 +622,22 @@ final class WorldgenGolden {
                 float[] c = new float[6];
                 for (int i = 0; i < 6; ++i) c[i] = script.nextFloat() * 2.4f - 1.2f;
                 c[4] = script.nextFloat() * 1.2f - 0.1f;  // depth: from above the ground to far below it
+                float[] tied = null;
+                int again = 0;
                 for (int step = 0; step < steps; ++step) {
-                    for (int i = 0; i < 6; ++i) {
-                        c[i] += (script.nextFloat() - 0.5f) * (script.nextInt(8) == 0 ? 0.3f : 0.01f);
-                        if (script.nextInt(5) == 0) c[i] = (float) face[script.nextInt(face.length)] / 10000.0f;
+                    if (again == 0 && script.nextInt(10) == 0 && (tied = asNear(list, script)) != null) {
+                        again = 8;
+                        ++between[0];
+                    }
+                    if (again > 0) {
+                        c = tied.clone();
+                        if (again-- % 2 == 0)
+                            for (int i = 0; i < 6; ++i) c[i] += (script.nextFloat() - 0.5f) * 0.02f;
+                    } else {
+                        for (int i = 0; i < 6; ++i) {
+                            c[i] += (script.nextFloat() - 0.5f) * (script.nextInt(8) == 0 ? 0.3f : 0.01f);
+                            if (script.nextInt(5) == 0) c[i] = (float) face[script.nextInt(face.length)] / 10000.0f;
+                        }
                     }
                     for (float v : c) o.f32(v);
                     o.u8(names.indexOf(list.findValue(Climate.target(c[0], c[1], c[2], c[3], c[4], c[5])).getRegisteredName()));
@@ -634,7 +670,7 @@ final class WorldgenGolden {
                             }
             });
         }
-        System.err.println("worldgen: golden climate: " + seen.size() + " biomes in " + chunks + " chunks");
+        System.err.println("worldgen: golden climate: " + seen.size() + " biomes in " + chunks + " chunks, " + between[0] + " climates between two");
         return o.save(file);
     }
 
@@ -729,7 +765,7 @@ final class WorldgenGolden {
             for (int x = 0; x < 16; ++x)
                 for (int z = 0; z < 16; ++z) {
                     NoiseColumn column = noise.prepareColumn(x, z);
-                    for (int i = 0; i <= column.topIndexY(); ++i) {
+                    for (int i = column.topIndexY(); i >= 0; --i) {  // (from the top down, as ChunkTerrainBuilder goes: so the marks lie)
                         BlockState block = column.getBlockForIndex(i);
                         if (block == NoiseColumn.AIR) continue;
                         net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(chunk.getPos().getBlockX(x), column.blockY(i), chunk.getPos().getBlockZ(z));
