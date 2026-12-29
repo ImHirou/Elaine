@@ -35,8 +35,13 @@ bool Game::Run::functions(const KeptLines::Line& line, u32 stage, const cmd::Sou
     const packs::Library& library = *called_of_;
     called_.clear();
     arguments_ = {};
-    if (name.flag) {  // (ServerFunctionLibrary.getTag: of a tag there is not, no functions)
-        if (const packs::FunctionTag* const tag = library.function_tag(name.text)) called_ = tag->functions;
+    if (name.flag) {
+        const packs::FunctionTag* const tag = library.function_tag(name.text);
+        if (!tag) {
+            if (!forked || UNLIKELY(traced())) wrong(source, tr("arguments.function.tag.unknown").arg(name.text), forked);
+            return false;
+        }
+        called_ = tag->functions;
     } else {
         const packs::Function* const function = library.function(name.text);
         if (!function) {
