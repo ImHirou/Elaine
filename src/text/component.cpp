@@ -10,6 +10,7 @@
 
 #include "nbt/ops.hpp"
 #include "nbt/snbt.hpp"
+#include "proto/entity_codec.hpp"
 #include "proto/identifier.hpp"
 #include "text/text.hpp"
 #include "world/block.hpp"
@@ -235,6 +236,15 @@ bool plain_url(std::string_view s) {
         part("/?");
     }
     return i == s.size();
+}
+
+// Util.parseAndValidateUntrustedUri: what begins otherwise is "Missing protocol" or "Unsupported protocol", if it is one at all.
+bool http(std::string_view s) {
+    const auto begins = [s](std::string_view scheme) {
+        return s.size() >= scheme.size() && std::equal(scheme.begin(), scheme.end(), s.begin(),
+                                                       [](char a, char b) { return a == (b >= 'A' && b <= 'Z' ? b + 32 : b); });
+    };
+    return begins("http:") || begins("https:");
 }
 
 ItemComponents item_components = nullptr;
@@ -681,14 +691,30 @@ class Transcoder {
         return Result::kOk;
     }
 
+    // ExtraCodecs.ARGB_COLOR_CODEC: an int, or four floats of 0..1 - red, green, blue, and how opaque (ARGB.colorFromFloat).
+    Result shadow(Tag t, Style& s) const {
+        if (t.numeric()) return s.shadow = t.as_int(), Result::kOk;
+        if (!t.collection()) return Result::kInvalid;
+        float part[4];
+        u32 n = 0;
+        for (const Tag e : t.elements()) {
+            if (!e.numeric()) {
+                if (partial_) continue;
+                return Result::kInvalid;
+            }
+            if (n < 4) part[n] = e.as_float();
+            ++n;
+        }
+        if (n < 4 || (n > 4 && !partial_)) return Result::kInvalid;  // (Util.fixedSize: of too many the first)
+        const auto channel = [](float v) { return static_cast<u32>(proto::floor_int(static_cast<double>(v * 255.0f))) & 0xFF; };
+        s.shadow = static_cast<i32>(channel(part[3]) << 24 | channel(part[0]) << 16 | channel(part[1]) << 8 | channel(part[2]));
+        return Result::kOk;
+    }
+
     Result style_field(u32 key, Tag t, u32 depth, Style& s) {
         switch (key) {
             case kColor: return t.type == nbt::kString ? color(t.str(), s) : Result::kInvalid;
-            case kShadowColor:  // ExtraCodecs.ARGB_COLOR_CODEC: an int, or four floats
-                if (t.collection()) return Result::kUnsupported;
-                if (!t.numeric()) return Result::kInvalid;
-                s.shadow = t.as_int();
-                return Result::kOk;
+            case kShadowColor: return shadow(t, s);
             case kClickEvent: return click(t, s);
             case kHoverEvent: return hover(t, depth, s);
             case kInsertion: s.insertion = t; return t.type == nbt::kString ? Result::kOk : Result::kInvalid;
@@ -752,7 +778,8 @@ class Transcoder {
         };
         if (a == "open_url") {
             if (!string("url", kOpenUrl)) return Result::kInvalid;
-            return plain_url(s.click_value.str()) ? Result::kOk : Result::kUnsupported;
+            if (plain_url(s.click_value.str())) return Result::kOk;
+            return http(s.click_value.str()) ? Result::kUnsupported : Result::kInvalid;
         }
         if (a == "run_command" || a == "suggest_command") {
             return string("command", a[0] == 'r' ? kRunCommand : kSuggestCommand) && chat_string(s.click_value.str())
@@ -823,6 +850,14 @@ class Transcoder {
             const Tag uuid = t.get("uuid");
             if (uuid.type == nbt::kString) {
                 const std::string_view text = uuid.str();
+                // (UUID.fromString throws: more than 36 characters, not four "-", a letter that is no digit.)
+                const auto may_be = [](char c) {
+                    return static_cast<u8>(c) >= 0x80 || (c >= '0' && c <= '9') || ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') ||
+                           c == '-' || c == '+';
+                };
+                if (text.size() > 36 || std::count(text.begin(), text.end(), '-') != 4 ||
+                    !std::all_of(text.begin(), text.end(), may_be))
+                    return Result::kInvalid;
                 if (text.size() != 36) return Result::kUnsupported;
                 u32 part = 0, digits = 0;
                 for (u32 i = 0; i < 36; ++i) {

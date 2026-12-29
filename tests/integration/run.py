@@ -2422,7 +2422,7 @@ def expect_kick(c: Client, why: str) -> None:
 
 
 # A text with a part this server does not read (text/component.hpp says which there are): what a client sends of it is refused.
-NOT_READ = {"text": "x", "shadow_color": [mc.Float(0.5), mc.Float(0.5), mc.Float(0.5), mc.Float(1.0)]}
+NOT_READ = {"text": "x", "click_event": {"action": "open_url", "url": "https://[::1]/"}}
 
 
 @test()
@@ -21020,7 +21020,7 @@ def entity_tags():
         before = len(a.entities)
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
-        got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{text:"x",shadow_color:[0.5f,0.5f,0.5f,1.0f]}}')
+        got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{text:"x",click_event:{action:"open_url",url:"https://[::1]/"}}}')
         assert got["said"] == [failure("Names with parts of a text this server does not read are not supported by this server yet")], got
         settle(a)
         assert len(a.entities) == before
