@@ -115,10 +115,10 @@ def record(p) -> dict:
     love = until(lambda: any(runs(eid, "AnimalMakeLove") for eid, _ in pair), 150)
     out.append(("two that are said to be in love", {"make love": love, "how many": len(p.new_of("kCamelHusk", known)), "camels": len(p.new_of("kCamel", known))}))
     begin()
-    known = len(a.added)
     eid, tag = camel(STILL)
+    known = len(a.added)        # (not of those summon_even has thrown out of the world for their number)
     p.use_on(eid, "kCamelHuskSpawnEgg")
-    out.append(("its own egg on it", {"how many": len(p.new_of("kCamelHusk", known)), "is sat on": any(on == eid and who for on, who in a.sat)}))
+    out.append(("its own egg on it", {"how many more": len(p.new_of("kCamelHusk", known)), "is sat on": any(on == eid and who for on, who in a.sat)}))
     lock.console(f"ride {p.name_b} dismount")
     lock.sync()
 
