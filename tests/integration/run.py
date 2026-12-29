@@ -29491,7 +29491,8 @@ def what_waits_for_a_gateways_exit_has_no_tick(srv: Server):
     assert (x, z) == (600.5, 600.5) and -60.0 < y < -59.0 and brought[0]["relative"] == 8 + 16, brought
 
 
-@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false")
+# (One thread that generates: with as many as a quick machine has the exit is made before anybody could be sent elsewhere.)
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false", worker_threads=2)
 def who_waits_for_a_gateway_and_is_sent_elsewhere_stays_there(srv: Server):
     """In vanilla a gateway has put whoever it takes at its exit within the same tick, and what moves them later moves them from
     there. Here the exit may have to be made first (Game::arrive_here) - in a world of terrain that is a hundred and twenty-one
