@@ -229,7 +229,7 @@ TEST_F(PackCubes, WhatItDoesWhereItGoes) {
                   archetype("\"stick\"",
                             effects("[{\"effect\":{\"type\":\"ignite\",\"duration\":1},\"requirements\":{\"type\":"
                                     "\"int_value_check\",\"value\":{\"type\":\"score\",\"target\":\"attacker\",\"score\":\"a\"},"
-                                    "\"range\":1}}]")),
+                                    "\"test\":1}}]")),
               "x/sulfur_cube_archetype/w1.json=" + archetype("\"stick\"", effects("[{}]")),
               "x/sulfur_cube_archetype/w2.json=" + archetype("\"stick\"", effects("{}"))});
     read({"a"});
