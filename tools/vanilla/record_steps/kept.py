@@ -26,6 +26,9 @@ ROWS = (
     'written_book_content={title:{raw:"t",filtered:5},author:"a"}', 'written_book_content={title:5,author:"a"}', 'written_book_content={title:"t"}',
     'sign_text_front={messages:["a","b","c","d","e"],color:"nope",has_glowing_text:"x"}', 'sign_text_front={messages:["a","b","c",5]}',
     'sign_text_front={messages:["a","b","c","d"],filtered_messages:["e","f","g",5]}', 'sign_text_front={messages:["a","b",5,"c","d"]}',
+    'custom_name={text:"a",color:"nocolour",shadow_color:[1.0f,0.5f,0.0f,0.5f]}', 'custom_name={text:"a",shadow_color:[1.0f,0.5f],bold:1b}',
+    'lore=[5,"x",{text:"a",shadow_color:[1.0f,1.0f,1.0f,1.0f,1.0f]}]', 'custom_name={text:"a",click_event:{action:"open_url",url:"ftp://a"},bold:1b}',
+    'custom_name={text:"a",hover_event:{action:"show_entity",id:"pig",uuid:"no uuid"},bold:1b}',
     # ---- effects
     'potion_contents={custom_effects:[{id:speed,duration:200},{id:nope},{id:haste,amplifier:1,hidden_effect:5},5,{id:luck,duration:"x",ambient:"x",show_icon:0b}]}',
     'potion_contents={potion:nope,custom_color:"x",custom_effects:5,custom_name:5}', 'potion_contents={potion:swiftness,custom_effects:[5]}', 'potion_contents=nope',
@@ -97,7 +100,9 @@ def record(p) -> dict:
             name, value = row.split("=", 1)
             p.console(f'summon item {p.w(3, 0, 3)} {{NoGravity:1b,PickupDelay:32767s,Tags:["kept"],Item:{{id:"minecraft:stone",count:1,'
                       f'components:{{"minecraft:{name}":{value},"minecraft:repair_cost":7}}}}}}')
-            out["kept_stacks"].append((row, {"has": flat(p.said(p.a, "data get entity @e[tag=kept,limit=1] Item.components"))}))
+            # (One at a time: two components whose names share a place in a tag's map stand in it in the order of vanilla's memory.)
+            out["kept_stacks"].append((row, {what: flat(p.said(p.a, f'data get entity @e[tag=kept,limit=1] Item.components."minecraft:{of}"'))
+                                             for what, of in (("has", name), ("beside", "repair_cost"))}))
             p.console("kill @e[tag=kept]")
             p.run(1)
         many = ",".join(f'"t{i}"' for i in range(1025))

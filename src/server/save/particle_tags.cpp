@@ -79,7 +79,7 @@ void finish(Wire& wire, base::ByteBuf& tag, Particle& out) {
 
 }  // namespace
 
-item::Verdict read_particle_options(u32 type, nbt::Tag tag, Particle& out, std::string& why) {
+item::Verdict read_particle_options(u32 type, nbt::Tag tag, Particle& out, std::string& why, bool partial) {
     out = {};
     const auto no = [&](std::string_view name) {  // a field that is not there, or is not what it is to be
         why = "'" + std::string(name) + "' is not there, or not what it has to be";
@@ -168,7 +168,7 @@ item::Verdict read_particle_options(u32 type, nbt::Tag tag, Particle& out, std::
         case fx::kOptionItem: {  // ItemStackTemplate.CODEC, whose wire form is its STREAM_CODEC's
             const nbt::Tag stack = of("item");
             base::ByteBuf value;
-            const item::Verdict v = stack ? item::template_from_nbt(stack, value) : item::Verdict::kMalformed;
+            const item::Verdict v = stack ? item::template_from_nbt(stack, value, partial) : item::Verdict::kMalformed;
             if (v == item::Verdict::kUnsupported) why = "'item' has components this server does not read";
             if (v != item::Verdict::kOk) return v == item::Verdict::kUnsupported ? v : no("item");
             wire.buf.append(value.data, value.len);
@@ -252,7 +252,7 @@ bool read_particle(nbt::Tag tag, Particle& out) {
     if (id.find(':') == std::string::npos) id.insert(0, "minecraft:");
     const u32 type = find_particle(id);
     std::string why;
-    return type == kNoParticle || read_particle_options(type, tag, out, why) != item::Verdict::kUnsupported;
+    return type == kNoParticle || read_particle_options(type, tag, out, why, true) != item::Verdict::kUnsupported;
 }
 
 u32 find_particle(std::string_view id) {

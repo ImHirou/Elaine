@@ -21,12 +21,13 @@ struct Particle {
     bool none() const { return wire.empty(); }
 };
 
-// `tag` read by the codec into `out`: none, where it answers with an error. False: a particle of a stack with components that
-// this server does not read, or of more water than it lets a client make (kMostWater).
+// `tag`, which the world has kept, read by the codec into `out`: none, where it answers with an error and has no part of one -
+// the stack of an `item` is read in part (item/codec.hpp: `partial`). False: a particle of a stack with components that this
+// server does not read, or of more water than it lets a client make (kMostWater).
 bool read_particle(nbt::Tag tag, Particle& out);
 // The options of a particle of the type `type` (ParticleType.codec): the entries of `options` beside the type, or none of them
 // where it is no compound. kOk: `out` is that particle; else it is none, and `why` says what is wrong in words of our own.
-item::Verdict read_particle_options(u32 type, nbt::Tag options, Particle& out, std::string& why);
+item::Verdict read_particle_options(u32 type, nbt::Tag options, Particle& out, std::string& why, bool partial = false);
 // The types there are (minecraft:particle_type), by their ids; the id of one by its name in full, or kNoParticle.
 std::span<const std::string_view> particle_names();
 inline constexpr u32 kNoParticle = ~0u;

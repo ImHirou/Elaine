@@ -218,9 +218,7 @@ enum class Known : u8 {
 // One value of component `type` as a client sent it (the bytes its StreamCodec reads), read
 // and appended as vanilla would write the value it decoded - the decoders of components.cpp, the
 // one place that knows what a value may be. kUnsupported: a component, or a value, that is not read.
-// `old`: it stands in a file that an older version wrote (read_kept).
-Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known = Known::kNothing,
-                    const world::older::Numbers* old = nullptr);
+Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known = Known::kNothing);
 // ...and one that has been read before (Known::kAll), where it lies in another's bytes: `in` is behind it then. It has no
 // length: a value in a value is as long as reading it takes.
 Verdict skip_value(u32 type, proto::Reader& in);
@@ -228,6 +226,9 @@ Verdict skip_value(u32 type, proto::Reader& in);
 // ...and one of a store's as a file of ours has it: with the numbers that the world has given to what packs brought
 // (proto/registries.hpp: to_file).
 void value_to_file(u32 type, std::span<const u8> value, base::ByteBuf& out);
+// ...and back, as read_kept reads each of a stack's: what is gone, or wrong, takes nothing else with it (codec.hpp:
+// value_from_nbt, `partial`). kMalformed: nothing is left of it. `old`: an older version wrote the file.
+Verdict value_from_file(u32 type, std::span<const u8> value, base::ByteBuf& out, const world::older::Numbers* old);
 
 // A stack in a stack in a stack: a shulker box in a bundle is two. Vanilla recurses for as long as the packet
 // lasts; a patch that lies in more than this many others is not read. (Bundles alone make it sixteen, each of which weighs

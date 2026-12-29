@@ -559,10 +559,12 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
     try:
         ours.wait_ready(30)
         vanilla.wait_ready(600)         # (a minute on an idle machine; more than three among builds and other servers)
-        # A recording that broke off left its operator behind: vanilla keeps ops.json for good.
+        # A recording that broke off left its operator behind, and so did whatever else played on this server: vanilla keeps ops.json for good.
+        # All of them go, whoever they were, for with one operator the world's spawn is protected from everybody who is none (server.properties
+        # has spawn-protection=16; DedicatedServer.isUnderSpawnProtection: "getPlayerList().getOps().isEmpty()") - and that is where block_probe builds.
         ops = SERVER_DIR / "ops.json"
         for entry in json.loads(ops.read_text()) if ops.exists() else []:
-            if PROBE_NAME.fullmatch(entry.get("name", "")):
+            if re.fullmatch(r"\w{1,16}", entry.get("name", "")):
                 vanilla.type(f"deop {entry['name']}")
         # ...or, of record_steps/access.py, its whitelist on (server.properties says so then) and somebody banned.
         vanilla.type("whitelist off")

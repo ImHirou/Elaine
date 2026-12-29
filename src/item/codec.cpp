@@ -3129,8 +3129,8 @@ void stack_to_nbt(const ItemStack& stack, nbt::Writer& w) {
     w.end_compound();
 }
 
-Verdict template_from_nbt(Tag tag, base::ByteBuf& out) {
-    Out to{out};
+Verdict template_from_nbt(Tag tag, base::ByteBuf& out, bool partial) {
+    Out to{out, partial};
     return template_from(tag, to);
 }
 void template_to_nbt(std::span<const u8> value, nbt::Writer& w, std::string_view name) {

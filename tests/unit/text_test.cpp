@@ -331,7 +331,11 @@ TEST(TextComponent, FlagsAndShadowColour) {
     EXPECT_EQ(shadow(f("shadow_color", 2.9f)), shade(2));
     EXPECT_EQ(shadow(d("shadow_color", -1e300)), shade(0x80000000));
     EXPECT_EQ(shadow(s("shadow_color", "#FFFFFF")), kInvalid);
-    EXPECT_EQ(shadow(l("shadow_color", 5, {be32(0), be32(0), be32(0), be32(0)})), kUnsupported);  // four floats: not read
+    // Four floats: red, green, blue, and how opaque (ARGB.colorFromFloat(w, x, y, z)).
+    const Bytes nought = be32(0), half = be32(0x3F00'0000), one = be32(0x3F80'0000);
+    EXPECT_EQ(shadow(l("shadow_color", 5, {nought, half, one, half})), shade(0x7F007FFF));
+    EXPECT_EQ(shadow(l("shadow_color", 5, {half, half, half})), kInvalid);
+    EXPECT_EQ(shadow(l("shadow_color", 5, {half, half, half, half, half})), kInvalid);
 }
 
 TEST(TextComponent, InsertionAndFont) {
@@ -386,7 +390,9 @@ TEST(TextComponent, ClickEvents) {
     EXPECT_EQ(click({s("action", "open_url"), s("url", "https://[::1]/")}), kUnsupported);
     EXPECT_EQ(click({s("action", "open_url"), s("url", "https://example.com/%zz")}), kUnsupported);
     EXPECT_EQ(click({s("action", "open_url"), s("url", "https://example.com/#a#b")}), kUnsupported);
-    EXPECT_EQ(click({s("action", "open_url"), s("url", "ftp://example.com")}), kUnsupported);
+    EXPECT_EQ(click({s("action", "open_url"), s("url", "ftp://example.com")}), kInvalid);  // "Unsupported protocol"
+    EXPECT_EQ(click({s("action", "open_url"), s("url", "example.com")}), kInvalid);        // "Missing protocol"
+    EXPECT_EQ(click({s("action", "open_url"), s("url", "HTTP:x")}), kUnsupported);
     EXPECT_EQ(click({s("action", "open_url"), s("url", "https://")}), kUnsupported);
 }
 
@@ -486,6 +492,9 @@ TEST(TextComponent, HoverEvents) {
     EXPECT_EQ(hover({s("action", "show_entity"), s("id", "minecraft:pig"), uuid, i("name", 5)}), kInvalid);
     EXPECT_EQ(hover({s("action", "show_entity"), s("id", "minecraft:nonsense"), uuid}), kInvalid);
     EXPECT_EQ(hover({s("action", "show_entity"), s("id", "minecraft:pig"), s("uuid", "1-2-3-4-5")}), kUnsupported);
+    for (const char* none :
+         {"1-2-3-4", "1-2-3-4-5-6", "1-2-3-4-z", "01234567-89AB-cdef-fedc-ba98765432100"})  // UUID.fromString throws
+        EXPECT_EQ(hover({s("action", "show_entity"), s("id", "minecraft:pig"), s("uuid", none)}), kInvalid) << none;
 }
 
 // ScoreContents: whose score, of which objective. It is kept as it is written; resolved, something else stands in its place, with
@@ -639,8 +648,8 @@ TEST(TextComponent, WhatIsNoComponentAndWhatIsNotRead) {
     EXPECT_EQ(transcode(root(11, be32(1) + be32(5))), kInvalid);  // a list of a number
     EXPECT_EQ(transcode(record({s("text", "a"), l("extra", 3, {be32(1)})})), kInvalid);
     // What this server does not read: unsupported - and of contents that fit, the first are read.
-    // (A shadow's colour in four parts.)
-    const Bytes half = be32(0x3F00'0000), unread = record({s("text", "a"), l("shadow_color", 5, {half, half, half, half})});
+    // (An address that is for Java's parser to say.)
+    const Bytes unread = record({s("text", "a"), c("click_event", {s("action", "open_url"), s("url", "https://[::1]/")})});
     EXPECT_EQ(transcode(unread), kUnsupported);
     EXPECT_EQ(transcode(record({s("selector", "@a"), s("text", "a")})), ok(plain("a")));
     EXPECT_EQ(transcode(record({s("selector", "@a"), s("keybind", "k")})), ok(record({s("keybind", "k")})));

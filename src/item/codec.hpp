@@ -94,7 +94,7 @@ Verdict stack_from_nbt(nbt::Tag tag, ItemStack& out, bool partial = false);
 void stack_to_nbt(const ItemStack& stack, nbt::Writer& w);
 // ItemStackTemplate.CODEC: {id, count, components}, or the name of the item alone - appended as ItemStackTemplate.STREAM_CODEC
 // has it (the item, how many, its patch); and such a one, as the entry `name` of the compound that is open.
-Verdict template_from_nbt(nbt::Tag tag, base::ByteBuf& out);
+Verdict template_from_nbt(nbt::Tag tag, base::ByteBuf& out, bool partial = false);
 void template_to_nbt(std::span<const u8> value, nbt::Writer& w, std::string_view name);
 // A patch's entries ("minecraft:damage": 3, "!minecraft:lore": {}) into the compound that is open.
 void patch_to_nbt(PatchId patch, nbt::Writer& w);
@@ -143,6 +143,6 @@ std::string computed_name_key(const ItemStack& stack, std::string* arg = nullptr
 std::string book_title(const ItemStack& stack);
 
 // text::ItemComponents: the components of a stack in a hover event, read and written again.
-text::Result hover_components(nbt::Tag components, base::ByteBuf& out);
+text::Result hover_components(nbt::Tag components, base::ByteBuf& out, bool partial);
 
 }  // namespace item

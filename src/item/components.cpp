@@ -1147,7 +1147,6 @@ Verdict t_typed_data(Reader& in, Out& out, Kind kind, u32 types, u32 fallback) {
                : as_now(nbt::upgrade::What::kBlockEntity, world::block_entity_type_name(id), in, out, compound);
 }
 
-// ComponentSerialization.STREAM_CODEC: a tag, read by the component codec and written by it.
 // Bees.STREAM_CODEC: a list of occupants - the entity as typed data, and two tick counts.
 Verdict t_bees(Reader& in, Out& out) {
     u32 n;
@@ -1177,15 +1176,18 @@ Verdict t_codec_tag(u32 type, Reader& in, Out& out) {
     if (out.known != Known::kNothing) return t_known_tag(in, out);
     TagLevel level;
     if (const Verdict v = read_tag(in, level); v != Verdict::kOk) return v;
-    return named_in(out, tag_component(type, level.doc.root(), out.b));
+    return named_in(out, tag_component(type, level.doc.root(), out.b, out.numbers == Numbers::kFromFile));
 }
 
-Verdict t_text(Reader& in, Out& out) {
+// ComponentSerialization.STREAM_CODEC: a tag, read by the component codec and written by it. Of a file, as much of it as can be
+// read - or, `whole`, all of it or nothing.
+Verdict t_text(Reader& in, Out& out, bool whole = false) {
     if (out.known != Known::kNothing) return t_known_tag(in, out);
+    const bool partial = out.numbers == Numbers::kFromFile && !whole;
     const auto read = [&](Reader& tag) {
         TagLevel level;
         if (const Verdict v = read_tag(tag, level); v != Verdict::kOk) return v;
-        switch (text::transcode(level.doc.root(), out.b)) {
+        switch (text::transcode(level.doc.root(), out.b, partial)) {
             case text::Result::kOk: return Verdict::kOk;
             case text::Result::kInvalid: return named_in(out, Verdict::kMalformed);
             default: return Verdict::kUnsupported;
@@ -1199,8 +1201,7 @@ Verdict t_text(Reader& in, Out& out) {
 Verdict t_attribute_modifiers(Reader& in, Out& out) {
     u32 n;
     if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
-    out.varint(n);
-    for (u32 i = 0; i < n; ++i) {
+    const Verdict each = t_list_of_entries(out, n, 0, [&] {
         if (const Verdict v = t_registry_id(in, out, Kind::kAttribute, proto::gen::attribute::kCount); v != Verdict::kOk)
             return v;
         if (const Verdict v = t_identifier(in, out); v != Verdict::kOk) return v;
@@ -1210,31 +1211,30 @@ Verdict t_attribute_modifiers(Reader& in, Out& out) {
         t_enum(in, out, kSlotGroups);  // EquipmentSlotGroup
         const u32 before = out.b.len;
         t_enum(in, out, 3);  // Display.Type: default, hidden, override
-        if (out.b.data[before] == 2)
-            if (const Verdict v = t_text(in, out); v != Verdict::kOk) return v;
-    }
-    return in.ok ? Verdict::kOk : Verdict::kMalformed;
+        if (out.b.data[before] != 2) return Verdict::kOk;
+        const bool gone_already = std::exchange(out.gone, false);
+        const Verdict v = t_text(in, out);
+        if (UNLIKELY(std::exchange(out.gone, gone_already))) {  // (a display need not be there: it is the default one)
+            out.b.len = before;
+            out.varint(0);
+        }
+        return v;
+    });
+    return each != Verdict::kOk || in.ok ? each : Verdict::kMalformed;
 }
 
 // ItemLore.STREAM_CODEC: at most 256 lines.
 Verdict t_lore(Reader& in, Out& out) {
     u32 lines;
     if (!read_count(in, 256, lines)) return Verdict::kMalformed;
-    out.varint(lines);
-    for (u32 i = 0; i < lines; ++i) {
-        if (const Verdict v = t_text(in, out); v != Verdict::kOk) return v;
-    }
-    return Verdict::kOk;
+    return t_list_of_entries(out, lines, 0, [&] { return t_text(in, out); });
 }
 
 // Filterable.streamCodec: a value, and optionally the same again as a chat filter left it.
 template <class Value>
 Verdict t_filterable(Reader& in, Out& out, Value&& value) {
     if (const Verdict v = value(); v != Verdict::kOk) return v;
-    const bool filtered = in.u8v() != 0;
-    if (!in.ok) return Verdict::kMalformed;
-    out.u8v(filtered);
-    return filtered ? value() : Verdict::kOk;
+    return t_optional(in, out, value);
 }
 
 // WritableBookContent.STREAM_CODEC: at most 100 pages of at most 1024 characters.
@@ -1256,10 +1256,8 @@ Verdict t_written_book(Reader& in, Out& out) {
     if (const Verdict v = t_int_range(in, out, 0, 3); v != Verdict::kOk) return v;
     u32 pages;
     if (!read_count(in, INT32_MAX, pages)) return Verdict::kMalformed;
-    out.varint(pages);
-    for (u32 i = 0; i < pages; ++i) {
-        if (const Verdict v = t_filterable(in, out, [&] { return t_text(in, out); }); v != Verdict::kOk) return v;
-    }
+    const auto page = [&] { return t_filterable(in, out, [&] { return t_text(in, out); }); };
+    if (const Verdict v = t_list_of_entries(out, pages, 0, page); v != Verdict::kOk) return v;
     return t_bool(in, out);
 }
 
@@ -1269,22 +1267,25 @@ Verdict t_written_book(Reader& in, Out& out) {
 // written, which is what equal components are - but for the few that vanilla holds equal and
 // writes differently (a colour by name and the same by number).
 Verdict t_sign_text(Reader& in, Out& out) {
-    const auto lines = [&] {
+    const auto lines = [&](bool whole) {
         for (u32 i = 0; i < 4; ++i) {
-            if (const Verdict v = t_text(in, out); v != Verdict::kOk) return v;
+            if (const Verdict v = t_text(in, out, whole); v != Verdict::kOk) return v;
         }
         return Verdict::kOk;
     };
     const u32 at = out.b.len;
-    if (const Verdict v = lines(); v != Verdict::kOk) return v;
+    if (const Verdict v = lines(false); v != Verdict::kOk) return v;
     const u32 size = out.b.len - at;
     const bool filtered = in.u8v() != 0;
     if (!in.ok) return Verdict::kMalformed;
     out.u8v(filtered);
     if (filtered) {
         const u32 again = out.b.len;
-        if (const Verdict v = lines(); v != Verdict::kOk) return v;
-        if (out.b.len - again == size && std::memcmp(out.b.data + at, out.b.data + again, size) == 0) {
+        const bool gone_already = std::exchange(out.gone, false);
+        if (const Verdict v = lines(true); v != Verdict::kOk) return v;
+        // (lenientOptionalFieldOf: of a file, one of them with something wrong in it, and there are none)
+        if (std::exchange(out.gone, gone_already) ||
+            (out.b.len - again == size && std::memcmp(out.b.data + at, out.b.data + again, size) == 0)) {
             out.b.len = again;
             out.b.data[again - 1] = 0;
         }
@@ -1650,12 +1651,20 @@ Verdict nested_patch(std::span<const u8> patch, PatchId& out) {
     return builder.empty() ? Verdict::kOk : builder.build(out);
 }
 
-Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known, const older::Numbers* old) {
+namespace {
+Verdict value_into(u32 type, std::span<const u8> value, Out to) {
     if (type >= component::kCount) return Verdict::kMalformed;
     Reader in(value);
-    Out to{out, known, old ? Numbers::kFromFile : Numbers::kOurs, old};
     const Verdict v = transcode(type, in, to);
     return v == Verdict::kOk && (!in.ok || to.gone) ? Verdict::kMalformed : v;
+}
+}  // namespace
+
+Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Known known) {
+    return value_into(type, value, Out{out, known});
+}
+Verdict value_from_file(u32 type, std::span<const u8> value, base::ByteBuf& out, const older::Numbers* old) {
+    return value_into(type, value, Out{out, Known::kNothing, Numbers::kFromFile, old});
 }
 
 void value_to_file(u32 type, std::span<const u8> value, base::ByteBuf& out) {

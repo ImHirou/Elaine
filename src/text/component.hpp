@@ -18,8 +18,8 @@
 // layer: set_dialogs), and the hover events show_text, show_entity and show_item (its stack's components
 // through the item layer too: set_item_components).
 // Not read, and answered kUnsupported: a show_item whose stack has a component the item layer does not read; a
-// show_entity whose UUID is spelled otherwise than UUID.toString spells it; a shadow colour given as four floats; a URL
-// that is not plainly one (Java's URI parser decides those).
+// show_entity whose UUID is spelled otherwise than UUID.toString spells it, and may be one all the same; a URL
+// of http or https that is not plainly one (Java's URI parser decides those).
 #pragma once
 
 #include <functional>
