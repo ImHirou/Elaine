@@ -251,7 +251,11 @@ def dispenser_does_what_the_stack_says(srv: Server):
     run_command(a, "kill @e[type=snowball]")
     far = shot.replace("[0.0,1.0,0.0]", "[1.0e12,0.0,0.0]")
     events, holds, _ = gun.fire("snowball", "air", f'components:{{"minecraft:dispense_behavior":[{far}]}}')
-    assert "minecraft:snowball" in holds and not of_type(a, "kSnowball"), (events, holds)
+    assert events == STOPPED and "minecraft:snowball" in holds and not of_type(a, "kSnowball"), (events, holds)
+    # ...nor a rocket so hard and so wide that its way would be millions of blocks
+    wild = shot.replace("uncertainty:0.0,power:0.5", "uncertainty:128.0,power:128.0")
+    events, holds, _ = gun.fire("firework_rocket", "air", f'components:{{"minecraft:dispense_behavior":[{wild}]}}')
+    assert events == FAILED and "minecraft:firework_rocket" in holds and not of_type(a, "kFireworkRocket"), (events, holds)
     # ---- a dropper drops it
     setblock(a, gun.trigger, "air")
     setblock(a, gun.at, "air")
