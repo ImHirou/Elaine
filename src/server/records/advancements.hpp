@@ -87,6 +87,7 @@ inline const Tables& tables() { return *t_tables; }
 
 std::string_view id(u32 advancement);                   // "minecraft:story/mine_stone"
 u32 find(const proto::Identifier& id);                  // ServerAdvancementManager.get; kNone
+u32 find(const Tables& of, const proto::Identifier& id);  // ...among those of a Library that nobody has taken over yet
 u32 find(std::string_view id);                          // ...of a text that may leave the namespace out
 u32 parent(u32 advancement);                            // kNone: it is a root
 bool shown(u32 advancement);                            // it has a display

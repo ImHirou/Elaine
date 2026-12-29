@@ -225,11 +225,12 @@ class Text {
     // Appends the component's tag as vanilla writes it: type byte and payload, no name.
     // A thread with a patch store (transcode's).
     void encode(base::ByteBuf& out) const;
-    // Component.getString(): contents and children, translations from en_us.
+    // Component.getString(): contents and children, translations from en_us - a mebi of letters of it at most.
     std::string plain() const;
     void plain(std::string& out) const;
 
   private:
+    bool say(struct Spoken& said) const;  // plain(), as far as it goes: false, that was it
     struct Arg {
         enum Kind : u8 { kString, kInt, kLong, kFloat, kDouble, kText } kind;
         i64 n;

@@ -394,8 +394,8 @@ TEST(ParticleArgument, WhatIsWrongWithOne) {
     EXPECT_EQ(particle("geyser_plume{water_blocks:64}"), Bytes{10} + be32(64));
     EXPECT_TRUE(particle_error("geyser{water_blocks:65}").ends_with("make particles of @-1"));
     EXPECT_TRUE(particle_error("geyser_poof{water_blocks:2147483647,burst_impulse_base:1}").ends_with("make particles of @-1"));
-    EXPECT_EQ(particle_error("nothing 1 2 3"), "Unknown particle: minecraft:nothing @7");
-    EXPECT_EQ(particle_error("Flame"), "Unknown particle: minecraft: @0");
+    EXPECT_EQ(particle_error("nothing 1 2 3"), "Unknown particle 'minecraft:nothing' @7");
+    EXPECT_EQ(particle_error("Flame"), "Unknown particle 'minecraft:' @0");
     for (const char* wrong : {"dust",
                               "dust{color:[1,0,0]}",
                               "dust{color:[1,0],scale:1}",

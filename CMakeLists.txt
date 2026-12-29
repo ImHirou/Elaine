@@ -11,6 +11,10 @@ set(MC_ARCH "x86-64-v3" CACHE STRING
 option(MC_LTO "Link-time optimization in optimized builds" ON)
 option(MC_LTO_CACHE "Keep what LTO compiled between links (GCC 15+): a link redoes only what an edit reached" ON)
 option(MC_PCH "Precompiled headers: server/game.hpp for the files of the game, gtest for the unit tests" ON)
+option(MC_UNITY "Compile the files of the game some at a time where their names allow it: less to build from nothing" ON)
+set(MC_UNITY_FILES "6" CACHE STRING "With MC_UNITY: the most files that are compiled as one")
+set(MC_LTO_CACHE_ENTRIES "1200" CACHE STRING
+    "With MC_LTO_CACHE: how many partitions are kept for each binary (a link of the server makes 566, 2026-12-29)")
 option(MC_TESTS "Build unit tests" ON)
 option(MC_BENCH "Build micro-benchmarks" ON)
 option(MC_FRAME_POINTERS "Keep frame pointers (cheap, makes perf call graphs reliable)" OFF)
@@ -113,6 +117,10 @@ if(MC_LTO AND NOT MC_SANITIZE AND CMAKE_BUILD_TYPE MATCHES "Release|RelWithDebIn
   check_ipo_supported(RESULT mc_ipo OUTPUT mc_ipo_msg)
   if(mc_ipo)
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+    # One link at a time: each takes every thread there is. The server's and the unit tests' side by side were 324 and 641 s on
+    # four cores and went into swap; the server's alone is 186 (2026-12-29, nothing kept from the last).
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS mc_lto_link=1)
+    set(CMAKE_JOB_POOL_LINK mc_lto_link)
   else()
     message(WARNING "LTO not available: ${mc_ipo_msg}")
   endif()
@@ -129,7 +137,7 @@ function(mc_lto_cache target)
      AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15)
     set(dir ${CMAKE_BINARY_DIR}/lto-cache/${target})
     add_custom_command(TARGET ${target} PRE_LINK COMMAND ${CMAKE_COMMAND} -E make_directory ${dir} VERBATIM)
-    target_link_options(${target} PRIVATE -flto-incremental=${dir})
+    target_link_options(${target} PRIVATE -flto-incremental=${dir} -flto-incremental-cache-size=${MC_LTO_CACHE_ENTRIES})
   endif()
 endfunction()
 
@@ -462,6 +470,7 @@ add_library(core STATIC
   src/world/light.cpp
   src/world/light_alone.cpp
   src/world/chunk.cpp
+  src/world/biomes.cpp
   src/world/chunk_codec.cpp
   src/world/chunk_io.cpp
   src/world/region.cpp
@@ -580,6 +589,7 @@ add_library(core STATIC
   src/server/items/slot_source.cpp
   src/server/items/predicates.cpp
   src/server/items/loot_numbers.cpp
+  src/server/items/loot_validation.cpp
   src/server/items/loot_conditions.cpp
   src/server/items/loot_table.cpp
   src/server/items/loot_level.cpp
@@ -658,6 +668,20 @@ if(MC_PCH)
   mc_who_includes(mc_game_too server/game.hpp ${mc_plain_sources})
   list(REMOVE_ITEM mc_plain_sources ${mc_game_too})
   set_source_files_properties(${mc_plain_sources} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+  # What the precompiled header does not save: GCC instantiates its templates again in every file, two seconds of the three that a
+  # file of the game takes. Files compiled as one do it once; cmake/unity_groups.py says which may be.
+  if(MC_UNITY)
+    execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/cmake/unity_groups.py ${MC_UNITY_FILES} ${MC_GAME_SOURCES} ${mc_game_too}
+      WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} OUTPUT_VARIABLE mc_groups OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    string(REPLACE "\n" ";" mc_groups "${mc_groups}")
+    foreach(line IN LISTS mc_groups)
+      string(REPLACE " " ";" line "${line}")
+      list(GET line 0 mc_group)
+      list(GET line 1 mc_file)
+      set_source_files_properties(${mc_file} PROPERTIES UNITY_GROUP ${mc_group})
+    endforeach()
+    set_target_properties(core PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
+  endif()
 endif()
 
 # Every executable on Windows carries the manifest: UTF-8 as the code page of the process, so that a path
@@ -721,6 +745,8 @@ if(MC_TESTS)
       tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
       tests/unit/older_test.cpp
+      tests/unit/older_cells_test.cpp
+      tests/unit/older_files_test.cpp
       tests/unit/store_test.cpp
       tests/unit/poi_test.cpp
       tests/unit/player_data_test.cpp
@@ -761,6 +787,7 @@ if(MC_TESTS)
       tests/unit/mining_test.cpp
       tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
+      tests/unit/dispense_behavior_test.cpp
       tests/unit/patched_test.cpp
       tests/unit/clouds_test.cpp
       tests/unit/bucketed_test.cpp

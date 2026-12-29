@@ -2,10 +2,10 @@
 // What hangs on a block: item frames, plain and glowing, and paintings - and what lies on one: a cushion, as far as it is one of
 // them (what is its own is server/entities/cushions.cpp's).
 //
-// The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
+// The rules are vanilla's, read from the 26.4 jar; each function names the method it follows:
 //   BlockAttachedEntity (tick, skipAttackInteraction, hurtServer, kill, ignoreExplosion, move, push, setPos, what it saves),
-//   HangingEntity (setDirection, recalculateBoundingBox, survives, canCoexist, spawnAtLocation), ItemFrame, GlowItemFrame,
-//   Painting, HangingEntityItem.useOn, ItemFrameItem.mayPlace, ComparatorBlock.getItemFrame
+//   HangingEntity (setDirection, recalculateBoundingBox, survives, canBePlaced, canCoexist, spawnAtLocation), ItemFrame,
+//   GlowItemFrame, Painting, HangingEntityItem.useOn, ItemFrameItem.mayPlace, ComparatorBlock.getItemFrame
 //
 // One is a row of the entity table that nothing moves: it stands in still_grid_, where whoever looks for what may be hit finds
 // it, and what it has beside its row is a Hung, by its slot (hung_of_slot_). Its box is by the face it hangs on and, of a
@@ -257,15 +257,17 @@ bool Game::hung_alone(u32 type, const world::Aabb& box, u32 dir, u32 but, bool s
 // HangingEntity.isSupportingBlock: "state.isSolid() || DiodeBlock.isDiode(state)"
 static bool holds_hung(BlockState state) { return world::is_solid(state) || (st::kRedstone[state] & st::kDiode) != 0; }
 
-// survives, of one of that type in the block `pos`, facing `dir`, that has the box `box`; `but`: itself, or kNone where it is
-// not made yet. (HangingEntity.hasLevelCollision: "!noBlockCollision(this, popBox) || !noBorderCollision(this, popBox)".)
+// survives, of one of that type in the block `pos`, facing `dir`, that has the box `box`; `but`: itself - or kNone where it is
+// not made yet: then it is canBePlaced, "level().noBorderCollision(this, getPopBox()) && survives()". (One that hangs already the
+// border does nothing to.)
 bool Game::hung_fits(u32 type, BlockPos pos, u32 dir, const world::Aabb& box, u32 but) const {
     // (Who asks is an entity where it hangs: scaffolding stops nobody who is not above it.)
     world::Who who;
     who.somebody = true, who.bottom = box.min[1] + 0.5 * (box.max[1] - box.min[1]);
     // (Where it is is the middle of its box.)
     const auto at_border = [&](const world::Aabb& in) {
-        return world::border_meets(world_.border(), (in.min[0] + in.max[0]) / 2.0, (in.min[2] + in.max[2]) / 2.0, in);
+        return but == kNone &&
+               world::border_meets(world_.border(), (in.min[0] + in.max[0]) / 2.0, (in.min[2] + in.max[2]) / 2.0, in);
     };
     if (entity::is_frame(type)) {
         // ItemFrame.survives - with getPopBox, which is a small frame's whatever it holds
@@ -318,10 +320,12 @@ void Game::tick_hung() {
 
 // ---------------------------------------------------------------------------- taken down
 
-// HangingEntity.spawnAtLocation: an item in front of it.
+// HangingEntity.spawnAtLocation: an item in front of it - and of a frame that hangs from a ceiling, a quarter of a block under it
+// (ItemFrame.dropItem: "getDirection() == Direction.DOWN ? -0.25f : 0.0f").
 void Game::drop_before(const double at[3], u32 dir, ItemStack stack) {
     spawn_item(std::move(stack), at[0] + static_cast<double>(static_cast<float>(world::kStepX[dir]) * hanging::kDropOffset),
-               at[1], at[2] + static_cast<double>(static_cast<float>(world::kStepZ[dir]) * hanging::kDropOffset), 10);
+               at[1] + (dir == world::kDown ? -0.25 : 0.0),
+               at[2] + static_cast<double>(static_cast<float>(world::kStepZ[dir]) * hanging::kDropOffset), 10);
 }
 
 void Game::hung_sound(u32 row, u32 sound) {
@@ -330,8 +334,9 @@ void Game::hung_sound(u32 row, u32 sound) {
     play_sound(sound, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
 }
 
-// BlockAttachedEntity.kill(level, attributedTo): "onKilled(); remove(KILLED); gameEvent(ENTITY_DIE, attributedTo != null ?
-// attributedTo : this)". (onKilled: a frame's removeFramedMap.)
+// BlockAttachedEntity.kill(level, source): "lastDamageSource = source; kill(level)", which is Entity's - "remove(KILLED);
+// gameEvent(ENTITY_DIE)" - behind a frame's removeFramedMap. (That event is of what dies; whoever is angry at one asks it for the
+// source: ServerLevel's getLastDamagingEntity. Here the event names `by` for that.)
 void Game::kill_hung(u32 row, u32 by) {
     frame_lets_go(ents_.slot[row], true);
     kill_entity(row, by);

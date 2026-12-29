@@ -74,7 +74,6 @@ void Region::begin(i32 chunk_x, i32 chunk_z) {
     nine_ = static_cast<u32>(chunk_x - 1 - x0_) + static_cast<u32>(chunk_z - 1 - z0_) * width_;
     highest_floor_ = INT32_MIN;
     allow(kChunkWork);
-    work_.zoomed.reset();
     // ChunkPos.getWorldPosition: the chunk's corner, at y 0.
     random_ = world_.random(wg::random_name::kWorldgenRegionRandom).at(chunk_x * 16, 0, chunk_z * 16);
 }
@@ -214,36 +213,6 @@ void Region::find_highest_floor() {
         for (u32 dx = 0; dx < 3; ++dx)
             for (const i16 up : chunks_[nine_ + dx + dz * width_]->height[hm::kOceanFloorWg]) highest = std::max(highest, up);
     highest_floor_ = highest + min_y_;
-}
-
-void Region::gather_biomes() const {
-    BiomeGrid& grid = work_.biomes;
-    grid.qx0 = center_x_ * 4 - 1;
-    grid.qz0 = center_z_ * 4 - 1;
-    grid.qy0 = min_y_ >> 2;
-    grid.height = static_cast<i32>(sections_) * 4;
-    for (i32 x = 0; x < BiomeGrid::kWidth; ++x)
-        for (i32 z = 0; z < BiomeGrid::kWidth; ++z) {
-            const i32 qx = grid.qx0 + x, qz = grid.qz0 + z;
-            // (A chunk's cells: a layer of sixteen after the other.)
-            const u16* from = &chunks_[slot_of(qx >> 2, qz >> 2)]->cells[(qz & 3) << 2 | (qx & 3)];
-            u16* to = &grid.cells[(x * BiomeGrid::kWidth + z) * grid.height];
-            for (i32 y = 0; y < grid.height; ++y) to[y] = from[y * 16];
-        }
-    work_.zoomed.emplace(grid, world_.zoom_seed());
-}
-
-u16 Region::biome_around(i32 x, i32 y, i32 z) const {
-    const QuartCell cell = zoom_cell(world_.zoom_seed(), x, y, z);
-    const u32 slot = slot_of(cell.x >> 2, cell.z >> 2);
-    // (LevelReader.getNoiseBiome asks the region for the chunk, and a region throws for one beyond the nine.)
-    DCHECK(slot != kNoSlot);
-    if (UNLIKELY(slot == kNoSlot)) return 0;
-    // ChunkAccess.getNoiseBiome: y clamped into the world.
-    const i32 qy = std::clamp(cell.y - (min_y_ >> 2), 0, (world_height() >> 2) - 1);
-    return chunks_[slot]
-        ->cells[static_cast<u32>(qy >> 2) * 64 +
-                (static_cast<u32>(qy & 3) << 4 | static_cast<u32>(cell.z & 3) << 2 | static_cast<u32>(cell.x & 3))];
 }
 
 void Region::possible_biomes(base::Bits& out) const {

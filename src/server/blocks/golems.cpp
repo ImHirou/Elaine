@@ -187,25 +187,31 @@ void Game::try_spawn_wither(BlockPos pos) {
         for (i32 y = 0; y < kWither.height; ++y) update_neighbors_at(cell(m, x, y), world::block_of(world::kAir));
 }
 
-// The first half of what a dispenser does with a carved pumpkin or a wither skeleton's skull (DispenseItemBehavior.bootStrap):
-// where the block `at` before it is air ("level.isEmptyBlock(target)") and there is a golem or a wither without its head about it
-// - looked for from `at` as the whole one is -, the head is put there. That the whole of it is there then is not asked: vanilla
-// finds a base that needs its head elsewhere, too, and the head stands by. False: there is none, and nothing was put anywhere.
-bool Game::dispense_head(BlockPos at, u32 item, u32 facing) {
+// What a dispenser does with a carved pumpkin and with a wither skeleton's skull, first of all: where the block `at` before it is
+// air ("level.isEmptyBlock(target)") and there is a golem or a wither without its head about it - looked for from `at` as the
+// whole one is -, the head is put there. That the whole of it is there then is not asked: vanilla finds a base that needs its
+// head elsewhere, too, and the head stands by. False: there is none, and nothing was put anywhere.
+//
+// SpawnGolemFromCarvedPumpkinDispenseBehavior: CarvedPumpkinBlock.canSpawnGolem; its onPlace makes the golem (Game::on_place).
+bool Game::dispense_golem_head(BlockPos at) {
     const auto state_at = [&](BlockPos p) { return state_for_client(p); };
-    if (!world::is_air(state_at(at))) return false;
     Match m;
-    if (item == gen::item::kCarvedPumpkin) {
-        // CarvedPumpkinBlock.canSpawnGolem; its onPlace makes the golem (Game::on_place).
-        if (!find(kSnowGolemBase, at, state_at, m) && !find(kIronGolemBase, at, state_at, m) &&
-            !find(kCopperGolemBase, at, state_at, m))
-            return false;
-        set_block(at, static_cast<BlockState>(gen::block::kCarvedPumpkin));
-        game_event(events::kBlockPlace, at);
-        return true;
-    }
-    // WitherSkullBlock.canSpawnMob: not in the two lowest layers, where the whole one asks for the lowest alone.
-    if (at.y < world_.min_y() + 2 || difficulty_ == Difficulty::kPeaceful || !find(kWitherBase, at, state_at, m)) return false;
+    if (!world::is_air(state_at(at)) || (!find(kSnowGolemBase, at, state_at, m) && !find(kIronGolemBase, at, state_at, m) &&
+                                         !find(kCopperGolemBase, at, state_at, m)))
+        return false;
+    set_block(at, static_cast<BlockState>(gen::block::kCarvedPumpkin));
+    game_event(events::kBlockPlace, at);
+    return true;
+}
+
+// SpawnWitherFromWitherSkeletonSkullDispenseBehavior: WitherSkullBlock.canSpawnMob - of that skull alone ("itemStack.is(..)"),
+// not in the two lowest layers, where the whole one asks for the lowest alone.
+bool Game::dispense_wither_head(BlockPos at, u32 facing, u32 item) {
+    const auto state_at = [&](BlockPos p) { return state_for_client(p); };
+    Match m;
+    if (item != gen::item::kWitherSkeletonSkull || !world::is_air(state_at(at)) || at.y < world_.min_y() + 2 ||
+        difficulty_ == Difficulty::kPeaceful || !find(kWitherBase, at, state_at, m))
+        return false;
     // "setValue(SkullBlock.ROTATION, RotationSegment.convertToSegment(direction))": a quarter is four of its sixteen, from the
     // south on (Direction.get2DDataValue); up and down are none.
     static constexpr u8 kSegment[6] = {0, 0, 8, 0, 4, 12};

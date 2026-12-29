@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// How a boat that nobody rows moves - a raft too, with a chest or without: AbstractBoat's own part of a tick (26.3).
+// How a boat that nobody rows moves - a raft too, with a chest or without: AbstractBoat's own part of a tick (26.4).
 //
 //   AbstractBoat.getStatus, isUnderwater, checkInWater, getGroundFriction   ->  boat_status()
 //   AbstractBoat.floatBoat, getWaterLevelAbove                              ->  boat_float()
-//   AbstractBoat.checkFallDamage                                            ->  boat_fall()
 //
 // The rest of it is what anything does (phys/physics.hpp: the base tick, the move, the blocks' effects), and boat_tick() is all
 // of that in vanilla's order, of one with nobody in it or near it: what the recordings of a vanilla server are replayed by
@@ -23,7 +22,7 @@ struct BoatWay {
     BoatStatus status = BoatStatus::kNone, before = BoatStatus::kNone;  // status, oldStatus
     float land_friction = 0;                                            // landFriction: of what it lies on
     double water_level = 0;                                             // waterLevel: how high the water stands that it is in
-    double last_yd = 0;  // lastYd: how fast it went up or down as it last moved (checkFallDamage writes it)
+    double last_yd = 0;  // lastYd: how fast it went up or down when its last move was over (checkFallDamage writes it)
 
     bool under_water() const {  // isUnderWater
         return status == BoatStatus::kUnderWater || status == BoatStatus::kUnderFlowingWater;
@@ -40,9 +39,14 @@ float boat_water_above(const World& w, const double pos[3], double last_yd);
 void boat_float(World& w, Motion& m, Body& b, BoatWay& way);
 // "floatBoat(); move(MoverType.SELF, getDeltaMovement())", of one that is the server's to move.
 void boat_move(World& w, Motion& m, Body& b, BoatWay& way);
-// checkFallDamage, of a move that went `dy` up or down: a fall ends on the ground, is none over water, and hurts nobody. (Its
-// "lastYd = getDeltaMovement().y" is its caller's: boat_move, and whoever else moves one.)
-void boat_fall(const World& w, const Motion& m, Body& b, double dy, bool on_ground);
+// "applyEffectsFromBlocks()", of a boat - `old_pos`: where its tick began. Of one that is `rowed` nobody here counts how far it
+// falls ("isLocalInstanceAuthoritative()"); else that ends on the ground and hurts nobody (Kind::boat), and "lastYd =
+// getDeltaMovement().y" is what the move and the blocks have left of its velocity: AbstractBoat.checkFallDamage. `sits`: "if
+// (isPassenger()) return" behind that - no ground ends its fall.
+void boat_effects(World& w, Motion& m, Body& b, BoatWay& way, const double old_pos[3], bool rowed, bool sits);
+// ...and the second look, straight from there to here, which counts no fall: "applyEffectsFromBlocks(List.of(new
+// Movement(oldPosition(), position())), false)".
+void boat_effects_again(World& w, Motion& m, Body& b, const double old_pos[3]);
 
 // AbstractBoat.tick with nobody about: getStatus, Entity.baseTick, floatBoat, the move, and what the blocks do to it, twice.
 Fate boat_tick(World& w, Motion& m, Body& b, BoatWay& way);

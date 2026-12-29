@@ -112,14 +112,40 @@ struct Layout {
     bool has_skylight = true;
 };
 
-// The biomes of one section when they are not all one: vanilla keeps a biome per 4x4x4 cell
-// (QuartPos), 64 to a section, index = y<<4 | z<<2 | x - the layout of its PalettedContainer. The
-// palette is in order of first appearance, which is the order vanilla writes one in, to disk and to
-// a client. (`/fillbiome` changes them: world/biomes.hpp.)
+// The biomes of one section when they are not all one: of every block, index = y<<8 | z<<4 | x, as places in a palette - packed
+// as a Section's are, for a chunk at the edge of two biomes has a dozen of these: half a KiB for two biomes. Put together by
+// world/biomes.hpp, and never changed: `/fillbiome` makes another. `data` is whose the chunk is: the heap's in the world, an
+// arena's outside of it.
 struct BiomeSection {
-    u8 count = 0;  // palette entries, 2..64; 0: the section has the one biome Chunk::biome names
-    u8 index[64] = {};
-    u16 palette[64] = {};  // network ids (worldgen/biome)
+    static constexpr u8 kDirectBits = 16;
+    static constexpr u32 kMostPalette = 256;
+
+    // 1..8: of a place in the palette; kDirectBits: each block has its biome's own number, for there are more than kMostPalette
+    // of them; 0: the section has the one biome Chunk::biome names.
+    u8 bits = 0;
+    u16 count = 0;       // palette entries; none of kDirectBits
+    u8* data = nullptr;  // the 4096 (world/bits.hpp, "dense"), and behind them the palette: network ids (worldgen/biome)
+
+    static constexpr usize palette_at(u32 bits) { return packed_bytes(bits) + kPackedSlack; }
+    static constexpr usize bytes_of(u32 bits, u32 count) {
+        return bits == 0 ? 0 : bits == kDirectBits ? usize{kSectionVolume} * 2 : palette_at(bits) + usize{count} * 2;
+    }
+    usize bytes() const { return bytes_of(bits, count); }
+    const u16* palette() const { return reinterpret_cast<const u16*>(data + palette_at(bits)); }
+    // The biome of a block, where there are several.
+    ALWAYS_INLINE u16 at(u32 i) const {
+        DCHECK(bits != 0 && i < kSectionVolume);
+        if (UNLIKELY(bits == kDirectBits)) return load_le<u16>(data + 2 * i);
+        return palette()[packed_get(data, bits, i)];
+    }
+    // Every biome there is in it: each once - or, without a palette, once a block.
+    template <class F>
+    void each(F&& f) const {
+        if (UNLIKELY(bits == kDirectBits))
+            for (u32 i = 0; i < kSectionVolume; ++i) f(load_le<u16>(data + 2 * i));
+        else
+            for (u32 i = 0; i < count; ++i) f(palette()[i]);
+    }
 };
 
 // Light layers that were loaded for a chunk and are waiting for their section to store light:
@@ -269,7 +295,7 @@ struct Chunk {
     u64 saved_tick = 0;  // when it was last written out, or loaded; kSaveNow: it is to be written as this loop ends
     static constexpr u64 kSaveNow = ~0ull;
     u64 idle_tick = 0;               // when it was first found in nobody's reach; 0 while someone wants it
-    BiomeSection* biomes = nullptr;  // [sections_count], or null while every section has one biome
+    BiomeSection* biomes = nullptr;  // [sections_count], or null while every section has one biome (biome_of, biome_at)
     LightQueue* queued = nullptr;
     // What came with an imported chunk and nobody here reads - the rest of its NBT, its entities - kept
     // so that nothing of a world is lost on the way in (server/save/import.hpp).
@@ -387,6 +413,10 @@ struct Chunk {
     }
     ALWAYS_INLINE u16& biome_of(u32 si) { return LIKELY(!tall()) ? biome[si] : *tall_biome(si); }
     ALWAYS_INLINE u16 biome_of(u32 si) const { return const_cast<Chunk*>(this)->biome_of(si); }
+    // LevelChunkSection.getBiome: of a block of a section, by y << 8 | z << 4 | x.
+    ALWAYS_INLINE u16 biome_at(u32 si, u32 i) const {
+        return UNLIKELY(biomes != nullptr) && biomes[si].bits ? biomes[si].at(i) : biome_of(si);
+    }
     const u16* biome_row() const { return &const_cast<Chunk*>(this)->biome_of(0); }  // ...of all of them, for who asks for each
     COLD u32 tall_height(u32 map, u32 column) const;
     COLD u16* tall_biome(u32 si);

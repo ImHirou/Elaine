@@ -157,6 +157,10 @@ PORTED_BLOCKS = {
     "AmethystClusterBlock": ("kAmethystCluster", "kPlaceCluster", {
         "canSurvive", "getFluidState", "getShape", "mirror", "onProjectileHit", "rotate", "updateShape",
         "createBlockStateDefinition", "getStateForPlacement"}),
+    # The crystal of the ice caves: the same block (AbstractCrystalClusterBlock) without the chime.
+    "IceCrystalBlock": ("kIceCrystal", "kPlaceCluster", {
+        "canSurvive", "getFluidState", "getShape", "mirror", "rotate", "updateShape", "animateTick", "createBlockStateDefinition",
+        "getStateForPlacement"}),
     "TorchBlock": ("kTorch", "kPlaceTorch", {"canSurvive", "getShape", "updateShape", "animateTick"}, "StandingAndWallBlockItem"),
     "WallTorchBlock": ("kWallTorch", "kPlaceTorch", {
         "canSurvive", "getShape", "mirror", "rotate", "updateShape", "animateTick", "createBlockStateDefinition",
@@ -260,6 +264,10 @@ PORTED_BLOCKS = {
     "FrostedIceBlock": ("kFrostedIce", None, {
         "animateTick", "getCloneItemStack", "neighborChanged", "onPlace", "randomTick", "skipRendering", "tick", "createBlockStateDefinition",
         "playerDestroy"}),
+    # Brittle ice: whoever lives and stands on it makes it an age older, one in twenty-four ticks (stepOn: kStepTold), and at the
+    # last it breaks, and what is beside it is an age older (server/blocks/ice.cpp). Nor does it tick at random.
+    "BrittleIceBlock": ("kBrittleIce", "kPlaceDefault", {
+        "animateTick", "createBlockStateDefinition", "playerDestroy", "randomTick", "skipRendering", "stepOn"}),
     # Powder snow: what is in it is held and frozen, and has not fallen (physics: gen_physics.HURTS_INSIDE); a
     # block only to who has fallen far, to a falling block and to what walks on it (world::Who). Its item is the
     # bucket of it (SolidBucketItem: PORTED_ITEMS), and an empty bucket takes it up.
@@ -742,7 +750,7 @@ PORTED_BLOCKS = {
     # JukeboxBlock: one disc, which plays as long as its song is (JukeboxSongPlayer) and gives a signal while it
     # does; a comparator reads which song. setPlacedBy: an item that carries a disc places one that has it.
     # getStateForPlacement, neighborChanged, updateShape: `playlist_mode`, by the container over it (JukeboxBlockEntity.isInPlaylistMode).
-    "JukeboxBlock": ("kJukebox", "kPlaceDefault", {
+    "JukeboxBlock": ("kJukebox", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider", "getStateForPlacement",
         "hasAnalogOutputSignal", "isSignalSource", "neighborChanged", "ownSignal", "setPlacedBy", "triggerEvent", "updateShape", "useItemOn",
         "useWithoutItem"}),
@@ -795,6 +803,13 @@ PORTED_BLOCKS = {
     # (randomTick); what falls onto a tip that stands is hurt the more (fallOn: gen_physics, kFallStalagmite).
     # animateTick - the drops - is the client's.
     "PointedDripstoneBlock": ("kSpeleothem", "kPlaceRedstone", {
+        "canSurvive", "getFluidState", "getMaxHorizontalOffset", "getShape", "isCollisionShapeFullBlock", "isPathfindable",
+        "onProjectileHit", "randomTick", "tick", "updateShape", "animateTick", "createBlockStateDefinition", "fallOn",
+        "getStateForPlacement"}),
+    # The icicle, the third: it grows down alone, to four blocks and never to meet what stands under it, where it would not melt; where
+    # it would - beside a light, over what #melts_icicle_above has, where water does not stay - it falls or breaks by a random tick, but
+    # for the block it hangs or stands by. `attached`: whether a hand placed it as that block.
+    "IcicleBlock": ("kSpeleothem", "kPlaceRedstone", {
         "canSurvive", "getFluidState", "getMaxHorizontalOffset", "getShape", "isCollisionShapeFullBlock", "isPathfindable",
         "onProjectileHit", "randomTick", "tick", "updateShape", "animateTick", "createBlockStateDefinition", "fallOn",
         "getStateForPlacement"}),
@@ -1030,7 +1045,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
                "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock",
                "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway", "kTrialSpawner", "kCreakingHeart",
-               "kSculkSensor", "kSculkShrieker", "kIce"]
+               "kSculkSensor", "kSculkShrieker", "kIce", "kIceCrystal", "kBrittleIce"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1057,8 +1072,8 @@ NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "Barr
                  "CopperGolemStatueBlock", "DriedGhastBlock", "DecoratedPotBlock", "EnderChestBlock", "SculkSensorBlock",
                  "CalibratedSculkSensorBlock", "SculkShriekerBlock"}
 # Classes whose blocks the general rule of gen.placement_kind would take for plain ones - their hooks are none it asks for - and which are not
-# ported yet: BrittleIceBlock cracks under who steps on it (stepOn, then ticks of its own).
-UNPORTED_BLOCKS = {"BrittleIceBlock"}
+# ported yet.
+UNPORTED_BLOCKS: set[str] = set()
 # Classes whose getSounds says which sounds by the state, and whose placing is heard as the block's own all the
 # same: a decorated pot is cracked only as it breaks, which its client hears of the state it is shown.
 SOUND_BY_STATE = {"DecoratedPotBlock"}
@@ -1079,7 +1094,7 @@ LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlo
 # SpeleothemBlock, by class: getMaxGrowthLength() - how long a column that hangs grows - and
 # getStalactiteLandingSound(), the level event of one that broke where it fell. BlockInfo::alt of a kSpeleothem:
 # [0] the block it grows under (its field blockToGrowOn), [1] the length, [2] the event.
-SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045)}
+SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045), "IcicleBlock": (4, 1055)}
 
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
@@ -1113,6 +1128,7 @@ STATE_LAYOUTS = {
     "minecraft:medium_amethyst_bud": _CLUSTER,
     "minecraft:large_amethyst_bud": _CLUSTER,
     "minecraft:amethyst_cluster": _CLUSTER,
+    "minecraft:ice_crystal": _CLUSTER,
     "minecraft:bubble_column": [("drag", ["true", "false"])],
     "minecraft:fire": [("age", [str(i) for i in range(16)]), ("east", ["true", "false"]), ("north", ["true", "false"]),
                        ("south", ["true", "false"]), ("up", ["true", "false"]), ("west", ["true", "false"])],
@@ -1164,6 +1180,9 @@ STATE_LAYOUTS = {
     "minecraft:dried_ghast": [("facing", ["north", "south", "west", "east"]), ("hydration", ["0", "1", "2", "3"]),
                               ("waterlogged", ["true", "false"])],
     # SpeleothemBlock's: the sulfur spike and - which a spike beside one asks about (#speleothems) - the pointed dripstone
+    # ...and the icicle, whose `attached` comes ahead of what the class has.
+    "minecraft:icicle": [("attached", ["true", "false"]), ("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
+                         ("vertical_direction", ["up", "down"]), ("waterlogged", ["true", "false"])],
     "minecraft:sulfur_spike": [("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
                                ("vertical_direction", ["up", "down"]), ("waterlogged", ["true", "false"])],
     "minecraft:pointed_dripstone": [("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
@@ -1602,7 +1621,7 @@ ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMea
               "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass",
               "kTrident", "kWindCharge", "kFishingRod", "kMobBucket",
               "kItemFrame", "kPainting", "kArmorStand", "kCushion", "kBoat", "kMinecart", "kFoodOnAStick", "kShears", "kLead",
-              "kKnowledgeBook"]
+              "kKnowledgeBook", "kIceBall"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1656,8 +1675,9 @@ PORTED_ITEMS = {
     # about the way home (server/end/crystals.cpp).
     "EndCrystalItem": ("kEndCrystal", {"useOn"}),
     # use: thrown the way its holder looks (server/entities/projectiles.cpp: Game::throw_item) - a snowball, an egg of any
-    # colour, a pearl. Each is a ProjectileItem too but the pearl (asProjectile: what a dispenser makes of it).
+    # colour, a pearl, a ball of ice. Each is a ProjectileItem too but the pearl (asProjectile: what a dispenser makes of it).
     "SnowballItem": ("kSnowball", {"use"}),
+    "IceBallItem": ("kIceBall", {"use"}),
     "EggItem": ("kEgg", {"use"}),
     "EnderpearlItem": ("kEnderPearl", {"use"}),
     # use: drawn, for as long as the button is down (getUseDuration: an hour of ticks) - releaseUsing: and shot, as
@@ -1716,7 +1736,7 @@ PORTED_ITEMS = {
     "SpyglassItem": ("kSpyglass", {"finishUsingItem", "getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
     # use: held up; releaseUsing: thrown, or - in water and rain, of one with riptide - who holds it flies (server/entities/tridents.cpp).
     "TridentItem": ("kTrident", {"getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
-    # use: thrown (server/entities/wind_charges.cpp); a dispenser's is a row of DISPENSER_SHOTS.
+    # use: thrown (server/entities/wind_charges.cpp); a dispenser's: gen_dispense.SHOT_AS.
     "WindChargeItem": ("kWindCharge", {"use"}),
     # use: the hook is cast, or drawn in (server/entities/fishing.cpp).
     "FishingRodItem": ("kFishingRod", {"use"}),
@@ -1740,30 +1760,8 @@ PORTED_ITEMS = {
     "KnowledgeBookItem": ("kKnowledgeBook", {"use"}),
 }
 # ...and those that are not ported yet: they do nothing.
-UNPORTED_ITEMS = {"IceBallItem"}   # use: it is thrown
+UNPORTED_ITEMS: set[str] = set()
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
-# What a dispenser does with an item is the item's component `minecraft:dispense_behavior`: the name of a file of data/minecraft/dispense_behavior, a list of
-# steps of which each is tried until one has done something. These are the lists server/redstone/dispensers.cpp and dispense_items.cpp are written to, by the
-# types of their steps; gen.py stops at another.
-DISPENSE_BEHAVIORS = {
-    "armor_stand": "place_armor_stand", "boat": "place_boat drop_item", "bone_meal": "grow_plant", "brush": "brush_armadillo",
-    "carved_pumpkin": "spawn_golem_from_carved_pumpkin equip_sulfur_cube equip", "chest": "equip_chest drop_item", "default": "equip_sulfur_cube drop_item",
-    "default_projectile": "shoot_projectile", "dropper": "insert_into_container drop_item", "empty_bucket": "fill_bucket drop_item",
-    "equipment": "equip drop_item", "filled_bucket": "empty_bucket drop_item", "fire_charge": "shoot_projectile", "firework_rocket": "shoot_projectile",
-    "flint_and_steel": "ignite", "glass_bottle": "fill_bottle drop_item", "glowstone": "charge_respawn_anchor equip_sulfur_cube drop_item",
-    "honeycomb": "transform_block drop_item", "minecart": "place_minecart drop_item", "potion": "convert_to_mud drop_item", "shears": "shear",
-    "shulker_box": "place_block", "spawn_egg": "spawn_mob", "thrown_potion": "shoot_projectile", "tnt": "equip_sulfur_cube spawn_tnt",
-    "wind_charge": "shoot_projectile", "wither_skeleton_skull": "spawn_wither_from_wither_skeleton_skull equip"}
-# ...of which these are what an item has that asks for nothing of its own: it is swallowed by a sulfur cube, worn, hatched, or dropped.
-DISPENSE_DEFAULTS = {"default", "equipment", "spawn_egg"}
-# The kinds of item a dispenser shoots, and as what (gen::dispenser::kShoot*) - all there are. (The pearl is no ProjectileItem: a dispenser drops it.)
-DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg", "kSplashPotion": "kShootSplashPotion",
-                   "kLingeringPotion": "kShootLingeringPotion", "kExperienceBottle": "kShootExperienceBottle",
-                   "kFireworkRocket": "kShootRocket", "kWindCharge": "kShootWindCharge", "kFireCharge": "kShootFireCharge"}
-# ...and where each leaves - so far along the face from the middle, and so far up - and what is heard, None: a launch (level event 1002). Of all others the
-# first row. server/redstone/dispensers.cpp has the same.
-DISPENSER_LEAVES = {None: (0.7, 0.1, None), "kFireworkRocket": (0.50001, 0.0, "minecraft:entity.firework_rocket.shoot"),
-                    "kWindCharge": (1.0, 0.0, "minecraft:entity.wind_charge.throw"), "kFireCharge": (1.0, 0.0, "minecraft:entity.blaze.shoot")}
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.

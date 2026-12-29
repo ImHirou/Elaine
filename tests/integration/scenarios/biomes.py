@@ -28,7 +28,7 @@ def _biomes_start(w: _PacksWorld, **args) -> tuple:
 def _biomes_of(joined: dict, chunk: tuple) -> set:
     """By their names, those of the lowest section of a chunk that joining brought."""
     names = joined["config"]["registries"]["minecraft:worldgen/biome"]
-    return {names[mc.paletted_get(joined["chunks"][chunk]["sections"][0]["biomes"], i)] for i in range(64)}
+    return {names[mc.paletted_get(joined["chunks"][chunk]["sections"][0]["biomes"], i)] for i in range(4096)}
 
 
 def _biomes_refused(w: _PacksWorld) -> str:

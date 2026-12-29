@@ -33,7 +33,7 @@ GenChunk* GenChunk::make(u32 sections) {
     u8* const p = static_cast<u8*>(room(sizeof(GenChunk) + more));
     std::memset(p + sizeof(GenChunk), 0, more);  // (a Section that is nothing but air is nought throughout)
     GenChunk* const g = ::new (p) GenChunk();
-    g->cells = reinterpret_cast<u16*>(p + sizeof(GenChunk) + (sections - kMaxSections) * sizeof(Section));
+    g->biome = reinterpret_cast<u16*>(p + sizeof(GenChunk) + (sections - kMaxSections) * sizeof(Section));
     return g;
 }
 
@@ -48,29 +48,10 @@ void finish_chunk(GenChunk& g, LoadedChunk& out) {
         g.sections[si] = Section{};
     }
 
-    // The biomes, a cell at a time; a section's palette in the order vanilla comes to its cells
-    // (x, then y, then z).
-    c.biomes = nullptr;
-    u16* const biome = &c.biome_of(0);  // (one of every section, one after the other)
-    for (u32 si = 0; si < g.sections_count; ++si) {
-        BiomeSection made;
-        for (u32 x = 0; x < 4; ++x) {
-            for (u32 y = 0; y < 4; ++y) {
-                for (u32 z = 0; z < 4; ++z) {
-                    const u32 cell = y << 4 | z << 2 | x;
-                    const u16 id = g.cells[si * 64 + cell];
-                    u32 slot = 0;
-                    while (slot < made.count && made.palette[slot] != id) ++slot;
-                    if (slot == made.count) made.palette[made.count++] = id;
-                    made.index[cell] = static_cast<u8>(slot);
-                }
-            }
-        }
-        biome[si] = made.palette[0];
-        if (made.count == 1) continue;  // (a section of one biome is told by Chunk::biome alone)
-        if (!c.biomes) c.biomes = new (out.arena.alloc(sizeof(BiomeSection) * g.sections_count)) BiomeSection[g.sections_count];
-        c.biomes[si] = made;
-    }
+    // (Where a section has several, they are in the arena that is the chunk's by now.)
+    std::copy_n(g.biome, g.sections_count, &c.biome_of(0));  // (one of every section, one after the other)
+    c.biomes = g.several;
+    g.several = nullptr;
 
     // What is to be looked at when the chunk first ticks (Chunk::post_process): section by section,
     // each in the order its blocks were marked.

@@ -176,8 +176,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
         animation = consumable.get("animation", "eat")
         if animation not in ANIMATIONS:
             die(f"{name}: the animation {animation}")
-        sound = consumable.get("sound", "minecraft:entity.generic.eat")
-        if not isinstance(sound, str) or sound not in sounds:
+        sound = consumable.get("sound")     # (Optional: none, and it is eaten without one)
+        if sound is not None and (not isinstance(sound, str) or sound not in sounds):
             die(f"{name}: a sound that is no registered event: {sound}")
         flags = ["kFood"] if food else []
         if food.get("can_always_eat", False):
@@ -203,7 +203,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
         nutrition = food.get("nutrition", 0)
         if not 0 <= nutrition <= 255:
             die(f"{name}: nutrition {nutrition}")
-        row = (f32(food.get("saturation", 0.0)), ticks, sounds[sound], remainder, cooldown, nutrition, " | ".join(flags),
+        row = (f32(food.get("saturation", 0.0)), ticks, 0xFFFF if sound is None else sounds[sound], remainder, cooldown, nutrition, " | ".join(flags),
                first_effect, effect_count, name.split(":", 1)[1])
         same = next((i for i, r in enumerate(rows) if r[:9] == row[:9]), None)
         if same is None:

@@ -25,6 +25,7 @@
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
+#include "world/block_sounds.hpp"
 #include "world/shapes.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -208,8 +209,7 @@ struct Game::Sculk {
             const BlockState growth = static_cast<BlockState>(shrieker ? (wet ? gen::sculk::kShriekerWet : gen::sculk::kShrieker)
                                                                        : (wet ? gen::sculk::kSensorWet : gen::sculk::kSensor));
             g.set_block(above, growth);
-            g.play_sound(world::block_info_of(growth).place_sound, cb::Sound::kSourceBlocks, p.x + 0.5, p.y + 0.5, p.z + 0.5,
-                         1.0f, 1.0f);
+            g.play_sound(world::sounds_of(growth).place, cb::Sound::kSourceBlocks, p.x + 0.5, p.y + 0.5, p.z + 0.5, 1.0f, 1.0f);
         }
         return std::max(0, charge - kGrowthSpawnCost);
     }

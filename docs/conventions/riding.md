@@ -82,6 +82,8 @@ mob. `driver_of(row)`: that, if it is a player.
 - How a ridden mob is turned is `turn_ridden(row, yaw, pitch)` ("`yRotO = yBodyRot = yHeadRot = getYRot()`"), of a class that has a
   `tickRidden` of its own by its hook (`ClassHooks::ridden`: a happy ghast turns by eight hundredths of the way a tick); what its rider presses is
   `players_[driver].input`.
+- What throws it is that client's to add, too: of an explosion it is told by the vehicle's id (`add_entity_motion`, since 26.4), and the
+  vehicle is thrown by nothing here. And **who sits on something is thrown by no explosion** (`Entity.isPushedByExplosions`).
 - What the client reads to move it has to be told: attributes (`movement_speed`, `jump_strength`, `step_height`), the boost time, the
   saddle (its equipment), the horse's flags.
 - **A mob steers a mob** (`Mob.getControllingPassenger`: whoever sits in front and is no slime, on a mob whose tag does not say NoAI):
@@ -331,9 +333,10 @@ about it. A boat that a player rows does all of that but float and move, and has
   under its floor, a block out to each side. On land its friction is the mean over the blocks whose shape is under it
   (`world::block_meets`) - a lily pad is none, so on pads alone it is in the air. On ice that is 0.98, and it slides for as long as that says.
 - **Out of the air into water** it is put on top of the water at once, if there is room for it (`boat_float`), and has no speed up or down
-  then; how far up that is looked for is how fast it last fell (`BoatWay::last_yd`: `lastYd`, which `checkFallDamage` writes, so whoever
-  moves a boat by other means calls `boat_moved`).
-- **No fall hurts it or anybody in it**, and it lands on nothing: `Kind::boat` sends `phys::move` to `boat_fall`. What a bounce loses of it
+  then; how far up that is looked for is how fast it went down when its last move was over (`BoatWay::last_yd`: `lastYd`, which
+  `checkFallDamage` writes behind what the blocks did - `phys::boat_effects` -, so whoever moves a boat by other means calls `boat_moved`).
+- **No fall hurts it or anybody in it**, and it lands on nothing: `Kind::boat`, asked where a fall ends (`check_fall_damage`). Of the two times
+  that its blocks are asked the first alone counts how far it fell. What a bounce loses of it
   is `Kind::air_drag` (a boat's 1, a cart's 0.95).
 - **Hurts have no cooldown** (`VehicleEntity.hurtServer`): each block of fire, each cell of lava, each cactus is a hit (`boat_burnt`;
   `Body::cacti` counts those).

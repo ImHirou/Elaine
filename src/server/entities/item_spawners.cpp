@@ -13,6 +13,7 @@
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "server/records/scores.hpp"
+#include "server/redstone/dispense.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -29,9 +30,6 @@ namespace {
 
 constexpr i64 kHeardBefore = 36;        // TICKS_BEFORE_ABOUT_TO_SPAWN_SOUND
 constexpr u32 kEventSpawnItem = 3021;   // LevelEvent.PARTICLES_TRIAL_SPAWNER_SPAWN_ITEM
-constexpr u32 kEventFireCharge = 1018;  // LevelEvent.SOUND_BLAZE_FIREBALL (FireChargeItem's overrideDispenseEvent)
-constexpr u32 kEventRocket = 1004;      // LevelEvent.SOUND_FIREWORK_SHOOT (FireworkRocketItem's)
-constexpr u32 kEventWindCharge = 1051;  // LevelEvent.SOUND_WIND_CHARGE_SHOOT (WindChargeItem's)
 
 }  // namespace
 
@@ -129,11 +127,23 @@ void Game::item_spawner_lets_go(u32 slot, BlockPos at) {
     const double from[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
     const double down[3] = {0.0, -1.0, 0.0};
     const Uuid its_own = ents_.uuid[row];
-    // DispenseConfig.overrideDispenseEvent
-    if (stack.item() == gen::item::kFireCharge) level_event(kEventFireCharge, at, 0);
-    if (stack.item() == gen::item::kFireworkRocket) level_event(kEventRocket, at, 0);
-    if (stack.item() == gen::item::kWindCharge) level_event(kEventWindCharge, at, 0);
-    const u32 shot = shoot_stack(from, down, stack, kPickupDisallowed);
+    // Shot as a dispenser shoots it, and heard as that says, where it says anything (dispenseConfig.sound().ifPresent).
+    u32 shot = kNone;
+    if (shot_as(stack.item())) {
+        ShotBy by;
+        shot_by(stack, by);
+        const bool own = static_cast<bool>(by.written);
+        if (own || by.row.sound != gen::dispense::kNoSound) {
+            const packs::Draws draws = provider_draws();
+            const float volume = dispense_drawn(by.row.volume, draws), pitch = dispense_drawn(by.row.pitch, draws);
+            constexpr u32 kSource = cb::Sound::kSourceNeutral;
+            if (own)
+                play_sound(by.written, kNone, kSource, from[0], from[1], from[2], volume, pitch);
+            else
+                play_sound(by.row.sound, kSource, from[0], from[1], from[2], volume, pitch);
+        }
+        shot = shoot_stack(from, down, stack, by.row.power, by.row.uncertainty, kPickupDisallowed);
+    }
     u32 made = shot;
     if (shot == kNone) {  // "new ItemEntity(level, getX(), getY(), getZ(), item)": whoever stands there has it at once
         const double vx = random_double() * 0.2 - 0.1, vz = random_double() * 0.2 - 0.1;

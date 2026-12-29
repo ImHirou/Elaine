@@ -2,10 +2,9 @@
 // A chunk as bytes: what a region file holds for it (deflated there, world/region.hpp), and the
 // chunk outside the world that a worker makes of those bytes.
 //
-//   u8  version (6; a chunk of version 5 does not say its data version, for it is of older::kUnsaid; one of version 4 is one
-//   without
-//       the last part besides, of version 3 without the last two, of version 2 without the last three, of version 1 without the
-//       last four)
+//   u8  version (7; a chunk of version 6 has the biomes of its cells of four blocks; one of version 5 does not say its data
+//       version besides, for it is of older::kUnsaid; one of version 4 is one without the last part besides, of version 3 without
+//       the last two, of version 2 without the last three, of version 1 without the last four)
 //   u8  flags     1 lit: its light is final, lighting it again is not needed
 //                 2 modified: something changed it since the generator made it
 //                 4 terrain: sections and light follow. Without: nothing was stored of its blocks
@@ -25,7 +24,9 @@
 //       chunk of 24 sections begins at -4 and one of 16 at 0, as the three dimensions of the game do: theirs are written so
 //   per section       u8 bits: 0 (u16 state) | 1..8 (u16 n, n x u16 palette, 512 x bits bytes of
 //                     indices) | 16 (4096 x u16); the same dense layout as in memory
-//                     u16 biome, u8 n: 0, or n x u16 palette + 64 index bytes
+//                     u16 biome, u8 bits: 0, all its blocks have that one | 1..8 (u16 n, n x u16 palette, 512 x bits
+//                     bytes of indices) | 16 (u16 0, 4096 x u16). A chunk of a version before 7 has those of its cells of
+//                     four blocks: u16 biome, u8 n: 0, or n x u16 palette + 64 index bytes (ChunkGenerator::upscale_cells)
 //   per light section sky, then block: u8 0 absent | 1 no array (u8 value) | 2 folded (u8 value)
 //                     | 3 (2048 bytes). What is saved is the layer as it is, empty ones included:
 //                     a chunk comes back with the light it left with
@@ -81,8 +82,10 @@ struct ChunkParts {
 // where `now` is, if it is neither of the two.
 constexpr i32 lowest_unsaid(u32 sections, i32 now) { return sections == 24 ? -4 : sections == 16 ? 0 : now; }
 
-// Appends the chunk to `out`. The chunk is only read. `lowest`: its dimension's min_section.
-void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out, i32 lowest);
+// Appends the chunk to `out`. The chunk is only read. `lowest`: its dimension's min_section. `cells`: the biomes of its cells of
+// four blocks (blocks_of_cells), where nothing is known of its blocks': they are written as 26.3 wrote them, and what they make
+// of the blocks is found when the chunk is read, with those around it.
+void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out, i32 lowest, const u16* cells = nullptr);
 inline void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
     encode_chunk(c, parts, out, lowest_unsaid(c.sections_count, 0));
 }
@@ -136,8 +139,16 @@ struct LoadedChunk {
 // A generator that makes chunks in stages (ChunkGenerator::staged) is not run from here. Where
 // the blocks are its to make, `out` has everything but them and says so (`unmade`): the caller has
 // the chunk made (world/gen_pipeline.hpp) and hands it to made_chunk.
+//
+// One whose file has the biomes of its cells (has_cells) is made with what is known of those around it, `around`, and is to be
+// written once it was: from then on its blocks have their biomes for good, whatever comes to lie beside them.
 bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, ChunkGenerator& gen, LoadedChunk& out,
-                std::string& err);
+                std::string& err, const CellsAround* around = nullptr);
+bool has_cells(std::span<const u8> blob);
+// The cells that the chunk at (cx + dx, cz + dz) has beside the one at (cx, cz), out of its bytes, whichever version they are of:
+// of one that has its blocks' biomes a cell's is that of a block that went by it. A chunk that cannot be read, or has no blocks,
+// is none that is known.
+void cells_from(std::span<const u8> blob, i32 dx, i32 dz, i32 cx, i32 cz, const Layout& l, i64 zoom_seed, CellsAround& out);
 // The blocks of a chunk load_chunk left unmade - what the generator's stages made of it, which is
 // empty afterwards - and what follows from them.
 void made_chunk(GenChunk& made, const Layout& l, LoadedChunk& out);

@@ -26,6 +26,8 @@ import re
 # wolf::kVariantOf: the tags that they are made of name no biome of a pack's but in a pack, and then VariantChoice says it) and what a
 # villager is (mobs::kVillagerOf: VillagerType.BY_BIOME is a list in the code): who asks them of a biome beyond their end says the default.
 BASES: dict[str, tuple[str, int, int]] = {
+    "block_sound::kSets": ("block_sound_set", 1, 0),
+    "dispense::kLists": ("dispense_behavior", 1, 0),
     "chat_type::kChat": ("chat_type", 1, 0),
     "combat::kDoes": ("enchantment", 1, 0),
     "combat::kSlots": ("enchantment", 1, 0),
@@ -81,7 +83,7 @@ WORLDGEN = {
         kSetIce kSetFeaturesCannotReplace kMineshaftBlocking kMoreFrequentDrowned kCoralNautilus kMonumentSurrounding""",
     "worldgen::tpl": "kTemplates kPalettes kTags kJigsaws kEntities kNames kBlockBytes kBytes",
 }
-LONGER = {"timeline::kMarkers", "loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
+LONGER = {"dispense::kBehaviors", "timeline::kMarkers", "loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kPlaces", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches",
           "spawning::kCosts", "spawning::kEntries", "spawning::kOverrides"}
 LONGER |= {f"{space}::{name}" for space, names in WORLDGEN.items() for name in names.split()}
 

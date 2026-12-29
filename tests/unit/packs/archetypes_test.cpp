@@ -3,12 +3,14 @@
 //
 // What no file of the jar's says, each with a pack below: items as a list, or one by its name; an item of two archetypes; one
 // that is swallowed and of none, and one of an archetype that is not swallowed; a contact damage that is drawn, or has the cube
-// behind it; an explosion that burns; a sound that is written out; no attributes at all.
+// behind it; an explosion that burns; a sound that is written out, and none; no attributes at all; what a cube does where it
+// goes, but for the jar's one disk of ice.
 #include <map>
 
 #include "numbers.hpp"
 #include "oracle.hpp"
 #include "proto/sounds.hpp"
+#include "server/packs/enchantment_effects.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
@@ -35,10 +37,11 @@ struct Whole {
     cube::Archetype row;
     std::vector<std::tuple<std::string, double, u32, u32>> given;
     std::vector<std::tuple<u32, bool, u32, float>> touches;
+    u32 places;
 };
 Whole whole(const cube::Archetype& row, const cube::Given* given, const cube::Touch* touches) {
-    Whole out{row, {}, {}};
-    out.row.given = out.row.touch = 0;
+    Whole out{row, {}, {}, row.place_count};
+    out.row.given = out.row.touch = out.row.place = 0;
     for (const cube::Given& g : std::span(given + row.given, row.given_count))
         out.given.emplace_back(g.id, g.amount, g.operation, g.attribute);
     for (const cube::Touch& t : std::span(touches + row.touch, row.touch_count))
@@ -96,6 +99,7 @@ TEST(PackCubesOracle, OfTheJarsFilesAreTheProgramsRows) {
     read_archetypes(jar.reading(), made);
     same_given(made.rows.made_for(cube::kGiven), cube::jar::kGiven);
     EXPECT_TRUE(oracle::same_rows(made.rows.made_for(cube::kTouches), cube::jar::kTouches));
+    EXPECT_TRUE(oracle::same_rows(made.rows.made_for(cube::kPlaces), cube::jar::kPlaces));
     EXPECT_TRUE(oracle::same_rows(made.rows.made_for(cube::kArchetypes), cube::jar::kArchetypes));
     EXPECT_TRUE(oracle::same_rows(made.rows.made_for(cube::kSwallowed), cube::jar::kSwallowed));
 }
@@ -114,6 +118,7 @@ TEST(PackCubesOracle, OfTheSameFilesInAPackAreTheSameRows) {
         EXPECT_TRUE(oracle::same_rows(std::span(&a.row, 1), std::span(&b.row, 1)));
         EXPECT_EQ(a.given, b.given);
         EXPECT_EQ(a.touches, b.touches);
+        EXPECT_EQ(a.places, b.places);
     };
     for (u32 i = 1; i <= kJars; ++i)
         same(whole(rows[i + kJars], given.data(), touches.data()),
@@ -126,6 +131,7 @@ TEST(PackCubesOracle, OfTheSameFilesInAPackAreTheSameRows) {
         const cube::Archetype &both = rows[now->archetype], &one = cube::jar::kArchetypes[jars.archetype];
         EXPECT_EQ(both.given_count, 2 * one.given_count);
         EXPECT_EQ(both.touch_count, 2 * one.touch_count);
+        EXPECT_EQ(both.place_count, 2 * one.place_count);
         EXPECT_EQ(both.fuse, one.fuse);
         EXPECT_EQ(both.hit_sound, one.hit_sound);
     }
@@ -205,6 +211,61 @@ TEST_F(PackCubes, WhatIsNoArchetypeIsNamed) {
     read({"a"});
     EXPECT_EQ(wrong.size(), files.size()) << testing::PrintToString(wrong);
     EXPECT_EQ(made_by(it::kStick).touch_count, 1);
+}
+
+// What a cube does where it goes: read as an enchantment's `location_changed`, of all archetypes once a pack says something of
+// one.
+TEST_F(PackCubes, WhatItDoesWhereItGoes) {
+    const auto effects = [](const std::string& all) { return "\"location_based_effects\":" + all; };
+    const std::string quick =
+                          "{\"effect\":{\"type\":\"attribute\",\"id\":\"x:q\",\"attribute\":\"movement_speed\",\"amount\":0.5,"
+                          "\"operation\":\"add_value\"},\"requirements\":{\"type\":\"weather_check\",\"raining\":true}}",
+                      burns = "{\"effect\":{\"type\":\"ignite\",\"duration\":2}}";
+    put("a", {"x/sulfur_cube_archetype/a.json=" + archetype("[\"stick\",\"diamond\"]", effects("[" + quick + "," + burns + "]")),
+              "x/sulfur_cube_archetype/b.json=" + archetype("\"diamond\"", effects("[" + burns + "]")),
+              "x/sulfur_cube_archetype/c.json=" + archetype("\"apple\"", effects("[]")),
+              // A number that its context has not (ENCHANTED_LOCATION has no attacker); no effect at all; no list.
+              "x/sulfur_cube_archetype/w0.json=" +
+                  archetype("\"stick\"",
+                            effects("[{\"effect\":{\"type\":\"ignite\",\"duration\":1},\"requirements\":{\"type\":"
+                                    "\"int_value_check\",\"value\":{\"type\":\"score\",\"target\":\"attacker\",\"score\":\"a\"},"
+                                    "\"range\":1}}]")),
+              "x/sulfur_cube_archetype/w1.json=" + archetype("\"stick\"", effects("[{}]")),
+              "x/sulfur_cube_archetype/w2.json=" + archetype("\"stick\"", effects("{}"))});
+    read({"a"});
+    EXPECT_EQ(wrong.size(), 3u) << testing::PrintToString(wrong);
+    ASSERT_NE(made.start.effects, nullptr);
+    const auto& cubes = made.start.effects->cubes;
+    const auto number = [](std::string_view id) { return reg::find(reg::registries[reg::sulfur_cube_archetype::kRegistry], id); };
+    ASSERT_GT(cubes.size(), number("x:c"));
+    using Does = proto::gen::combat::Does;
+    const auto does = [&](std::string_view id) { return cubes[number(id)]; };
+    ASSERT_TRUE(does("x:a") && does("x:b") && does("minecraft:cold"));
+    EXPECT_TRUE(!does("x:c") && !does("minecraft:hot") && !does("x:w0"));
+    const auto& list = does("x:a")->effects_of(Does::kDoesLocationChanged);
+    ASSERT_EQ(list.size(), 2u);
+    EXPECT_TRUE(list[0].effect.kind == EntityEffect::kAttribute && !list[0].needs.condition.empty());
+    EXPECT_TRUE(list[1].effect.kind == EntityEffect::kIgnite && list[1].needs.condition.empty());
+    EXPECT_TRUE(does("minecraft:cold")->of_the_jar && !does("x:a")->of_the_jar);
+    EXPECT_EQ(does("minecraft:cold")->effects_of(Does::kDoesLocationChanged)[0].effect.kind, EntityEffect::kReplaceDisk);
+    // The rows say of which archetypes there is something: of a diamond two, of blue ice the jar's, of an apple none.
+    const cube::Archetype &stick = made_by(it::kStick), &diamond = made_by(it::kDiamond), &ice = made_by(it::kBlueIce);
+    ASSERT_TRUE(stick.place_count == 1 && diamond.place_count == 2 && ice.place_count == 1);
+    EXPECT_EQ(made_by(it::kApple).place_count, 0);
+    EXPECT_TRUE(cube::kPlaces[stick.place].archetype == number("x:a") && !cube::kPlaces[stick.place].disk);
+    EXPECT_EQ(cube::kPlaces[diamond.place + 1].archetype, number("x:b"));
+    EXPECT_TRUE(cube::kPlaces[ice.place].archetype == number("minecraft:cold") && cube::kPlaces[ice.place].disk);
+}
+
+// A sound that is not said is none (Optional): it is hit and pushed in silence.
+TEST_F(PackCubes, ASoundMayBeNone) {
+    put("a", {"x/sulfur_cube_archetype/a.json={\"items\":\"stick\",\"attribute_modifiers\":[],\"knockback_modifiers\":{"
+              "\"horizontal_power\":1,\"vertical_power\":1},\"sound_settings\":{\"push_sound_impulse_threshold\":1,"
+              "\"push_sound_cooldown\":1}}"});
+    read({"a"});
+    EXPECT_EQ(wrong, Strings{});
+    EXPECT_TRUE(made_by(it::kStick).hit_sound == proto::gen::mobs::kNoSound &&
+                made_by(it::kStick).push_sound == proto::gen::mobs::kNoSound);
 }
 
 // How much a touch hurts, of the kinds that no file of the jar's has: each field is where ball::sample looks for it.

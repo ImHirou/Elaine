@@ -111,15 +111,19 @@ Game::Used Game::use_bucket(u32 pi, const ItemStack& held, u32 hand) {
     if (!taken) return Used::kPass;
     award_stat(pi, stat::used(item));
     // getPickupSound, as Player.playSound: where the player is, to everyone else.
-    play_sound(taken == fluid::kBucket[fluid::kLava]   ? gen::sound::kItemBucketFillLava
-               : taken == gen::item::kPowderSnowBucket ? gen::sound::kItemBucketFillPowderSnow
-                                                       : gen::sound::kItemBucketFill,
-               cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+    play_sound(bucket_filled_sound(taken), cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
     game_event(events::kFluidPickup, pos, pi);
     ItemStack full;
     filled_result(pi, hand, ItemStack(taken, 1), true, &full);
     Criteria::filled_bucket(*this, pi, full);  // ("taken", which is nothing any more where it went into the inventory)
     return Used::kSuccess;
+}
+
+// BucketPickup.getPickupSound, by the bucket that pickup_block has given.
+u32 Game::bucket_filled_sound(u32 taken) {
+    return taken == fluid::kBucket[fluid::kLava]   ? gen::sound::kItemBucketFillLava
+           : taken == gen::item::kPowderSnowBucket ? gen::sound::kItemBucketFillPowderSnow
+                                                   : gen::sound::kItemBucketFill;
 }
 
 // BucketItem.emptyContents: the fluid into the block at `pos` - if that is air, or gives way to

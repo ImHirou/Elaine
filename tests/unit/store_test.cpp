@@ -18,17 +18,20 @@
 #include "block_entity_tags.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt_bytes.hpp"
+#include "older_bytes.hpp"
 #include "proto/frame.hpp"
 #include "proto/wire.hpp"
 #include "server/save/import.hpp"
 #include "server/save/import_structures.hpp"
 #include "server/save/persist.hpp"
 #include "temp_dir.hpp"
+#include "world/biomes.hpp"
 #include "world/chunk_codec.hpp"
 #include "world/chunk_io.hpp"
 #include "world/dimension.hpp"
 #include "world/gen_pipeline.hpp"
 #include "world/region.hpp"
+#include "worldgen/climate.hpp"
 #include "worldgen/structure.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -363,10 +366,17 @@ TEST(ChunkBytes, SectionsOfEveryWidthBiomesAndLightComeBack) {
     c.sections[10].set(alloc, 6, static_cast<BlockState>(blk::kGlass));
     c.sections[10].set(alloc, 6, kAir);
     blocks[10][5] = static_cast<BlockState>(blk::kStone);
+    // Two sections of several biomes: a palette, and more than one holds.
     BiomeSection biomes[kMaxSections];
-    biomes[3].count = 3;
-    for (u32 i = 0; i < 64; ++i) biomes[3].index[i] = static_cast<u8>(rng() % 3);
-    biomes[3].palette[0] = 7, biomes[3].palette[1] = 1, biomes[3].palette[2] = 40;
+    std::vector<u16> its_biomes[2];
+    ChunkArena biome_arena;
+    for (u32 k = 0; k < 2; ++k) {
+        for (u32 i = 0; i < Section::kVolume; ++i)
+            its_biomes[k].push_back(static_cast<u16>(k ? rng() % biome_count() : std::array{7, 1, 40}[rng() % 3]));
+        if (k)
+            for (u32 i = 0; i < 300; ++i) its_biomes[k][i * 3] = static_cast<u16>(i % biome_count());
+        biomes[3 + k] = pack_biomes(its_biomes[k].data(), c.biome[3 + k], [&](usize n) { return biome_arena.alloc(n); });
+    }
     c.biomes = biomes;
     u8 array[LightLayer::kBytes];
     for (u8& b : array) b = static_cast<u8>(rng());
@@ -398,9 +408,9 @@ TEST(ChunkBytes, SectionsOfEveryWidthBiomesAndLightComeBack) {
     }
     ASSERT_NE(r.biomes, nullptr);
     EXPECT_EQ(r.biomes[3].count, 3);
-    EXPECT_EQ(0, std::memcmp(r.biomes[3].index, biomes[3].index, 64));
-    EXPECT_EQ(r.biomes[3].palette[2], 40);
-    EXPECT_EQ(r.biomes[0].count, 0);
+    for (u32 i = 0; i < Section::kVolume; ++i)
+        for (u32 k = 0; k < 2; ++k) ASSERT_EQ(r.biome_at(3 + k, i), its_biomes[k][i]) << k << ", block " << i;
+    EXPECT_EQ(r.biomes[0].bits, 0);
     EXPECT_EQ(r.sky[0].v, 1u);
     EXPECT_EQ(r.sky[1].v, 16u);
     ASSERT_TRUE(r.sky[2].has_array());
@@ -432,7 +442,10 @@ TEST(ChunkBytes, SectionsOfEveryWidthBiomesAndLightComeBack) {
         LoadedChunk d;
         if (load_chunk(damaged, -3, 77, kOverworld, gen, d, err)) {
             for (u32 si = 0; si < 24; ++si)
-                for (u32 i = 0; i < Section::kVolume; i += 97) ASSERT_LT(d.chunk.sections[si].get(i), state::kCount);
+                for (u32 i = 0; i < Section::kVolume; i += 97) {
+                    ASSERT_LT(d.chunk.sections[si].get(i), state::kCount);
+                    (void)d.chunk.biome_at(si, i);  // (whichever it is: nothing is read past its palette)
+                }
         }
         damaged[at] = was;
     }
@@ -449,10 +462,11 @@ TEST(ChunkBytes, NoBytesMeanTheGenerator) {
     EXPECT_NE(lc.chunk.filled_sections, 0u);
 }
 
-// The biomes of a section on the wire: PalettedContainer over 64 cells (Strategy.createForBiomes) -
+// The biomes of a section on the wire: PalettedContainer over its blocks (Strategy.createForBiomes: 1 to 8 bits are a palette) -
 // read here as the layout in world/chunk_codec.hpp says, not with anything of the encoder's.
 TEST(ChunkBytes, BiomesOfASectionOnTheWire) {
     Section air;  // uniform air: 2 x i16 counts, u8 0, VarInt state
+    ChunkArena arena;
     const auto biomes_of = [&](u32 biome, const BiomeSection* b) {
         std::vector<u8> buf(section_wire_size(air, biome, b) + 64);
         const u8* end = put_section(buf.data(), air, biome, b);
@@ -461,56 +475,103 @@ TEST(ChunkBytes, BiomesOfASectionOnTheWire) {
     };
     // One biome: no bits, its id.
     EXPECT_EQ(biomes_of(41, nullptr), (std::vector<u8>{0, 41}));
-    // Two: a palette, one bit a cell, 64 cells in one long.
-    BiomeSection two;
-    two.count = 2;
-    two.palette[0] = 41, two.palette[1] = 15;
-    u64 expect = 0;
-    for (u32 i = 0; i < 64; ++i) {
-        two.index[i] = static_cast<u8>((i * 7 + i / 5) & 1);
-        expect |= static_cast<u64>(two.index[i]) << i;
-    }
-    {
-        const std::vector<u8> w = biomes_of(41, &two);
+    const BiomeSection none;
+    EXPECT_EQ(biomes_of(41, &none), (std::vector<u8>{0, 41}));
+    // Several: `bits` wide places in a palette of `kinds`, 64 / bits to a long, from its low bits up.
+    std::mt19937 rng(23);
+    for (const auto& [kinds, bits] :
+         {std::pair<u32, u32>{2, 1}, {3, 2}, {5, 3}, {8, 3}, {9, 4}, {17, 5}, {33, 6}, {65, 7}, {200, 8}}) {
+        std::vector<u16> ids(Section::kVolume);
+        for (u32 i = 0; i < ids.size(); ++i) ids[i] = static_cast<u16>(10 + (i < kinds ? i : rng() % kinds) * 3);
+        u16 one = 0;
+        const BiomeSection b = pack_biomes(ids.data(), one, [&](usize n) { return arena.alloc(n); });
+        const std::vector<u8> w = biomes_of(one, &b);
         proto::Reader r(w.data(), w.size());
-        EXPECT_EQ(r.u8v(), 1);
-        EXPECT_EQ(r.varint(), 2u);
-        EXPECT_EQ(r.varint(), 41u);
-        EXPECT_EQ(r.varint(), 15u);
-        EXPECT_EQ(r.be64(), expect);
-        EXPECT_TRUE(r.done());
-    }
-    // Five: three bits, 21 cells to a long, four longs.
-    BiomeSection five;
-    five.count = 5;
-    for (u32 i = 0; i < 5; ++i) five.palette[i] = static_cast<u16>(10 + i);
-    for (u32 i = 0; i < 64; ++i) five.index[i] = static_cast<u8>(i % 5);
-    {
-        const std::vector<u8> w = biomes_of(10, &five);
-        proto::Reader r(w.data(), w.size());
-        EXPECT_EQ(r.u8v(), 3);
-        ASSERT_EQ(r.varint(), 5u);
-        for (u32 i = 0; i < 5; ++i) EXPECT_EQ(r.varint(), 10u + i);
-        u64 longs[4];
+        EXPECT_EQ(r.u8v(), bits) << kinds;
+        ASSERT_EQ(r.varint(), kinds);
+        std::vector<u32> palette;
+        for (u32 i = 0; i < kinds; ++i) palette.push_back(r.varint());
+        const u32 per = 64 / bits;
+        std::vector<u64> longs((Section::kVolume + per - 1) / per);
         for (u64& l : longs) l = r.be64();
-        EXPECT_TRUE(r.done());
-        for (u32 i = 0; i < 64; ++i) EXPECT_EQ((longs[i / 21] >> (i % 21 * 3)) & 7, i % 5) << i;
+        EXPECT_TRUE(r.done()) << kinds;
+        for (u32 i = 0; i < ids.size(); ++i) {
+            const u64 at = (longs[i / per] >> (i % per * bits)) & ((1u << bits) - 1);
+            ASSERT_LT(at, kinds);
+            ASSERT_EQ(palette[at], ids[i]) << kinds << " biomes, block " << i;
+        }
     }
-    // Nine: more than a palette of three bits holds - the registry's ids, ceillog2(count) bits each.
-    BiomeSection nine;
-    nine.count = 9;
-    for (u32 i = 0; i < 9; ++i) nine.palette[i] = static_cast<u16>(i * 7);
-    for (u32 i = 0; i < 64; ++i) nine.index[i] = static_cast<u8>(i % 9);
-    {
-        const u32 bits = static_cast<u32>(std::bit_width(biome_count() - 1)), per = 64 / bits;
-        const std::vector<u8> w = biomes_of(0, &nine);
-        proto::Reader r(w.data(), w.size());
-        EXPECT_EQ(r.u8v(), bits);
-        std::vector<u64> longs((64 + per - 1) / per);
-        for (u64& l : longs) l = r.be64();
-        EXPECT_TRUE(r.done());
-        for (u32 i = 0; i < 64; ++i) EXPECT_EQ((longs[i / per] >> (i % per * bits)) & ((1u << bits) - 1), (i % 9) * 7) << i;
+    // More than a palette of eight bits holds: ids by themselves, as wide as the registry wants them (ceillog2 of its count).
+    std::vector<u8> bytes(Section::kVolume * 2);
+    for (u32 i = 0; i < Section::kVolume; ++i) store_le<u16>(&bytes[2 * i], static_cast<u16>(i * 7 % biome_count()));
+    BiomeSection every;
+    every.bits = BiomeSection::kDirectBits, every.data = bytes.data();
+    const u32 bits = static_cast<u32>(std::bit_width(biome_count() - 1)), per = 64 / bits;
+    const std::vector<u8> w = biomes_of(0, &every);
+    proto::Reader r(w.data(), w.size());
+    EXPECT_EQ(r.u8v(), bits);
+    std::vector<u64> longs((Section::kVolume + per - 1) / per);
+    for (u64& l : longs) l = r.be64();
+    EXPECT_TRUE(r.done());
+    for (u32 i = 0; i < Section::kVolume; ++i)
+        ASSERT_EQ((longs[i / per] >> (i % per * bits)) & ((1u << bits) - 1), i * 7 % biome_count()) << i;
+}
+
+// A chunk as 26.3 kept it - version 5, the biomes of its cells of four blocks -, written out by hand: each block has the biome of
+// the cell nearest to it, and beyond its edge a chunk of a generator that knows no climate goes on as it ends.
+TEST(ChunkBytes, TheCellsOfAnOlderVersionBecomeBlocks) {
+    std::vector<u8> old{5, 4};  // the version; terrain
+    const auto u16_ = [&](u32 v) { old.push_back(static_cast<u8>(v)), old.push_back(static_cast<u8>(v >> 8)); };
+    const auto u32_ = [&](u32 v) { u16_(v & 0xFFFF), u16_(v >> 16); };
+    u32_(3), u32_(static_cast<u32>(-2));
+    old.push_back(24), old.push_back(26);
+    for (u32 si = 0; si < 24; ++si) {
+        old.push_back(0), u16_(0);  // nothing but air
+        if (si != 5) {
+            u16_(si == 6 ? 9 : 4), old.push_back(0);  // one biome
+            continue;
+        }
+        u16_(4), old.push_back(2), u16_(4), u16_(9);  // two: the western half of it 4, the eastern 9
+        for (u32 cell = 0; cell < 64; ++cell) old.push_back(cell & 2 ? 1 : 0);
     }
+    for (u32 li = 0; li < 26 * 2; ++li) old.push_back(0);  // no light
+    for (u32 part = 0; part < 7; ++part) u32_(0);
+    Hills gen;
+    gen.seed_of_zoom = 0x123456789ABCDEFll;
+    LoadedChunk lc;
+    std::string err;
+    ASSERT_TRUE(load_chunk(old, 3, -2, kOverworld, gen, lc, err)) << err;
+    const Chunk& c = lc.chunk;
+    const auto cell_at = [](i32 qx, i32 qy) -> u16 {  // (of the chunk's, by the quart coordinates within it)
+        const i32 si = std::clamp(qy, 0, 95) / 4;
+        return si == 6 ? 9 : si == 5 && std::clamp(qx, 0, 3) >= 2 ? 9 : 4;
+    };
+    u32 moved = 0;
+    for (i32 y = 0; y < 24 * 16; ++y)
+        for (i32 z = 0; z < 16; ++z)
+            for (i32 x = 0; x < 16; ++x) {
+                const worldgen::QuartCell q = worldgen::zoom_cell_of_chunk(gen.seed_of_zoom, 48 + x, y - 64, z - 32);
+                const u16 want = cell_at(q.x - 12, q.y + 16);
+                ASSERT_EQ(c.biome_at(static_cast<u32>(y) >> 4, static_cast<u32>((y & 15) << 8 | z << 4 | x)), want)
+                    << x << ", " << y << ", " << z;
+                moved += want != cell_at(x >> 2, y >> 2);
+            }
+    EXPECT_GT(moved, 100u);  // (the edges are no longer those of the cells)
+    EXPECT_EQ(c.biomes[0].bits, 0);
+    EXPECT_EQ(c.biomes[5].bits, 1);
+    // An index past the palette, and a palette that is none.
+    const auto refused = [&](usize at, u8 value) {
+        std::vector<u8> bad = old;
+        bad[at] = value;
+        LoadedChunk d;
+        return !load_chunk(bad, 3, -2, kOverworld, gen, d, err);
+    };
+    const usize fifth = 12 + 5 * 6;  // section 5: u8 bits, u16 state, u16 biome, u8 count, the palette, the cells
+    ASSERT_EQ(old[fifth + 5], 2);
+    EXPECT_FALSE(refused(fifth + 10, 1));
+    EXPECT_TRUE(refused(fifth + 10, 2));
+    EXPECT_TRUE(refused(fifth + 5, 1));
+    EXPECT_TRUE(refused(fifth + 5, 65));
 }
 
 // ---------------------------------------------------------------------------- a dimension that keeps its chunks
@@ -777,7 +838,7 @@ struct Stages final : ChunkGenerator {
         const u32 top = 2 + Hills::hash(cx, cz) % 5;
         for (u32 i = 0; i < top << 8; ++i) states[i] = static_cast<BlockState>(blk::kStone);
         out.sections[0].assign(out.alloc, states.data());
-        std::fill_n(out.cells, kMaxSections * 64, u16{0});
+        out.one_biome(0);
         for (auto& map : out.height) std::fill(std::begin(map), std::end(map), i16{0});
         made.fetch_add(1);
     }
@@ -937,8 +998,7 @@ TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
         base::ByteBuf bytes;
         encode_chunk(made.chunk, {}, bytes);
         made.chunk.keep = {};
-        std::vector<u8> old(bytes.data, bytes.data + bytes.len - 4);
-        old[0] = 4;
+        const std::vector<u8> old = older_bytes::chunk_of_version(4, {bytes.data, bytes.len - 4});
         ASSERT_TRUE(load_chunk(old, 2, 3, kOverworld, gen, out, err)) << err;
     };
     // (2: looked through for what an import has that is made here, below.)
@@ -1102,8 +1162,7 @@ TEST(ChunkBytes, AnOldChunksEntitiesAreTheGeneratorsToFinalize) {
     base::ByteBuf bytes;
     encode_chunk(made.chunk, {}, bytes);
     made.chunk.keep = {};
-    std::vector<u8> old(bytes.data, bytes.data + bytes.len - 4);
-    old[0] = 4;
+    const std::vector<u8> old = older_bytes::chunk_of_version(4, {bytes.data, bytes.len - 4});
     ASSERT_TRUE(load_chunk(old, -2, 5, kOverworld, gen, back, err)) << err;
     EXPECT_EQ(gen.asked, 1u);
     EXPECT_EQ(gen.x, -2);
@@ -1676,6 +1735,8 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
     put(3, 1, 3, 4);  // a sign
     Bytes sky(2048);
     for (u32 i = 0; i < 2048; ++i) sky[i] = static_cast<u8>(i * 7);
+    std::vector<u64> biomes(64);  // a bit a block, 64 to a long: four layers of the one and four of the other by turns
+    for (u32 w = 0; w < 64; ++w) biomes[w] = w / 16 % 2 ? ~0ull : 0;
     const Bytes section = compound({
         b("Y", static_cast<u8>(-4)),
         c("block_states",
@@ -1687,8 +1748,7 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
                            compound({s("id", "minecraft:furnace"), c("properties", {s("lit", "true")})}),
                            compound({s("id", "minecraft:oak_sign"), c("properties", {s("rotation", "4")})})})),
            long_array("data", data)}),
-        c("biomes",
-          {l("palette", 8, {str("minecraft:plains"), str("minecraft:desert")}), long_array("data", {0xFFFF0000FFFF0000ull})}),
+        c("biomes", {l("palette", 8, {str("minecraft:plains"), str("minecraft:desert")}), long_array("data", biomes)}),
         byte_array("SkyLight", sky),
     });
     const Bytes upper = compound({b("Y", 5), c("block_states", {l("palette", 8, {str("minecraft:stone")})}),
@@ -1713,7 +1773,7 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
         compound({s("id", "minecraft:chest"), i("x", 16 * 7), i("y", -40), i("z", -16 * 3)});  // on air: vanilla drops it
     const Bytes terrain = named_root(compound({
         i("DataVersion", static_cast<u32>(proto::gen::kWorldVersion)),
-        s("Status", "minecraft:full"),
+        s("status", "minecraft:full"),
         i("xPos", 7),
         i("zPos", static_cast<u32>(-3)),
         b("isLightOn", 1),
@@ -1763,13 +1823,13 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
     EXPECT_EQ(ch.sections[0].get(8, 8, 8), kAir);
     EXPECT_EQ(ch.sections[9].get(4, 4, 4), blk::kStone);
     EXPECT_TRUE(ch.sections[9].uniform());
-    // Biomes: two in the lowest section, cell by cell; one in the other.
+    // Biomes: two in the lowest section, block by block; one in the other.
     ASSERT_NE(ch.biomes, nullptr);
     EXPECT_EQ(ch.biomes[0].count, 2);
-    EXPECT_EQ(ch.biomes[0].palette[0], proto::reg::worldgen_biome::kPlains);
-    EXPECT_EQ(ch.biomes[0].palette[1], proto::reg::worldgen_biome::kDesert);
-    for (u32 cell = 0; cell < 64; ++cell) EXPECT_EQ(ch.biomes[0].index[cell], (cell / 16) & 1) << cell;
-    EXPECT_EQ(ch.biomes[9].count, 0);
+    for (u32 i = 0; i < 4096; ++i)
+        ASSERT_EQ(ch.biome_at(0, i), (i >> 10) & 1 ? proto::reg::worldgen_biome::kDesert : proto::reg::worldgen_biome::kPlains)
+            << i;
+    EXPECT_EQ(ch.biomes[9].bits, 0);
     EXPECT_EQ(ch.biome[9], proto::reg::worldgen_biome::kDesert);
     // Light: the layers that were saved, by light section (one below the world is 0).
     ASSERT_TRUE(ch.sky[1].has_array());
@@ -1942,7 +2002,7 @@ TEST(Import, AStructuresBoxesAreReadWhereItStarts) {
 
     // A chunk that is imported with them has them, and one of which nobody looked does not know.
     const Bytes terrain = named_root(compound({i("DataVersion", static_cast<u32>(proto::gen::kWorldVersion)),
-                                               s("Status", "minecraft:full"), i("xPos", 4), i("zPos", 5)}));
+                                               s("status", "minecraft:full"), i("xPos", 4), i("zPos", 5)}));
     nbt::Doc doc, none;
     ASSERT_EQ(doc.parse(terrain, nbt::Form::kNamed, nbt::kTrusted), nbt::Error::kNone);
     server::ImportStats stats;
@@ -1965,7 +2025,7 @@ TEST(Import, WhatIsNotAChunkOfThisVersionIsRefusedOrLeftToTheGenerator) {
     nbt::Doc none;
     // Another data version: refused, with words that say what to do.
     {
-        const Bytes old = named_root(compound({i("DataVersion", 3955), s("Status", "minecraft:full")}));
+        const Bytes old = named_root(compound({i("DataVersion", 3955), s("status", "minecraft:full")}));
         nbt::Doc doc;
         ASSERT_EQ(doc.parse(old, nbt::Form::kNamed, nbt::kTrusted), nbt::Error::kNone);
         base::ByteBuf out;
@@ -1975,7 +2035,7 @@ TEST(Import, WhatIsNotAChunkOfThisVersionIsRefusedOrLeftToTheGenerator) {
     // A block that does not exist.
     {
         const Bytes odd = named_root(
-            compound({i("DataVersion", static_cast<u32>(proto::gen::kWorldVersion)), s("Status", "minecraft:full"),
+            compound({i("DataVersion", static_cast<u32>(proto::gen::kWorldVersion)), s("status", "minecraft:full"),
                       entry(9, "sections",
                             list(10, {compound({b("Y", 0), c("block_states", {l("palette", 8, {str("mod:machine")})})})}))}));
         nbt::Doc doc;
@@ -1986,7 +2046,7 @@ TEST(Import, WhatIsNotAChunkOfThisVersionIsRefusedOrLeftToTheGenerator) {
     }
     // A chunk vanilla had not finished: nothing is kept of it, the generator will make it...
     const Bytes proto_chunk = named_root(compound({i("DataVersion", static_cast<u32>(proto::gen::kWorldVersion)),
-                                                   s("Status", "minecraft:features"), lng("InhabitedTime", 5)}));
+                                                   s("status", "minecraft:features"), lng("InhabitedTime", 5)}));
     nbt::Doc unfinished;
     ASSERT_EQ(unfinished.parse(proto_chunk, nbt::Form::kNamed, nbt::kTrusted), nbt::Error::kNone);
     base::ByteBuf out;

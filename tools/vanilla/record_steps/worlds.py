@@ -36,7 +36,6 @@ def record(p) -> dict:
             p.sync()
         told = dict(a.respawns[-1])
         told["dimension_type"] = a.registries["minecraft:dimension_type"][told["dimension_type"]]
-        del told["seed"]        # (each server's world has one of its own)
         return told
 
     def to(name: str, x: float, y: float, z: float) -> dict:
@@ -58,7 +57,7 @@ def record(p) -> dict:
 
     if "worlds_told" in out:
         steps = out["worlds_told"]
-        steps.append(("a login", {"levels": sorted(a.joined["dimensions"]), "flat": a.joined["is_flat"], "debug": a.joined["is_debug"], "sea": a.joined["sea_level"]}))
+        steps.append(("a login", {"levels": sorted(a.joined["dimensions"]), "flat": a.joined["is_flat"], "sea": a.joined["sea_level"]}))
         for name in ALL:
             mark = len(a.log)
             told = to(name, 8.5, 100, 8.5)

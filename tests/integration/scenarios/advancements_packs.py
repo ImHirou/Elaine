@@ -492,8 +492,7 @@ def advancements_pack_a_reload_keeps_what_was_earned(srv: Server):
     # Without the pack: what was the jar's is there.
     os.unlink(os.path.join(srv.world, "datapacks", "mine", "data", "x", "advancement", "wrong.json"))
     _ground_read(a, 'datapack disable "file/mine"')
-    said = _apacks_said(a, "advancement grant @s only x:kept")
-    assert "advancement.advancementNotFound" in str(said), said
+    assert not_there(a, "advancement grant @s only x:kept", "x:kept", "minecraft:advancement")
     assert _apacks_yes(said_one(a, "execute if entity @a[name=Bob,advancements={minecraft:end/root=true}]"))
     _ground_read(a, 'datapack enable "file/mine"')
     assert of("Bob") == [False, False, False, False, True], of("Bob")

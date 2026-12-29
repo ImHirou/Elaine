@@ -718,7 +718,7 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
             LOG_INFO("world %s: it was saved by an older version of the game%s", out.dir.c_str(),
                      out.writes
                          ? ", and is this version's from now on: no server of an older one opens it again. Each of its files is "
-                           "read as what it is, and is written anew when something in it changes"
+                           "read as what it is, and is this version's when it is next written"
                          : "");
         if ((seeded && !out.once.numbered && !out.once.generation_is_new && !out.of_older_version) || !out.writes) return true;
         return write_meta(meta, out, err);
