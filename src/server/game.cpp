@@ -2023,7 +2023,7 @@ void Game::remove_player(u32 pi) {
     Player& p = players_[pi];
     const Uuid uuid = p.uuid;
     if (LIKELY(!p.put_out)) slot_to_player_[p.reactor][p.slot] = kNone;  // (else it is nobody's already: kick)
-    remember(pi);  // (`/kick @s` names who it was behind that)
+    remember(pi);                                                        // (`/kick @s` names who it was behind that)
     // removePlayerFromWorld: "Steve left the game" first.
     if (LIKELY(s_.options.players.join_messages))
         broadcast_system(Text::translatable("multiplayer.player.left").arg(display_name(pi)).color(text::Color::kYellow), pi);
