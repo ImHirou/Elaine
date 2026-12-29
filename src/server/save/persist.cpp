@@ -5,9 +5,9 @@
 //
 // Written with the wire's own primitives (big-endian, VarInts) and read with proto::Reader:
 //
-//   block entities   u8 version (9; 8 is without what follows; 7 has a crafter's ticks in a u8; 6 has no kind 10; 5 none past 8;
-//   each older one is the same without its last kind), be16 the data version whose numbers these are (record::Of), VarInt count,
-//   then per block entity
+//   block entities   u8 version (9; 8 is without what follows; 7 has a crafter's ticks in a u8; 6 has no kind 10;
+//                      5 none past 8; each older one is the same without its last kind), be16 the data version
+//                      whose numbers these are (record::Of), VarInt count, then per block entity
 //                      u8 xz (x << 4 | z in the chunk), i16 y, VarInt block_entity_type, u8 kind
 //                      kind 0 kept:    VarInt n + n bytes - the tag it came with (an import, a feature
 //                                      that filled it in), as nbt::Doc::write left it; n = 0 for one
@@ -33,16 +33,17 @@
 //                      kind 9 catalyst: a kept tag, then u8 n and the n charges that spread from a sculk catalyst
 //                                      (SculkSpreader.ChargeCursor): i32 x, y, z, u16 charge, u8 decay delay,
 //                                      i32 update delay, u8 the faces it came by (a bit a Direction; 0xFF: none yet)
-//   entities         u8 version (9; 8 is without what follows; 7 has nobody's riders, 6 an item's health in an i8, 5 no kind 6, 4
-//   no kind 5, 3 no
-//                      attributes, 2 no tag behind a record either, 1 no kind 4), be16 the data version, then until the end a
-//                      record - of what rides nothing - and behind it VarInt n and n times VarInt whom it sits on (0: that one,
-//                      i: the i-th of these, who came before it) and the record of who does: everybody on it and on those, but
-//                      players. A record: u8 kind, VarInt entity type, uuid, 3 doubles position, 3 doubles velocity, float yaw,
-//                      pitch, head yaw (passed over: vanilla keeps none), u8 flags (1 on the ground, 2 no gravity), double fall
-//                      distance kind 1 item:    a stack, i16 age (-32768: it has none), i16 pickup delay (32767: never), i16
-//                      health
-//                                      (ItemEntity.addAdditionalSaveData)
+//   entities         u8 version (9; 8 is without what follows; 7 has nobody's riders, 6 an item's health in an i8,
+//                      5 no kind 6, 4 no kind 5, 3 no attributes, 2 no tag behind a record either, 1 no kind 4),
+//                      be16 the data version, then until the end a record - of what rides nothing - and behind it
+//                      VarInt n and n times VarInt whom it sits on (0: that one, i: the i-th of these, who came
+//                      before it) and the record of who does: everybody on it and on those, but players.
+//                      A record:
+//                      u8 kind, VarInt entity type, uuid, 3 doubles position, 3 doubles velocity,
+//                      float yaw, pitch, head yaw (passed over: vanilla keeps none), u8 flags (1 on the ground,
+//                      2 no gravity), double fall distance
+//                      kind 1 item:    a stack, i16 age (-32768: it has none), i16 pickup delay (32767: never),
+//                                      i16 health (ItemEntity.addAdditionalSaveData)
 //                      kind 2 tnt:     i16 fuse
 //                      kind 3 other:   nothing more
 //                      kind 4 falling: VarInt block state, i32 time, u8 flags (1 DropItem, 2 CancelDrop)
