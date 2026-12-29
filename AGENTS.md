@@ -24,7 +24,7 @@ before working there**, and keep it true when the work changes it:
 
 ## Status
 
-Minecraft **26.4**, protocol **778** (one version at a time, `src/proto/gen/current.hpp`). The table of what is
+Minecraft **26.4.1**, protocol **779** (one version at a time, `src/proto/gen/current.hpp`). The table of what is
 done and what is not - network, world and world generation, blocks, block updates, block entities, entities,
 attributes, physics, health, combat, hunger, effects, experience, players, items, commands, time, weather, chat, NBT - is
 `docs/status.md`. It is kept true: work that changes what the server does changes its row. README.md's Roadmap (what is
