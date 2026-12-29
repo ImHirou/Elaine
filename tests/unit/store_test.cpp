@@ -1859,7 +1859,9 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
     proto::Reader r(lc.parts.block_entities.data(), lc.parts.block_entities.size());
     // (the version that knows what redstone, a sculk catalyst and a jukebox keep, and a crafter's time to the last bit; the
     // import writes none of it)
-    EXPECT_EQ(r.u8v(), 8);
+    // ...and says of which data version its numbers are.
+    EXPECT_EQ(r.u8v(), 9);
+    EXPECT_EQ(r.be16(), proto::gen::kWorldVersion);
     ASSERT_EQ(r.varint(), 4u);
     const auto stack = [&]() -> std::pair<u32, u32> {
         const u32 count = r.varint();

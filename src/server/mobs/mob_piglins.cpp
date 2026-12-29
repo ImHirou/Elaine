@@ -403,7 +403,7 @@ void ClassCode<Piglin>::admire(T& t) { ai::set_flag(*t.brain, *t.def, mobs::kMem
 void ClassCode<Piglin>::take_in_off_hand(T& t, ItemStack stack) {
     Game& g = t.g;
     if (const ItemStack had = g.equipment(t.row, eq::kOffhand); !had.empty()) {
-        g.spawn_item(had, g.ents_.x[t.row], g.ents_.y[t.row], g.ents_.z[t.row], 10);  // spawnAtLocation
+        g.spawn_at_location(had, g.ents_.x[t.row], g.ents_.y[t.row], g.ents_.z[t.row]);  // spawnAtLocation
         t.row = g.ents_.by_slot(t.slot);
     }
     const bool barters = stack.item() == it::kGoldIngot;
@@ -453,7 +453,7 @@ void ClassCode<Piglin>::cancel_admiring(T& t) {
     const ItemStack held = g.equipment(t.row, eq::kOffhand);
     if (held.empty()) return;
     g.equip_in_world(t.row, eq::kOffhand, {});
-    g.spawn_item(held, g.ents_.x[t.row], g.ents_.y[t.row], g.ents_.z[t.row], 10);
+    g.spawn_at_location(held, g.ents_.x[t.row], g.ents_.y[t.row], g.ents_.z[t.row]);
     t.row = g.ents_.by_slot(t.slot);
 }
 
@@ -562,7 +562,7 @@ bool ClassCode<Piglin>::can_admire(const T& t, const ItemStack& held) {
 void ClassCode<Piglin>::spill_inventory(Game& g, u32 row, ai::Mind& m) {
     const double x = g.ents_.x[row], y = g.ents_.y[row], z = g.ents_.z[row];
     for (ItemStack& stack : state(m).inventory)
-        if (ItemStack gone = std::exchange(stack, {}); !gone.empty()) g.spawn_item(std::move(gone), x, y, z, 10);
+        if (ItemStack gone = std::exchange(stack, {}); !gone.empty()) g.spawn_at_location(std::move(gone), x, y, z);
 }
 
 // ---------------------------------------------------------------------------- AbstractPiglin

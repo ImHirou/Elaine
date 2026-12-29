@@ -362,9 +362,9 @@ Bytes particle(std::string_view text, u32 ends = ~0u) {
 
 // ParticleArgument: the type, then - where a '{' stands behind it - its options, of each class of them.
 TEST(ParticleArgument, EveryKindOfOptions) {
-    EXPECT_EQ(particle("flame"), Bytes{39});
-    EXPECT_EQ(particle("minecraft:flame 1 2 3", 15), Bytes{39});
-    EXPECT_EQ(particle("flame{color:1}"), Bytes{39}) << "what it has no use for is passed over";
+    EXPECT_EQ(particle("flame"), Bytes{40});
+    EXPECT_EQ(particle("minecraft:flame 1 2 3", 15), Bytes{40});
+    EXPECT_EQ(particle("flame{color:1}"), Bytes{40}) << "what it has no use for is passed over";
     EXPECT_EQ(particle("block{block_state:stone}"), (Bytes{1, 1}));
     EXPECT_EQ(particle("block_marker{block_state:{id:stone}}"), (Bytes{2, 1}));
     EXPECT_EQ(particle("dust{color:[1,0,0],scale:2}"), Bytes{21} + be32(0xFFFF0000) + f32(2));
@@ -375,17 +375,17 @@ TEST(ParticleArgument, EveryKindOfOptions) {
     EXPECT_EQ(particle("entity_effect{color:[1,1,1,0]}"), Bytes{28} + be32(0x00FFFFFF));
     EXPECT_EQ(particle("dragon_breath"), Bytes{15} + f32(1));
     EXPECT_EQ(particle("dragon_breath{power:3}"), Bytes{15} + f32(3));
-    EXPECT_EQ(particle("sculk_charge{roll:1.5}"), Bytes{48} + f32(1.5f));
+    EXPECT_EQ(particle("sculk_charge{roll:1.5}"), Bytes{49} + f32(1.5f));
     EXPECT_EQ(particle("shriek{delay:300}"), (Bytes{115, 0xAC, 0x02}));
-    EXPECT_EQ(particle("item{item:stone}"), (Bytes{57, 1, 1, 0, 0}));
-    EXPECT_EQ(particle("item{item:{id:stone,count:3}}"), (Bytes{57, 1, 3, 0, 0}));
+    EXPECT_EQ(particle("item{item:stone}"), (Bytes{58, 1, 1, 0, 0}));
+    EXPECT_EQ(particle("item{item:{id:stone,count:3}}"), (Bytes{58, 1, 3, 0, 0}));
     // BlockPos: x in the highest 26 bits, z in the next 26, y in the last 12.
     EXPECT_EQ(particle("vibration{destination:{type:block,pos:[1,2,3]},arrival_in_ticks:300}"),
-              Bytes{58} + Bytes{0} + be64((1ull << 38) | (3ull << 12) | 2) + (Bytes{0xAC, 0x02}));
+              Bytes{59} + Bytes{0} + be64((1ull << 38) | (3ull << 12) | 2) + (Bytes{0xAC, 0x02}));
     EXPECT_EQ(particle("vibration{destination:{type:\"minecraft:block\",pos:[I;-1,-1,-1]},arrival_in_ticks:1}"),
-              Bytes{58} + Bytes{0} + be64(~0ull) + Bytes{1});
+              Bytes{59} + Bytes{0} + be64(~0ull) + Bytes{1});
     EXPECT_EQ(particle("trail{target:[1.5,2,-3],color:[0,1,0],duration:20}"),
-              Bytes{59} + f64(1.5) + f64(2) + f64(-3) + be32(0xFF00FF00) + Bytes{20});
+              Bytes{60} + f64(1.5) + f64(2) + f64(-3) + be32(0xFF00FF00) + Bytes{20});
     EXPECT_EQ(particle("geyser{water_blocks:3}"), Bytes{7} + be32(3));
     EXPECT_EQ(particle("geyser_base{water_blocks:3,burst_impulse_base:0.5}"), Bytes{8} + be32(3) + f32(0.5f));
 }

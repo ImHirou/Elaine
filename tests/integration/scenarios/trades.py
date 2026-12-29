@@ -402,7 +402,8 @@ def trades_what_enchants_a_mobs_things_is_a_packs_to_say():
 def trades_a_transformer_may_ask_too_much():
     """What a pack asks of the blocks about a click has an end, and then nothing is made of the block: a box in a box in a box, or a thousand
     questions whether anybody is in the way while a thousand TNT are lit. Nor is anything where vanilla ends in an exception - a noise of a scale
-    so great that a place is no number any more, a number its property cannot be. Whoever clicked goes on playing, and the next tick has its own."""
+    so great that a place is no number any more. (Of a number that its property cannot be the source is what is made, as it is: 26.4.) Whoever
+    clicked goes on playing, and the next tick has its own."""
     on = lambda predicate: {"type": "rule_based", "rules": [{"if_true": predicate, "then": {"id": "gold_block"}}]}              # noqa: E731
     box = lambda what, n=16: {"type": "volume_match", "min": [-n] * 3, "max": [n] * 3, "match": what}                          # noqa: E731
     noise = {"seed": 1, "scale": 1, "noise": {"base_octave": 0}}
@@ -410,7 +411,7 @@ def trades_a_transformer_may_ask_too_much():
         "boxes": on(box(box(box({"type": "true"})))),
         "crowd": on(box({"type": "any_of", "predicates": [{"type": "unobstructed"}, {"type": "true"}]}, 6)),
         "beyond": {"type": "dual_noise", "variety": [1, 64], "slow_scale": 1e38, "slow_noise": {"base_octave": 0}, "states": ["gold_block"], **noise},
-        "never": {"type": "randomized_int", "source": {"id": "wheat"}, "property": "age", "values": 8},
+        "never": {"type": "randomized_int", "source": {"id": "composter"}, "property": "level", "values": 9},
         "fine": {"type": "dual_noise", "variety": [1, 64], "slow_scale": 1, "slow_noise": {"base_octave": 0}, "states": ["gold_block"], **noise}}
     with _PacksWorld() as w:
         _ground_pack(w.path, "much", {
@@ -428,7 +429,8 @@ def trades_a_transformer_may_ask_too_much():
             return hit(at)[at]
 
         dirt, gold = mc.BLOCK["kDirt"], mc.BLOCK["kGoldBlock"]
-        assert {name: of(name) for name in asked} == {"boxes": dirt, "crowd": gold, "beyond": dirt, "never": dirt, "fine": gold}
+        made = {name: of(name) for name in asked}
+        assert made == {"boxes": dirt, "crowd": gold, "beyond": dirt, "never": mc.BLOCK["kComposter"], "fine": gold}, made
         # (They stand high above her, and she is told of none: her view is what of it is asked about.)
         run_command(a, "function x:tnt", ticks=10)
         assert said_one(a, "execute if entity @e[type=tnt]") == tr("commands.execute.conditional.pass_count", 1000)

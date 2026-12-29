@@ -23,6 +23,23 @@ inline u8* put_of(u8* p, u8 version) {
     static_assert(proto::gen::kWorldVersion <= 0xffff);
     return proto::put_be16(proto::put_u8(p, version), static_cast<u16>(proto::gen::kWorldVersion));
 }
+// What of a chunk's records could not be read: how much, and the first of it in words. The records go into a file of their own
+// then (world::ChunkStore::put_aside), for the chunk is written without it.
+struct Unread {
+    u32 count = 0;
+    std::string first;
+    void add(std::string what) {
+        if (count++ == 0) first = std::move(what);
+    }
+    // Reads a stack; one that is none leaves `to` empty, and is said.
+    void stack(proto::Reader& r, item::ItemStack& to, const world::older::Numbers* old, const char* where) {
+        const item::Verdict v = item::read_kept(r, to, old);
+        if (LIKELY(v == item::Verdict::kOk)) return;
+        to = {};
+        add(std::string("a stack of ") + where +
+            (v == item::Verdict::kUnsupported ? " has something this server does not read" : " is none"));
+    }
+};
 // False: of a form (`newest` is ours), or of a version of the game, that this server does not read.
 inline bool read_of(proto::Reader& r, u8 newest, Of& of) {
     of.version = r.u8v();

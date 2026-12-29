@@ -281,16 +281,16 @@ TEST_F(GenerationEdges, WhatRoundsIsLeftRoom) {
     hold(edges);
 }
 
-// A cell from the bottom of the world to its top: every block of it rounds the same way.
+// A cell from the bottom of the world to its top, as high as there are any: what its topmost blocks come to may round beyond the
+// corner over them.
 TEST_F(GenerationEdges, ACellMayBeAsHighAsTheWorld) {
-    const double rise = 384 * 1.5002 * 1.1920928955078125e-7;
+    const double rise = 64 * 1.5002 * 1.1920928955078125e-7;
     const std::string flat = of_two("add", slope(0, 9, 0, 0, "x"), slope(0, 9, 0, 0, "z"));
     Edge e{"one cell"};
-    e.its.noise = R"({"min_y":0,"height":384})";
-    e.its.density =
-        choice(cells(of_two("add", slope(0, 384, 1, 1 + rise), flat), 4, 384), "-1", number(1 + rise + 2.1e-5), "1", "-1");
+    e.its.noise = R"({"min_y":0,"height":64})";
+    e.its.density = choice(cells(of_two("add", slope(0, 64, 1, 1 + rise), flat), 4, 64), "-1", number(1 + rise), "1", "-1");
     e.chunks = 1;
-    hold({e}, 0, 384);
+    hold({e}, 0, 64);
 }
 
 // The cells of a world are as small as the smallest that a function of it is interpolated in, and a larger one's hold some of

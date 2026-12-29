@@ -403,7 +403,8 @@ TEST(LocalCoordinates, GoAlongWhereOneLooksByVanillasSines) {
     }
 }
 
-// LocalCoordinates.XZ.apply, the same way: two of them go over the ground, however high or low one looks.
+// LocalCoordinates.XZ.apply, the same way (and by 26.4's table of sines, whose nearest step it takes): two of them go over the
+// ground, however high or low one looks.
 TEST(LocalCoordinates, OfTwoGoOverTheGround) {
     struct Case {
         double from[3];

@@ -24,7 +24,7 @@ generator has a table for - it stops at the first that is not - or in `UNPORTED_
 would take; `world::block_transform` reads the table, `Game::transform_block` runs it. Where a data pack says something of `block_transformer/`,
 or changes a tag that the jar's name, all of them are trees (`packs::BlockTransformers`, `Library::transformers`) and the table is not asked: `transform_by_rows` and
 `transform_by_packs` each fill a `Transformed`, and what comes of that is one piece of code. What the trees of all clicks of a tick may ask together
-is `transform_left_` (some three milliseconds). A stack is used up (`BlockTransform::consumes`: by the honeycomb's, not by the axe's), or worn, ahead of the block, as in
+is `transform_left_` (some three milliseconds). A stack is used up (`BlockTransform::consumes`: a transform says so unless it says otherwise, as those do that scrape copper), or worn, ahead of the block, as in
 vanilla: what the block sets off finds it so. **Honeycomb has a class and no such component**: a player waxes by `HoneycombItem.useOn` (`Game::use_honeycomb`); the entry `minecraft:honeycomb` is
 there for its `dispense_behavior`, which runs it with nobody's hand (`Game::transform_by_nobody`) - and for a stack that says it.
 

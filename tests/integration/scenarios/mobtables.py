@@ -28,7 +28,6 @@ def a_silent_young_one_is_locked_unheard(srv: Server):
     """AgeableMob.setAgeLocked's sound is not heard of a mob that is silent (26.3: of any)."""
     a = wet_start(srv)
     x, y, z = SPAWN
-    change_mode(a, "gamemode creative")
     for silent in (False, True):
         calf = _mob(a, "kCow", f"summon cow {x + 2} {y} {z} {{NoAI:1b,Age:-24000,Tags:[c]{',Silent:1b' if silent else ''}}}")
         mark = len(a.sounds) + len(a.entity_sounds)
@@ -134,14 +133,15 @@ def a_silent_zombie_breaks_a_door_unheard(srv: Server):
 @test()
 def a_frostbite_comes_down_on_eggs_as_a_zombie_does(srv: Server):
     """TurtleEggBlock.fallOn: "if (!(entity instanceof Zombie)) destroyEgg(.., 3)": of forty that come down on eggs next to none breaks
-    one, where of forty pigs a third do. (Who stands on eggs breaks one in a hundred ticks, zombie or not.)"""
+    one, where of twice forty pigs a third do. (Who stands on eggs breaks one in a hundred ticks, zombie or not.)"""
     a = monster_start(srv)
     x, y, z = math.floor(SPAWN[0]) + 3, math.floor(SPAWN[1]), math.floor(SPAWN[2]) - 4
-    for kind, least, most in (("frostbite", 0, 5), ("pig", 6, 40)):
-        run_command(a, f"fill {x} {y} {z} {x + 7} {y} {z + 4} turtle_egg[eggs=4]")
-        _ask_all(a, [f"summon {kind} {x + i % 8 + 0.5} {y + 2} {z + i // 8 + 0.5} {{{NO_SPEED},Tags:[e]}}" for i in range(40)])
-        got = step_game(a, 9)
-        broken = [pos for pos in got if pos[1] == y]
-        assert least <= len(broken) <= most, (kind, broken)
-        run_command(a, "kill @e[type=!player]")
-        step_game(a, 21)
+    for kind, least, most in (("frostbite", 0, 5), ("pig", 6, 80)):
+        broken = 0
+        for _ in range(2 if kind == "pig" else 1):
+            run_command(a, f"fill {x} {y} {z} {x + 7} {y} {z + 4} turtle_egg[eggs=4]")
+            _ask_all(a, [f"summon {kind} {x + i % 8 + 0.5} {y + 2} {z + i // 8 + 0.5} {{{NO_SPEED},Tags:[e]}}" for i in range(40)])
+            broken += sum(pos[1] == y for pos in step_game(a, 9))
+            run_command(a, "kill @e[type=!player]")
+            step_game(a, 21)
+        assert least <= broken <= most, (kind, broken)

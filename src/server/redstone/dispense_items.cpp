@@ -8,7 +8,7 @@
 // vanilla.
 //
 // What makes somebody of a stack copies its components, and nobody stands behind a dispenser who could pay: dispenser_may_use is
-// asked first, and where it says no the stack stays, with a click (which vanilla never has it do).
+// asked behind all that refuses, and where it says no the stack stays, with a click (which vanilla never has it do).
 #include <algorithm>
 #include <cmath>
 
@@ -161,7 +161,10 @@ Game::Dispensed Game::dispense_one(Dispensing& d, const gd::Behavior& does) {
                                   (pos.z + 0.5) + (does.scale * world::kStepZ[facing] + does.offset[2])};
             // (An offset is any number - a pack's, a stack's -, and what follows counts cells from the place: outside of where
             // `/summon` makes anybody nobody is made. Level.isInSpawnableBounds, which vanilla does not ask.)
-            if (UNLIKELY(!(std::abs(at[0]) < 3.0e7 && std::abs(at[2]) < 3.0e7 && std::abs(at[1]) < 2.0e7)))
+            // Nor where no chunk is: vanilla brings none in for it, and keeps the shot in a section by itself until somebody
+            // comes - here an entity is its chunk's, which would be made and kept for it.
+            if (UNLIKELY(!(std::abs(at[0]) < 3.0e7 && std::abs(at[2]) < 3.0e7 && std::abs(at[1]) < 2.0e7)) ||
+                !world_.find(chunk_of(at[0]), chunk_of(at[2])))
                 return Dispensed::kStopped;
             const double towards[3] = {static_cast<double>(world::kStepX[facing]), static_cast<double>(world::kStepY[facing]),
                                        static_cast<double>(world::kStepZ[facing])};
@@ -248,25 +251,27 @@ Game::Dispensed Game::dispense_one(Dispensing& d, const gd::Behavior& does) {
         case kSpawnWitherFromWitherSkeletonSkull:
             return dispense_wither_head(front, facing, stack.item()) ? used_up() : Dispensed::kFailed;
         case kPlaceArmorStand:  // (where none can be made it "succeeds" all the same, and stays)
-            if (!dispenser_may_use(stack)) return Dispensed::kStopped;
+            if (ents_.full() || !dispenser_may_use(stack)) return Dispensed::kStopped;
             if (dispense_armor_stand(front, facing, stack)) stack.shrink(1);
             return Dispensed::kDone;
-        case kPlaceBoat:
-            // Beside it, on water - or, where it cannot, the next thing that is tried.
-            if (!dispenser_may_use(stack)) return Dispensed::kStopped;  // (what it is called, its data: the boat's then)
-            return dispense_boat(pos, facing, stack.with_count(1)) ? used_up() : Dispensed::kFailed;
-        case kPlaceMinecart:
-            if (!dispenser_may_use(stack)) return Dispensed::kStopped;
-            return dispense_minecart(pos, facing, stack.with_count(1)) ? used_up() : Dispensed::kFailed;
-        case kPlaceBlock: return dispense_block(pos, facing, stack) ? Dispensed::kDone : Dispensed::kFailed;
+        case kPlaceBoat: {  // beside it, on water - or, where it cannot, the next thing that is tried
+            const Dispensed came = dispense_boat(pos, facing, stack);
+            return came == Dispensed::kDone ? used_up() : came;
+        }
+        case kPlaceMinecart: {
+            const Dispensed came = dispense_minecart(pos, facing, stack);
+            return came == Dispensed::kDone ? used_up() : came;
+        }
+        case kPlaceBlock: return dispense_block(pos, facing, stack);
         case kSpawnMob: {
             // "TypedEntityData.getType(dispensed)", then "type.spawn(level, dispensed, null, source.pos().relative(direction),
             // DISPENSER, direction != UP, false)": in peace no monster comes of it.
             const EggType egg = egg_type(stack);
-            if (!egg.ok) return Dispensed::kFailed;
-            if (!dispenser_may_use(stack)) return Dispensed::kStopped;
-            if (!can_spawn(egg.type) || hatch(kNone, stack, egg, front, facing != world::kUp, false) == kNone)
-                return Dispensed::kFailed;
+            if (!egg.ok || !can_spawn(egg.type)) return Dispensed::kFailed;
+            // (An egg of what cannot be made here has been paid for, and is not tried twice.)
+            if (ents_.full() || !dispenser_may_use(stack) ||
+                hatch(kNone, stack, egg, front, facing != world::kUp, false) == kNone)
+                return Dispensed::kStopped;
             game_event(events::kEntityPlace, pos);  // (at the dispenser)
             return used_up();
         }

@@ -76,6 +76,8 @@ struct RegionFile {
 // Read and inflate the chunk an entry points at. False (with `err`) if the bytes are not what the
 // entry says - a short read, a checksum that does not match, a stream that does not inflate.
 bool region_read(base::File fd, const RegionEntry& e, std::vector<u8>& raw, std::string& err);
+// ...and what the file holds there, deflated as it is, whether the entry's checksum is its or not. False: a short read.
+bool region_stored(base::File fd, const RegionEntry& e, std::vector<u8>& stored, std::string& err);
 
 // Deflate / inflate with the calling thread's own (de)compressor.
 void deflate_bytes(std::span<const u8> raw, std::vector<u8>& out);

@@ -248,11 +248,11 @@ struct ClassCode<Allay> {
         const u32 slot = g.ents_.slot[row];
         const double x = g.ents_.x[row], y = g.ents_.y[row], z = g.ents_.z[row];
         if (ItemStack carried = std::exchange(state(*g.mind_of(slot)).carried, {}); !carried.empty())
-            g.spawn_item(std::move(carried), x, y, z, 10);  // spawnAtLocation
+            g.spawn_at_location(std::move(carried), x, y, z);  // spawnAtLocation
         row = g.ents_.by_slot(slot);
         const ItemStack held = in_hand(g, row);
         if (held.empty() || loot::never_drops(held)) return;
-        g.spawn_item(held, x, y, z, 10);
+        g.spawn_at_location(held, x, y, z);
         g.equip_in_world(g.ents_.by_slot(slot), eq::kMainhand, {});
     }
 

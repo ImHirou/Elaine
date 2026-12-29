@@ -364,7 +364,7 @@ struct ClassCode<Turtle> {
     static void aged(Game& g, u32 row, bool was_baby) {
         if (!was_baby || !g.mob_drops_) return;
         const double x = g.ents_.x[row], y = g.ents_.y[row], z = g.ents_.z[row];
-        for (ItemStack& stack : g.mob_loot(row, gen::loot::kTurtleGrow)) g.spawn_item(std::move(stack), x, y, z, 10);
+        for (ItemStack& stack : g.mob_loot(row, gen::loot::kTurtleGrow)) g.spawn_at_location(std::move(stack), x, y, z);
     }
 
     // canFallInLove: "super.canFallInLove() && !hasEgg()"
