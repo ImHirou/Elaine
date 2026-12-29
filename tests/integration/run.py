@@ -47755,20 +47755,25 @@ def a_bucket_is_emptied_where_water_does_not_last(srv: Server):
 
 @test()
 def dispensers_use_heavy_eggs_at_a_measure(srv: Server):
-    """Five hundred and seventy-six dispensers that are set off together, in each an egg with thirty kilobytes that its pig keeps.
+    """Five hundred and seventy-six dispensers that are set off together, in each an egg with thirty kilobytes that its pig keeps - or an armor stand.
     Sixteen mebibytes may be copied so at once, by all the dispensers of a dimension: in those that are over it the egg stays, and
     they click."""
     a = wet_start(srv)
-    egg = 'id:"minecraft:pig_spawn_egg",count:1,components:{"minecraft:custom_data":{a:"' + "x" * 30_000 + '"}}'
-    got = run_command(a, f"fill 0 -58 0 23 -58 23 dispenser[facing=down]{{Items:[{{Slot:0b,{egg}}}]}}")["said"]
-    assert got[0]["translate"] == "commands.fill.success", got
-    a.level_events.clear()
-    run_command(a, "fill 0 -57 0 23 -57 23 redstone_block")
-    step_game(a, 5)
-    settle(a)
-    done, clicks = ([e[1] for e in a.level_events if e[0] == event] for event in (1000, 1001))
-    assert len(done) == len(of_type(a, "kPig")) and 550 <= len(done) <= 560 and len(done) + len(clicks) == 576, (len(done), len(clicks))
-    assert block_data(srv, clicks[0], "Items[0].id") == '"minecraft:pig_spawn_egg"' and "[]" in block_data(srv, done[0], "Items")
+    for item, kind in (("pig_spawn_egg", "kPig"), ("armor_stand", "kArmorStand")):
+        egg = f'id:"minecraft:{item}",count:1,components:{{"minecraft:custom_data":{{a:"' + "x" * 30_000 + '"}}'
+        got = run_command(a, f"fill 0 -58 0 23 -58 23 dispenser[facing=down]{{Items:[{{Slot:0b,{egg}}}]}}")["said"]
+        assert got[0]["translate"] == "commands.fill.success", got
+        a.level_events.clear()
+        run_command(a, "fill 0 -57 0 23 -57 23 redstone_block")
+        step_game(a, 5)
+        settle(a)
+        done, clicks = ([e[1] for e in a.level_events if e[0] == event] for event in (1000, 1001))
+        assert len(done) == len(of_type(a, kind)) and 550 <= len(done) <= 560 and len(done) + len(clicks) == 576, (len(done), len(clicks))
+        assert block_data(srv, clicks[0], "Items[0].id") == f'"minecraft:{item}"' and "[]" in block_data(srv, done[0], "Items")
+        run_command(a, "kill @e[type=!player]")
+        run_command(a, "fill 0 -58 0 23 -57 23 air")
+        run_command(a, "kill @e[type=item]")
+        step_game(a, 400)        # (what has been spent comes back with the ticks)
 
 
 _ARMOUR_TIERS = ("Leather", "Copper", "Golden", "Chainmail", "Iron", "Diamond")
