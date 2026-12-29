@@ -133,7 +133,7 @@ struct ClassCode<Breeze> {
     static bool jump_can_start(T& t, const Row&, void*) {
         Game& g = t.g;
         if (!t.self.on_ground && !t.self.in_water) return false;
-        // "isInFluidDeeperThan(getFluidJumpThreshold(), FluidTags.ENTITY_FLOATABLE) || isInLava()"
+        // "isFluidDeepEnoughToSwim(FluidTags.ENTITY_FLOATABLE) || isInLava()"
         if (g.movers_[t.slot].body.water_height > t.jump_threshold() || t.self.in_lava) return false;
         if (has(t, mobs::kMemoryBreezeJumpTarget)) return true;
         const u32 target = Behaviors::attack_target(t);

@@ -50,7 +50,7 @@ BlockState with_shrieking(BlockState s, bool on) {
     return shrieking(s) == on ? s : static_cast<BlockState>(on ? s - shrieker::kShriekingStride : s + shrieker::kShriekingStride);
 }
 
-// WardenSpawnTracker.setWarningLevel: "Mth.clamp(warningLevel, 0, 4)" - of a sum that wraps, for a file may say any level.
+// WardenSpawnTracker.setWarningLevel: "Math.clamp(warningLevel, 0, 4)" - of a sum that wraps, for a file may say any level.
 i32 clamp_level(i32 level) { return std::min(std::max(level, 0), kMaxWarningLevel); }
 
 }  // namespace

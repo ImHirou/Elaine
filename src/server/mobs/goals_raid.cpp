@@ -264,7 +264,7 @@ void Goals::to_raid_tick(T& t, const Row&, void* state) {
             if (!g.has_active_raid(other) && g.may_join_raid(other)) g.join_raid(*r, r->groups_spawned, other);
         });
     }
-    if (!t.way().nav.done()) return;  // Mob.isPathFinding
+    if (!t.way().nav.done()) return;  // PathfinderMob.isPathFinding
     const double towards[3] = {static_cast<double>(r->center.x) + 0.5, static_cast<double>(r->center.y),
                                static_cast<double>(r->center.z) + 0.5};
     double to[3];

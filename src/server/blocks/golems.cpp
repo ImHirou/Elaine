@@ -9,7 +9,7 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   CarvedPumpkinBlock (onPlace, trySpawnGolem, canSpawnGolem, spawnGolemInWorld, clearPatternBlocks, updatePatternBlocks,
 //   replaceCopperBlockWithChest, getWeatherStateFromPattern), CopperChestBlock (getFromCopperBlock: Game::copper_chest_at),
-//   WitherSkullBlock (checkSpawn, canSpawnMob), and of DispenseItemBehavior.bootStrap what those two items do
+//   WitherSkullBlock (checkSpawn, canSpawnMob), and what those two items do in a dispenser (their DispenseBehaviors)
 //   BlockPattern (find, matches, translateAndRotate) - the patterns are that class's own, and so
 //   they are code here: one aisle each, rows from the top.
 //

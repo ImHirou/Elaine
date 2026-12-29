@@ -236,7 +236,7 @@ TEST(SulfurCube, AnEffectKicksItAQuarterAsHard) {
     near(kick(b, 0.0, -1.0), {0.0, 0.0714352861046791, 0.10129083693027496}, "an effect");
 }
 
-// "Mth.clamp(.., -128.0f, 128.0f)", and setDeltaMovement, which takes no velocity that is no number.
+// "Math.clamp(.., -128.0f, 128.0f)", and setDeltaMovement, which takes no velocity that is no number.
 TEST(SulfurCube, NoBlowKicksItFurtherThanAClientIsTold) {
     near(kick(blow(0.0f, 20.6f, -60.0, 0.4125f, 0.105f, -2.0, 1.0e6f)), {0.0, 153.6, 128.0}, "a million");
     const std::array<double, 3> had = {0.25, -0.5, 0.75};

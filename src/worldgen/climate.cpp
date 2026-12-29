@@ -982,7 +982,7 @@ void fill_biomes(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_
     bool by_column = climate.flat && climate.measures && index.of_columns();
     ClimateIndex::Near near[16];
     for (u32 column = 0; column < 16 && by_column; ++column) by_column = index.near(climate.target(column, 0), near[column]);
-    // ChunkAccess.fillBiomesFromNoise, LevelChunkSection.fillBiomesFromNoise: every cell asks the
+    // NoiseBiomeChunk.fillSections (PalettedContainer.fromInitializer: x, then y, then z): every cell asks the
     // tree, beginning where the cell before it ended.
     i32 last = kNoLeaf;
     for (u32 s = 0; s < sections; ++s) {

@@ -1083,7 +1083,7 @@ TEST(Advancements, TheTreeNamesTheirRegistry) {
     ASSERT_TRUE(p.run);
     EXPECT_EQ(p.steps[2].value.text, "minecraft:story/root");
     EXPECT_EQ(p.steps[3].value.text, "any thing at all");
-    // SharedSuggestionProvider.suggest, of words that are no identifiers: a part behind a '.', a '_' or a '/' is found, one
+    // SuggestionContext.suggest, of words that are no identifiers: a part behind a '.', a '_' or a '/' is found, one
     // behind a ':' is not.
     EXPECT_TRUE(cmd::suggests_word("", "minecraft:old_growth"));
     EXPECT_TRUE(cmd::suggests_word("minecraft:ol", "minecraft:old_growth"));

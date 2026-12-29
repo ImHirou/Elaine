@@ -485,7 +485,7 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
     const st::Structure& s = st::kStructures[structure];
     const jg::Structure& j = jg::kStructures[s.param];
     // "pieces.add(centerPiece); if (maxDepth > 0) { ... pieces.forEach(builder::addPiece); }": of a size of nought not even the
-    // first is built, and a start without a piece is none (StructureStart.isValid).
+    // first is built, and a start without a piece is none (StructurePiecesBuilder.build: null).
     if (j.max_depth <= 0) return false;
     // (HeightProvider.sample: a number, or one drawn between two - UniformHeight.)
     const i32 height = UNLIKELY(j.height != 0)       ? drawn(ft::kHeights[j.height - 1u], random, counted_from(ctx))

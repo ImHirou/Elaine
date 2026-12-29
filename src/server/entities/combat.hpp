@@ -13,14 +13,14 @@
 
 namespace server::hit {
 
-// Mth.clamp(float, float, float): "value < min ? min : Math.min(value, max)".
+// Math.clamp of floats, but a -0.0 at a least of nought stays one, which no damage made with it shows.
 inline float clamp(float v, float lo, float hi) { return v < lo ? lo : std::min(v, hi); }
 
 // Player.getCurrentItemAttackStrengthDelay: "(float) (1.0 / getAttributeValue(ATTACK_SPEED) * 20.0)" -
 // the ticks an arm takes to be at full strength again.
 inline float strength_delay(double attack_speed) { return static_cast<float>(1.0 / attack_speed * 20.0); }
 
-// Player.getAttackStrengthScale(a): "Mth.clamp(((float) attackStrengthTicker + a) / delay, 0.0f, 1.0f)".
+// Player.getAttackStrengthScale(a): "Math.clamp(((float) attackStrengthTicker + a) / delay, 0.0f, 1.0f)".
 inline float strength_scale(u32 ticker, float a, float delay) {
     return clamp((static_cast<float>(ticker) + a) / delay, 0.0f, 1.0f);
 }
@@ -69,7 +69,7 @@ inline float armor_fraction(float damage, float armor, float toughness) {
     const float real = clamp(armor - damage / tough, armor * 0.2f, 20.0f);
     return real / 25.0f;
 }
-// ...and from there: "damage * (1.0f - Mth.clamp(fraction, 0.0f, 1.0f))" where a weapon had a say
+// ...and from there: "damage * (1.0f - Math.clamp(fraction, 0.0f, 1.0f))" where a weapon had a say
 // (EnchantmentHelper.modifyArmorEffectiveness: breach), "damage * (1.0f - fraction)" where none did.
 inline float after_armor(float damage, float fraction) { return damage * (1.0f - fraction); }
 

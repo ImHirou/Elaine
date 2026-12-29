@@ -179,7 +179,7 @@ bool Generators::preset(u32 number, i32 level_min_y, i32 level_height, wg::Prese
     out.min_y = std::max(its.min_y, level_min_y), out.noise_under = out.min_y - its.min_y;
     out.height = std::max(std::min(its.min_y + its.height, level_min_y + level_height) - out.min_y, 0);
     out.noise_over = its.height - out.noise_under - out.height;
-    // WorldGenerationContext: "Math.max(heightAccessor.getMinY(), generator.getMinY())", "Math.min(heightAccessor.getHeight(),
+    // VerticalAnchor.Context: "Math.max(heightAccessor.getMinY(), generator.getMinY())", "Math.min(heightAccessor.getHeight(),
     // generator.getGenDepth())" - which is not what clampToHeightAccessor says where the noise begins above the level's bottom.
     out.gen_depth = std::min(its.height, level_height);
     out.sea_level = its.sea_level, out.default_fluid = its.default_fluid;

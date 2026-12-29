@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Armor stands, put up and handled. From the 26.3 jar: ArmorStandItem.useOn, ArmorStand (interact, getClickedSlot, isDisabled,
-// swapItem), and the behaviour of one in a dispenser (DispenseItemBehavior.bootStrap).
+// Armor stands, put up and handled. From the jar: ArmorStandItem.useOn, ArmorStand (interact, getClickedSlot, isDisabled,
+// swapItem), and the behaviour of one in a dispenser (PlaceArmorStandDispenseBehavior).
 //
 // What a stand is once it is there - what hurts it, what it drops, its wobble - is server/entities/damage.cpp's
 // (Game::hurt_armor_stand), what it wears its Cold's, as a mob's is (Game::equip_in_world), and what its tag says of it

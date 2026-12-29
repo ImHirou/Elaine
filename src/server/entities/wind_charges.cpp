@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Wind charges - a player's, a dispenser's and a breeze's -, a ghast's fireball, and how a blow throws those back
-// (#redirectable_projectile). Ports of (26.3):
-//   WindChargeItem (use, asProjectile, createDispenseConfig), AbstractWindCharge (tick, onHitEntity, onHitBlock, onHit, its
+// (#redirectable_projectile). Ports of:
+//   WindChargeItem (use, asProjectile), AbstractWindCharge (tick, onHitEntity, onHitBlock, onHit, its
 //   calculator), WindCharge (tick, deflect, explode), BreezeWindCharge.explode, Player.deflectProjectile,
 //   Projectile.onRedirectProjectile (and ShulkerBullet's), ProjectileDeflection.AIM_DEFLECT and MOMENTUM_DEFLECT,
 //   AbstractHurtingProjectile.onDeflection of what was hit back; LargeFireball (onHitEntity, onHit)

@@ -124,7 +124,7 @@ struct FeatureWork {
 // IntProvider.sample, HeightProvider.sample.
 i32 sample(const ft::Int& provider, FeatureRandom& random);
 // `preset`: the world's - an anchor is so far above the bottom of its noise, or below its top
-// (VerticalAnchor.resolveY in a WorldGenerationContext).
+// (VerticalAnchor.resolveY in a VerticalAnchor.Context).
 i32 sample(const ft::Height& provider, FeatureRandom& random, const settings::Preset& preset);
 // VerticalAnchor.resolveY: an anchor's height in a world of the preset.
 i32 resolve(ft::Anchor anchor, i32 by, const settings::Preset& preset);

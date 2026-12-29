@@ -1003,7 +1003,7 @@ class Client:
         self.highlights: list[tuple] = []      # game_test_highlight_pos: (the block, its place in its test's structure)
         self.test_statuses: list[tuple] = []   # test_instance_block_status: (component, (x, y, z) or None)
         self.level_events: list[tuple] = []    # (type, (x, y, z), data, global)
-        # The cracks on the blocks others are mining (LevelRenderer.destroyBlockProgress): one
+        # The cracks on the blocks others are mining (ClientLevel.destroyBlockProgress): one
         # block a miner, {entity id: ((x, y, z), stage 0..9)} - and every stage it was told of.
         self.cracks: dict[int, tuple] = {}
         self.crack_log: list[tuple] = []       # (entity id, (x, y, z), stage as it came: 255 = none)

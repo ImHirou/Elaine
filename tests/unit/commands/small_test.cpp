@@ -180,7 +180,7 @@ TEST(SmallArguments, AUuidAndAnEnchantment) {
     EXPECT_EQ(read("enchant sharpness -1"), "Integer must not be less than 0: found -1 @18");
 }
 
-// A list of sequences is offered as words are (SharedSuggestionProvider.suggest), one of stopwatches as identifiers
+// A list of sequences is offered as words are (SuggestionContext.suggest), one of stopwatches as identifiers
 // (suggestResource): the first is only found by what it begins with, or a part of it behind '.', '_' or '/'.
 TEST(SmallArguments, WhatIsSuggested) {
     const cmd::Registry r = commands();

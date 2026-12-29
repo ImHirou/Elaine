@@ -55,8 +55,8 @@ u64 write_template(const worldgen::LooseTemplate& t, base::ByteBuf& out);
 // rest, those that carry a tag; of each the lowest first, then by x, then by z.
 void order_blocks(std::vector<worldgen::LooseTemplate::Block>& blocks);
 
-// The server's one (MinecraftServer.getStructureManager), which every game asks and any thread may. Behind a mutex of its own,
-// under which nothing is asked of a game and no file is read or written: one that is written is moved into its place under it.
+// The server's one (MinecraftServer.getStructureTemplateManager), which every game and any thread may ask. It has its own
+// mutex, under which nothing is asked of a game and no file is read or written: a written one is moved into place under it.
 class Templates {
   public:
     using Ptr = std::shared_ptr<const worldgen::LooseTemplate>;

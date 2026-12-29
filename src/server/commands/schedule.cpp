@@ -48,7 +48,7 @@ i32 Game::Packs::schedule_clear(Invocation& in) {
 }
 
 void Game::Packs::suggest_functions(Game& g, std::string_view typed, std::vector<std::string>& out) {
-    // SharedSuggestionProvider.suggestResource(tags, p, "#"): all of them for nothing typed, else what is typed behind its own
+    // SuggestionContext.suggestResource(tags, builder, "#"): all of them for nothing typed, else what is typed behind its own
     // '#'
     if (typed.empty() || typed[0] == '#')
         for (const packs::FunctionTag& tag : g.library_->functions->tags)

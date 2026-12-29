@@ -475,7 +475,7 @@ void Game::wear_stack(ItemStack& stack, i32 amount, u32 whose) {
     if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
 }
 
-// ItemStack.setDamageValue of the stack an entity has in an EquipmentSlot: "Mth.clamp(value, 0, getMaxDamage())".
+// ItemStack.setDamageValue of the stack an entity has in an EquipmentSlot: "Math.clamp(value, 0, getMaxDamage())".
 void Game::set_damage(u32 row, u32 slot, i32 value) {
     if (equipment(row, slot).empty()) return;
     ItemStack& stack = const_cast<ItemStack&>(equipment(row, slot));  // (the game's own, which nothing else holds)
