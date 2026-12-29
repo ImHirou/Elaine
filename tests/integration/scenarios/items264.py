@@ -359,5 +359,45 @@ def items_a_kept_stack_loses_no_more_than_is_wrong_in_it(srv: Server):
     run_command(a, f'summon pig {x + 4} {y} {z} {{NoAI:1b,PersistenceRequired:1b,Tags:["kept",5,"b"]}}')
     tags = _entity_tag(a, "@e[type=pig,limit=1]", "Tags")
     assert sorted(tags.strip("[]").split(", ")) == ['"b"', '"kept"'], tags      # (a set: in no order)
+    run_command(a, f'summon area_effect_cloud {x + 4} {y} {z + 3} {{Duration:1000,custom_particle:{{type:"item",item:{{id:"stone",components:{{nothing:1}}}}}}}}')
+    assert _entity_tag(a, "@e[type=area_effect_cloud,limit=1]", "custom_particle.item.id") == '"minecraft:stone"'
     said = run_command(a, f"give @s potion[potion_contents={{{effects}}}]")["said"]
     assert said and all(m.get("translate") != "commands.give.success.single" for m in said), said
+
+
+@test()
+def items_keep_what_a_pack_that_is_gone_did_not_bring():
+    """A chest, a sign and a player's own things name a pack's dialog and its enchantment; the pack is taken away, and the world is opened again. A click
+    that opened the dialog is gone, and what lay under the mouse has its enchantment no more: the book has all its pages, the lore its lines,
+    the sign its four, the name its letters, the modifiers are both there (Style's fields are optional, and TagValueInput keeps the rest)."""
+    click = '{text:"b",click_event:{action:"show_dialog",dialog:"x:mine"}}'
+    mouse = '{text:"b",hover_event:{action:"show_item",id:"stone",components:{enchantments:{"x:haste":1,sharpness:1}}}}'
+    rows = (("written_book_content", f'{{title:"t",author:"a",pages:["one",{click},"three"]}}', "written_book_content\".pages", ('raw: "one"', 'raw: "b"', 'raw: "three"')),
+            ("lore", f'["one",{click},{mouse}]', 'lore"', ('"one"', '"b"', '"minecraft:sharpness": 1')), ("custom_name", click, 'custom_name"', ('"b"',)),
+            ("attribute_modifiers", f'[{{type:armor,id:a,amount:1,operation:add_value,display:{{type:override,value:{click}}}}},{{type:luck,id:b,amount:1,operation:add_value}}]',
+             'attribute_modifiers"', ('"minecraft:a"', '"minecraft:b"', 'value: "b"')),
+            ("sign_text_front", f'{{messages:["a","b","c",{click}]}}', 'sign_text_front".messages', ('["a", "b", "c", "b"]',)))
+    x, y, z = (int(v) for v in SPAWN)
+    with _PacksWorld() as w:
+        _packs_write(w.path, "p", {"x/dialog/mine.json": json.dumps({"type": "notice", "title": "Mine"}),
+                                   "x/enchantment/haste.json": json.dumps(GROUND_THREE["x/enchantment/haste.json"])})
+        a = _packs_op(w.start())
+        items = ",".join(f'{{Slot:{i}b,id:"minecraft:stone",count:1,components:{{{name}:{value}}}}}' for i, (name, value, _, _) in enumerate(rows))
+        setblock(a, (x + 2, y, z), f"chest{{Items:[{items}]}}")
+        setblock(a, (x + 2, y, z + 2), f'oak_sign{{front_text:{{messages:["a","b","c",{click}]}}}}')
+        run_command(a, f"give @s stone[lore=[\"one\",{click}]]")
+
+        def look(gone: bool) -> None:
+            for i, (name, _, path, words) in enumerate(rows):
+                got = _entity_tag_of_block(a, f"{x + 2} {y} {z}", f'Items[{i}].components."minecraft:{path}')
+                assert all(word in got for word in words) or not gone, (name, got)
+                assert ("x:" in got) != gone, (name, got)
+            got = _entity_tag_of_block(a, f"{x + 2} {y} {z + 2}", "front_text.messages")
+            assert got == '["a", "b", "c", "b"]' if gone else "x:mine" in got, got
+            got = _entity_tag(a, "@s", 'Inventory[0].components."minecraft:lore"')
+            assert got == '["one", "b"]' if gone else "x:mine" in got, got
+        look(False)
+        w.stop()
+        shutil.rmtree(os.path.join(w.path, "datapacks", "p"))
+        a = _packs_op(w.start())
+        look(True)

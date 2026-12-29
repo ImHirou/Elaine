@@ -541,13 +541,13 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             const std::span<const u8> front = r.bytes(r.varint()), back = r.bytes(r.varint());
             const std::span<const u8> tag = its_tag();
             if (!r.ok || !fits || !sign_kind(kind)) continue;
-            // A text is read by the reader a client's is read by, or the side is empty.
+            // A text is read by the reader a stack's is read by, or the side is empty.
             base::ByteBuf checked[2];
             const std::span<const u8> sides[2] = {front, back};
             const u32 data = new_sign(pos);
             for (u32 side = 0; side < 2; ++side) {
-                if (sides[side].empty() || item::check_value(item::component::kSignTextFront, sides[side], checked[side],
-                                                             item::Known::kNothing, of.old) != item::Verdict::kOk)
+                if (sides[side].empty() || item::value_from_file(item::component::kSignTextFront, sides[side], checked[side],
+                                                                 of.old) != item::Verdict::kOk)
                     continue;
                 if (flags & kSignAllowsOp) drop_filtered_lines(checked[side]);  // (as of any that is loaded: read_sign_tag)
                 signs_[data].text[side].assign(checked[side].data, checked[side].data + checked[side].len);

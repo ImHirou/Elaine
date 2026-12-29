@@ -117,7 +117,7 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
   it is read (`as_int_of`, `as_amount`...), for one out of its range is a field that is not there; `check_value` behind it would refuse the whole.
   A field that is `lenientOptionalFieldOf` is read with `partial` off. **Which way a tag came says how it is read, not what is in it**: whatever is an
   entity's or a block entity's is kept - a chunk's, a template's, `/summon`'s, `/data`'s, `/setblock`'s -; what `/give`, `/item`, a pack or a client
-  says is right as a whole or refused. `records_probe.py -k kept_` has a row for each component. **The bytes that a file of ours has are read so too** (`Out::gone` in `components.cpp`):
+  says is right as a whole or refused. `records_probe.py -k kept_` has the rows, of every shape of codec. **The bytes that a file of ours has are read so too** (`Out::gone` in `components.cpp`; a value by itself: `value_from_file`), and a text or another tag in them with `partial`:
   lists through `t_list_of_entries`, what need not be there through `t_optional`. A list written by hand loses the whole component for one entry.
   So a `can_break` or a `can_place_on` whose blocks went with a pack names any block, and an adventurer breaks everything with it: vanilla's does
   (`tools/vanilla/gone_probe.py`, which starts a world twice, the second time without its pack).

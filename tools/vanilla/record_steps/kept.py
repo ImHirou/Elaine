@@ -26,6 +26,9 @@ ROWS = (
     'written_book_content={title:{raw:"t",filtered:5},author:"a"}', 'written_book_content={title:5,author:"a"}', 'written_book_content={title:"t"}',
     'sign_text_front={messages:["a","b","c","d","e"],color:"nope",has_glowing_text:"x"}', 'sign_text_front={messages:["a","b","c",5]}',
     'sign_text_front={messages:["a","b","c","d"],filtered_messages:["e","f","g",5]}', 'sign_text_front={messages:["a","b",5,"c","d"]}',
+    'custom_name={text:"a",color:"nocolour",shadow_color:[1.0f,0.5f,0.0f,0.5f]}', 'custom_name={text:"a",shadow_color:[1.0f,0.5f],bold:1b}',
+    'lore=[5,"x",{text:"a",shadow_color:[1.0f,1.0f,1.0f,1.0f,1.0f]}]', 'custom_name={text:"a",click_event:{action:"open_url",url:"ftp://a"},bold:1b}',
+    'custom_name={text:"a",hover_event:{action:"show_entity",id:"pig",uuid:"no uuid"},bold:1b}',
     # ---- effects
     'potion_contents={custom_effects:[{id:speed,duration:200},{id:nope},{id:haste,amplifier:1,hidden_effect:5},5,{id:luck,duration:"x",ambient:"x",show_icon:0b}]}',
     'potion_contents={potion:nope,custom_color:"x",custom_effects:5,custom_name:5}', 'potion_contents={potion:swiftness,custom_effects:[5]}', 'potion_contents=nope',

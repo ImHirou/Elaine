@@ -337,4 +337,49 @@ TEST(KeptTags, OfTooManyTheFirstAreKept) {
     EXPECT_EQ(n, 256u) << "one that is none takes nobody's place";
 }
 
+// The bytes that a file of ours has of a component are read so too: what a pack that has gone brought is wrong in them.
+TEST(KeptTags, AFileIsReadInPartAsATagIs) {
+    const auto text = [](std::string_view snbt) {
+        base::ByteBuf tag;
+        nbt::SnbtError why;
+        EXPECT_TRUE(nbt::read_snbt_fully(snbt, tag, why)) << snbt;
+        return Bytes(tag.data, tag.data + tag.len);
+    };
+    const auto left = [](u32 type, const Bytes& value) -> std::string {
+        base::ByteBuf strict, partly, back;
+        EXPECT_EQ(item::check_value(type, value, strict), Verdict::kMalformed) << "a client's";
+        if (item::value_from_file(type, value, partly, nullptr) != Verdict::kOk) return "nothing";
+        nbt::Writer w(back);
+        w.root(nbt::kCompound);
+        item::value_to_nbt(type, {partly.data, partly.len}, w, "v");
+        w.end_compound();
+        nbt::Doc doc;
+        EXPECT_EQ(doc.parse({back.data, back.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        std::string out;
+        nbt::print_snbt(doc.root().get("v"), out);
+        return out;
+    };
+    const Bytes one = text("one"), none = text("[]"), click = text("{text:b,click_event:{action:show_dialog,dialog:\"x:gone\"}}");
+    EXPECT_EQ(left(comp::kLore, vi(3) + one + click + none), "[\"one\",\"b\"]");
+    EXPECT_EQ(left(comp::kCustomName, click), "\"b\"");
+    EXPECT_EQ(left(comp::kCustomName, none), "nothing");
+    const Bytes no{0}, yes{1};
+    EXPECT_EQ(left(comp::kWrittenBookContent,
+                   str("t") + no + str("a") + vi(0) + vi(4) + one + no + none + no + click + no + one + yes + none + no),
+              "{author:\"a\",pages:[{raw:\"one\"},{raw:\"b\"},{raw:\"one\"}],title:{raw:\"t\"}}");
+    const auto modifier = [&](const char* id, const Bytes& shown) {
+        return vi(0) + str(id) + Bytes(8) + vi(0) + vi(0) + vi(2) + shown;
+    };
+    const std::string modifiers = left(comp::kAttributeModifiers, vi(2) + modifier("x:a", none) + modifier("x:b", click));
+    EXPECT_NE(modifiers.find("id:\"x:a\""), std::string::npos) << modifiers;
+    EXPECT_NE(modifiers.find("{type:\"override\",value:\"b\"}"), std::string::npos) << modifiers;
+    const Bytes black = vi(15) + no, lines = one + one + one + click, plain = one + one + one + one;
+    EXPECT_EQ(left(comp::kSignTextFront, lines + no + black),
+              "{color:\"black\",has_glowing_text:0b,messages:[\"one\",\"one\",\"one\",\"b\"]}");
+    EXPECT_EQ(left(comp::kSignTextFront, one + one + one + none + no + black), "nothing") << "three are no four";
+    EXPECT_EQ(left(comp::kSignTextFront, plain + yes + lines + black),
+              "{color:\"black\",has_glowing_text:0b,messages:[\"one\",\"one\",\"one\",\"one\"]}")
+        << "lenientOptionalFieldOf";
+}
+
 }  // namespace
