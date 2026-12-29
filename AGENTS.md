@@ -20,6 +20,7 @@ before working there**, and keep it true when the work changes it:
 | Writing or changing tests | `docs/testing.md` |
 | Anything a plugin will reach (handles, C views of game state, commands) | `docs/plugins.md` |
 | Asking the operating system for anything (a file, a socket, a thread, the clock), or the build | `docs/conventions/platforms.md` |
+| Giving the server a version, or making a release | `docs/versioning.md` |
 | Understanding why something is built the way it is | `docs/architecture.md` (large: grep for the section) |
 
 ## Status

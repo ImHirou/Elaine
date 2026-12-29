@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -33,9 +35,16 @@
 
 namespace {
 std::atomic<bool> g_stop{false};
+
+// "<name> 0.1.0+26.4": the server's own version, and the game's it speaks (docs/versioning.md).
+std::string full_version() { return MC_SERVER_NAME " " MC_SERVER_VERSION "+" + std::string(proto::gen::kVersionName); }
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+        std::printf("%s\n", full_version().c_str());
+        return 0;
+    }
     server::Settings s;
     std::string config_path = "server.properties", err;
     if (!server::apply_args(argc, argv, s, config_path, err)) {
@@ -43,6 +52,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (s.debug) base::set_log_level(base::LogLevel::Debug);
+    LOG_INFO("%s", full_version().c_str());
     proto::set_deflate_level(s.options.network.compression_level);
 
     // Whoever asks the server to stop wakes the hub, which does the stopping - once there is one: a stop that is asked for while
