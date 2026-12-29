@@ -22,10 +22,11 @@ before it. What the file decides:
 7. **An exception costs the call, a trap the instance**: another is made in its place, and finds the players' state and the store as they were.
 8. **A plugin is one file, a `.wasm`** with its manifest in it - or a `.zip`, where it brings more than its code. What it wants beyond the game it
    says there, and whoever runs the server allows it with a line, once.
-9. **The SDK first in Rust; in Kotlin as soon as two things are known of it; then scripts** that need no toolchain; under a licence that asks
-   nothing of a plugin (0BSD).
+9. **The C header, then Rust, then scripts in JavaScript** that need no toolchain; under a licence that asks nothing of a plugin (0BSD). No Kotlin
+   and no Java, nor what else needs the engine's own collector.
 
-3 and 4 go beyond what was decided, and are the user's to confirm ("Questions for the user", 1 and 2).
+3 and 4 went beyond what had been decided; the user confirmed both on 2026-12-29. So they did of 9 the licence, and that there is no Kotlin. What
+comes behind Rust is still to be said ("Questions for the user", 7).
 
 ## Whose is it?
 
@@ -70,30 +71,28 @@ properly implement yet": here that is one store behind a mutex, and so is what a
 
 ### Two plugins, in two languages
 
-Imagined, to see how the model reads. **A match in one dimension** - who comes in is counted, a countdown runs, each player's kills are kept. In
-Kotlin, which has objects, a collector and coroutines (and is not promised yet: "Languages, in order"):
+Imagined, to see how the model reads in two languages that have little in common. **A match in one dimension** - who comes in is counted, a
+countdown runs, each player's kills are kept. As a script, in JavaScript, with no types and nothing to build ("Scripts"):
 
-```kotlin
-class Arena(val options: Options) : Plugin() {
-    private var left: Int? = null                                  // this dimension's: the countdown
-    private val kills = playerData("kills") { 0 }                  // a player's
+```js
+const { size, seconds } = options({ size: 8, seconds: 30 })
+let left = null                                                    // this dimension's: the countdown
+const kills = playerData('kills', 0)                               // a player's
 
-    override suspend fun load() {
-        on<Enters> { if (left == null && players.size >= options.players) left = options.seconds }
-        every(20.ticks) {
-            val n = left ?: return@every
-            players.hotbar("$n")
-            left = if (n > 0) n - 1 else { start(); null }
-        }
-        on<Died> { died -> died.killer?.let { kills[it] += 1 } }
-    }
+on('enters', () => { if (left === null && players.length >= size) left = seconds })
+on('died', e => { if (e.killer) kills.add(e.killer, 1) })
 
-    @Command("kills [<who:player>]")
-    fun kills(who: Player = sender) = "${who.name} has ${kills[who]} kills"
-}
+every(20, () => {
+    if (left === null) return
+    players.hotbar(left)
+    if (left > 0) left--
+    else { left = null; start() }
+})
+
+command('kills [<who:player>]', (me, who = me) => `${who.name} has ${kills.get(who)} kills`)
 ```
 
-In Rust, which has neither collector nor exceptions, and whose attributes write the manifest:
+In Rust, which has types and no collector, and whose attributes write the manifest:
 
 ```rust
 #[derive(Default)] struct Arena { left: Option<u32> }              // this dimension's
@@ -122,15 +121,14 @@ impl Arena {
 There is not a word of dimensions in either. **Money, on a server of three** - `/pay` to anybody who is online or ever was, who is told wherever
 they are:
 
-```kotlin
-private val coins = store.numbers("coins", kept = true)            // the server's: one, whoever asks
+```js
+const coins = store.numbers('coins', { kept: true })               // the server's: one, whoever asks
 
-@Command("pay <who:profile> <amount:int(1)>")
-fun pay(who: Profile, amount: Int): Reply {
-    if (!coins.move(from = sender.uuid, to = who.uuid, amount)) return fail("You have not so much")   // all of it or none, now
-    tell(who.uuid, "${sender.name} gave you $amount")              // in whichever dimension they are: a loop later
-    return reply("You gave ${who.name} $amount")
-}
+command('pay <who:profile> <amount:int(1)>', (me, who, amount) => {
+    if (!coins.move(me, who, amount)) return fail('You have not so much')      // all of it or none, now
+    tell(who, `${me.name} gave you ${amount}`)                     // in whichever dimension they are: a loop later
+    return `You gave ${who.name} ${amount}`
+})
 ```
 
 **A login that asks a database**, in Rust. On Bukkit this is an asynchronous event, a map that carries the answer to the join, and somebody who
@@ -296,15 +294,14 @@ dimension".
 | | At home | On its own thread |
 |---|---|---|
 | It has before it | the match: its fields; the store | the store, and whatever a call that waits can reach |
-| It answers | in the overworld's next loop, however late that comes | at once, while the overworld lags, and while everything stands for a `/reload` |
+| It answers | in the overworld's next loop, however late that comes | at once, while the overworld lags, and while everything stands for a `/reload` - as soon as a processor is free ("If there are not enough threads") |
 | It is written as | a function; one that asks a database is `async` | a function that waits |
 
 *Yes, it may be heard there*, then, and not for the delay alone: what is asked of a login is mostly a database's to say, a plain function that waits
 is the simplest there is for it, and it needs no mechanism. To the thread it is a task that the hub gave, to the hub one more row of the list it
 goes through. Home stays what is meant if nothing is said, for most want to know what the match knows, and who has no thread need not have one for
 this. A login goes ahead of the tasks that wait and behind the one that is being done: a plugin with tasks of minutes has two threads. And what the
-thread cannot know - whether there is room - `join?` is asked in the game they come to, whose no turns them away with words as well. (If the user
-wants no such threads, home is the only place: "Questions for the user", 1.)
+thread cannot know - whether there is room - `join?` is asked in the game they come to, whose no turns them away with words as well.
 
 ### The server list
 
@@ -348,8 +345,8 @@ of which `wakes` takes all that are due, and then says the next.
 - **A server that nobody is on makes no loops** (`Hub::watch_empty`), and no timer changes that: a hundred idle servers on one machine are the case
   it was made for. What has to go on - a heartbeat to the network's lobby - belongs on the plugin's own thread, which has its own sleep.
 - **What needs the world and is too long for a tick** - filling an arena - is spread over ticks by the SDK:
-  `for (cell in region) { fill(cell); breathe(5.ms) }` goes on in the next tick when its five milliseconds are used up. That is a coroutine over
-  `timer.at_tick`, and nothing of the server's.
+  `for (const cell of region) { fill(cell); await breathe(5) }` goes on in the next tick when its five milliseconds are used up. That is an `async`
+  function over `timer.at_tick`, and nothing of the server's.
 
 ## What is kept
 
@@ -362,7 +359,7 @@ player.kept(who: i64, key: i32, out: i32, cap: i32) -> i32     // how long it is
 ```
 
 **The server holds the bytes, and the instance has a copy.** The SDK reads a player's when somebody first asks, and puts a change back as it is made
-(an assignment in Kotlin, the end of the borrow in Rust). Its copies are an array by the player's **seat**, which stands in every row about one
+(the end of the borrow in Rust, `set` and `add` in a script). Its copies are an array by the player's **seat**, which stands in every row about one
 (`server.seats` says how many there are), with the handle beside it, so that whoever has the seat next is not taken for the last. Four things
 follow, for which there would otherwise be four mechanisms:
 
@@ -412,8 +409,9 @@ thing to take away when all of a plugin's is to go; so a pack and a plugin read 
 
 ### The store: what the server has one of
 
-Keys and values for each plugin, in the server's memory, asked and changed by every instance of it and by its own thread, **in the tick it asks**.
-There are two tables: 1, what is `kept`; 0, what is there for as long as the server runs (parties, cooldowns, who asked whom).
+Keys and values for each plugin, in the server's memory, asked and changed by every instance of it **in the tick it asks** - and by its own thread,
+for which the hub does it ("If there are not enough threads"). There are two tables: 1, what is `kept`; 0, what is there for as long as the server
+runs (parties, cooldowns, who asked whom).
 
 ```
 store.get(table: i32, key: i32, key_len: i32, out: i32, cap: i32) -> i32     // how long the value is; 0: there is none
@@ -438,8 +436,8 @@ whose answer is the item or none, and a plugin that others call - an economy - h
 the same reason: "what the server has one of and a game needs in the tick it asks" (`records.md`, "The scoreboard: one for the server"), and the
 command storages after it. So:
 
-- one mutex **a plugin**, so nobody waits for another plugin's; held for a look at a flat table and a copy, never while anything of a module runs,
-  and a leaf like the scoreboard's;
+- one mutex **a plugin**, so nobody waits for another plugin's; taken by games and the hub and by nobody else; held for a look at a flat table and a
+  copy, never while anything of a module runs, and a leaf like the scoreboard's;
 - the cost of the nearest thing there is: a number in a command storage is changed in 0.4 to 0.6 us (`commands.md`, "/data", 2026-12-26), a path and
   a tree of tags included;
 - bounds: a key 128 bytes, a value 64 KiB, a plugin's store 64 MiB (`plugins.store_mb`).
@@ -534,12 +532,15 @@ what is called in a game puts its arguments into bytes and gives back something 
   task may lean on which of them it gets.
 - **What goes along** may be a thing the server keeps: a chunk that was copied (`chunk.copy`, `chunk.peek`: `plugin-surface.md`). Its blocks go from
   the world into the copy and from there into the thread's instance, by the same `chunk.cells` as in a game, a section at a time in the border's one
-  layout - and never through the instance that gave the task.
+  layout - and never through the instance that gave the task. When the task is over the copy goes back over the ring, and the game that made it lets
+  go of it - the hub, if that game has stopped -: the thread frees nothing that it did not allocate.
 - **It has no world.** What is good there is the list below; anything else ends the instance with words: "arena calls block.get on its own thread,
   which has no world" (`plugin-runtime.md`, "A thread that is no game's"). None of it reads a table that a data pack may change, for this thread
   does not stand while they are changed (`data-packs.md`, "Who may read what"): its files are entered where `tools/ci/checks.sh` looks for that.
-- **It is made with the first task** - at the start, if there is a `plugin_main` or it is to hear logins -, gives way to every tick
-  (`base::set_thread_background`), and costs nothing while it sleeps. A plugin that never waits has none.
+- **It is made with the first task** - at the start, if there is a `plugin_main` or it is to hear logins -, makes its instance as a thread like any
+  other, and only then goes down to the kind that gives way. It stays until the plugin goes, or until its instance traps: the two end together.
+  While it sleeps it takes no processor, and some memory: its instance, and the few pages of its stack that were ever used. It gives way to
+  everything else on the machine ("If there are not enough threads"). A plugin that never waits has none.
 - **It has no limit of time**, and is ended in two steps when it has to be: first what it waits for comes back with an error, then, if it goes on
   all the same, the engine ends it (`plugin-runtime.md`, the same section).
 
@@ -547,7 +548,7 @@ what is called in a game puts its arguments into bytes and gives back something 
 
 | Area | On the plugin's own thread |
 |---|---|
-| `server`, `plugin`, `store`, `file`, `door`, `status` | all of it |
+| `server`, `plugin`, `store`, `file`, `door`, `status` | all of it. What lies behind a mutex - the store, the door, the status, the log - the hub does for it ("If there are not enough threads") |
 | `task` | `thing`, `answer`, and there alone; `begin` is a game's |
 | `net` | all of it, and nowhere else |
 | `mail` | `send`; `take` in `plugin_main` alone |
@@ -593,8 +594,41 @@ wakes a server that sleeps, and nothing has to be entered in `Game::unsettled`.
 - The pool ends by running what is queued (`~WorkerPool`): the stop would wait. And nothing there may block at all, so the half that waits would
   need threads anyway.
 
-A thread each is dearer in one way: a hundred plugins that all work in the background are a hundred threads. They sleep; when they work, the system
-shares out what processors there are, and they stand behind the ticks in that.
+### If there are not enough threads
+
+The user's question (2026-12-29), and what holds:
+
+- **Two tasks of one plugin share its thread.** They stand in a line, and one is done after the other: a plugin with a hundred tasks has one thread
+  and not a hundred. More (`"threads": 4`) are worth it where tasks *wait* for long and have nothing to do with one another - a web request of
+  seconds for each of many players -, or where one of minutes would stand in front of the logins. Each is an instance more, with memory and a
+  connection to the database of its own. For tasks that compute, more than the machine has processors to spare bring nothing.
+- **Two plugins never share one, and there is no option for how many there may be in all.** To cap them would mean to share them, and a thread that
+  waits for its database is not free while it waits: the login of the plugin with the bans would stand behind the upload of the one with the map.
+  What a cap would save is little, for what sleeps costs next to nothing; what it would cost is that one plugin's dead database is everybody's. Who
+  wants fewer for one plugin says so in its `plugins/<id>.json` (`"threads": 1`); how many each has, `/plugin info` tells.
+- **More threads than processors is the ordinary case.** A hundred plugins with work in the background are a hundred threads, and as a rule a
+  hundred that sleep. If all of them compute at once on four cores, four run and the others have their turn; it takes as long as four cores take for
+  it, and nothing fails.
+- **The ticks do not stand in that line, nor do the workers.** What this server calls background today would not do for that:
+  `base::set_thread_background`, which the workers have, is a niceness of five and weighs a third of a tick's thread, so twenty-five such threads on
+  a core leave a tick that needs all of it a ninth. So a plugin's thread is of the lowest kind that the system has, `SCHED_IDLE`, "lower even than a
+  +19 nice value" (sched(7)): it weighs 3 where a tick weighs 1024 and a worker 335 (Linux, `kernel/sched/`), and against the same twenty-five a
+  tick keeps more than nine tenths of the core, and a worker more than eight. (New in `base/platform.hpp`. On Windows `THREAD_PRIORITY_IDLE`. The
+  shares are reckoned from the weights and not measured.)
+- **It takes no mutex that a tick takes.** A thread that gives way to all others may be stopped anywhere, with the mutex in its hand too, and then a
+  tick that wants the store waits until that thread is let run again. So what it asks of the store, the door, the status and the log goes over its
+  ring to the hub, which does it and answers: some tens of microseconds each instead of half a one (a guess), which nobody feels there, and
+  `store.apply` and a page of `store.each` take many at once. The engine and the heap have locks as well: that is why it has its instance before it
+  goes down, hands it to a worker at its end, and frees nothing that is not its own (`plugin-runtime.md`, "A thread that is no game's").
+- **Forty small servers on one machine**, a dozen plugins each and three of those with work in the background, are a hundred and twenty threads that
+  sleep: some tens of megabytes together, if an instance is what `plugin-runtime.md` guesses, and none of it before the first task. When they do
+  compute at once, one thing is to be known: the kinds of threads count within a group, and servers that are services, containers or terminals of
+  their own are a group each, between which the system shares out first (sched(7), "The nice value and group scheduling"). A match that computes
+  hard in the background can so take time from the tick of another server - as its workers can today. What helps is a bound for each server
+  (`CPUQuota=`, `--cpus`), and not fewer threads.
+- **If the system gives no more** - a container's most processes, `ulimit -u` -, the server goes on: the thread is made by `pthread_create`, which
+  says so, and not as a `std::thread`, which would end the program. The ticket's `done` says `kTooMuch`, the log names the limit, and the next task
+  tries again. A plugin whose thread has to be there at the start cannot be loaded then.
 
 ### What it can reach
 
@@ -839,7 +873,7 @@ costs every match the compiler's time and memory of its own, and the log says so
 ### While it runs: the loop of edit and try
 
 `/plugin load`, `reload`, `unload <id>`, from the console or with level 4; and with `plugins.watch` (an option, off) the hub looks at the files once
-a second and reloads what is another: save, build, and the server has it.
+a second, those in the plugins' own folders among them, and reloads what is another: save, build, and the server has it.
 
 A reload, with who needs this plugin along with it:
 
@@ -869,7 +903,7 @@ next".)
 | its commands | the lines stay, and whoever types one is told to try again: so nobody is sent the tree anew (`Registry::version`) | the next one says who hears those of the manifest, and a line that it adds again as it was finds its node. What it has not taken up, and all of them at an unload, goes out of the registry, one form at a time and at the top of a loop where no run is under way (`plugin-border.md`, "What has to change in the server for it"): the version rises, and every kept line (`KeptLines::look`) and every client's tree follow |
 | timers; tickets of its own; who asked by a command and waits | dropped, and let go of: what comes of them finds nobody | the same |
 | services it offers | the caller reads `kNotNow` | `kGone`, until somebody offers it again |
-| its thread | is not touched by what a game's instance does | does what was given to it - a balance on its way to a database is not lost by a reload -, ten seconds at the most, and hears `unload`; its answers find nobody. The next version's begins when it has ended |
+| its thread | is not touched by what a game's instance does | does what was given to it - a balance on its way to a database is not lost by a reload -, ten seconds at the most, and hears `unload`; its answers find nobody. The next version's begins when it has ended, or when it was left behind ("The stop"): then what it still asks for is thrown away, and as it has its turn it hands its instance to a worker and is gone |
 | a player's data, the store, what is on things | *stay* | *stay* |
 
 And nothing else in the server knows an offset or a function of a module. Whoever adds something that a plugin can leave behind enters it in one of
@@ -890,14 +924,21 @@ the log. The threads have until seven seconds behind the signal (`plugins.stop_s
 otherwise, and the last files are written behind them. A `plugin_main` is told at once: whatever it waits for comes back with `kNotNow`. A task goes
 on, and may wait for its database, for what is to be saved comes just now; when the time is over it is told in the same way. Who computes on is
 ended by the engine a quarter of a second behind the word (`plugin-runtime.md`, "A thread that is no game's"). The log says how many tasks of whom
-were not done. What the system does not let go of (a request of WinHTTP's) is left to end by itself, as `ServicesKeys::stop` leaves one.
+were not done.
+
+**One that does not end is left behind**, and the exit code is 0. That is a request of WinHTTP's, which nobody can wake, and on a machine that is
+full any thread of the lowest kind: it comes to its end only when it has its turn, and cannot be raised for it without privileges. It is waited for
+until a second behind its time, and then named and left, as `ServicesKeys::stop` leaves one. So **it owns or shares all that it touches**: its
+instance, the module and the engine; its tasks, both rings and the bells at their ends; the count that `store.moved` reads; its options; its
+folders, sockets and requests. And then the program ends by `_exit`, behind its last file, for nothing may be taken apart under a thread that may be
+anywhere: neither what `main` has, nor what is static, nor what a library undoes as a program ends (OpenSSL did before 4.0).
 
 ## When something goes wrong
 
 | What | What it costs | What is left |
 |---|---|---|
 | **an error of a call** (a handle of nobody, a place that is not loaded, something not allowed) | nothing: it is what the call returns | everything |
-| **an exception** of the plugin's language | the call: the SDK catches it where the server called, says what and where (`server.fault`), and answers *failed* | everything |
+| **an exception**, in a language that has them: a script's, and C++'s | the call: it is caught where the server called, what and where is said (`server.fault`), and the answer is *failed* | everything |
 | **a trap** - Rust's `panic`, an index out of the memory, a division by nought, a stack that ran over, a call that took too long | the call, **and the instance**: it is entered no more, and what stands below on the stack in it is not returned into. At the next place of the loop where nothing is under way another is made, whose start reads that one has trapped | a player's data, the store, what is on things; its rights; its commands, which nobody is sent anew |
 | **three traps within ten minutes** in one game | the plugin gives up there: it has no instance until somebody reloads it. The log and the operators are told, by name | the same; the other games' instances go on |
 
@@ -914,11 +955,16 @@ stands on that, and fails in a place that has nothing to do with the mistake; of
 runs very many Rust modules came to the same: after an abort "there is no possibility of state recovery at all", and the instance is made anew
 (Cloudflare, "Making Rust Workers reliable", 2026-04-22). It counts for the first SDK above all. Rust as it is installed compiles for WebAssembly
 with `panic=abort`, and to unwind takes a nightly compiler and a standard library built for it (rustc's book on `wasm32-unknown-unknown`, read
-2026-12-29): so there **every panic is a trap**, and costs what the dimension's row of the first table says, and no more. What Kotlin throws costs
-the call alone; a few mistakes trap there too unless its compiler is told to check for them (`-Xwasm-enable-array-range-checks`: two pages of its
-documentation disagree on the default, read 2026-12-29), and the SDK's build tells it.
+2026-12-29; the engine has switched on what that would need: `plugin-runtime.md`, "Which features are on"): so there **every panic is a trap**, and
+costs what the dimension's row of the first table says, and no more.
 
-Of its own thread the same holds: the ticket's `done` says `kGone`, and the next task finds a new instance.
+A script is better off: its engine catches what it throws inside of the module, so there it is as on Bukkit ("Scripts"). TinyGo can recover a
+`panic` since 0.43, by what its goroutines are made with (its changelog; its manual still says that it cannot, 2026-12-29). In every other language
+here a mistake is a trap.
+
+**On its own thread** an instance that has trapped takes the thread along: the ticket's `done` says `kGone`, a worker lets go of the instance, and
+the next task has both made anew - a new thread, for the old one could not make an instance any more without holding what a tick may want. A
+`plugin_main` that trapped is begun again in the same way, at once. Three times in ten minutes is the end here too.
 
 **A plugin that is `needed`** (`"needed": true` in `plugins/<id>.json`) and gives up stops the server, in order, and with an exit code that is not
 0: whatever watches over a fleet starts another. The default is that the server goes on.
@@ -964,7 +1010,7 @@ How this stays no chore:
 | the same call with what the server does in it, which is not counted as the module's: fills, lines that wait for another dimension (`long` in the table) | ten times that, or a loop around `block.fill` would have no end | the same |
 | calls inside one another | eight: asks, plugins' own asks and services together (`plugin-border.md`, "One inside another") | nobody is asked any more; a service is `kTooMuch` |
 | all calls of a plugin in one tick | no end. Over ten milliseconds (`plugins.slow_ms`) the log names it, once a minute, with the event that took longest | nothing: a hook that is passed over because somebody was slow is a block that was not protected |
-| an instance's memory | 64 MiB (`plugins.memory_mb`), or what the manifest says if that is less. It is held against the module's memory, and by itself against the collector's heap where the language has one: an instance in Kotlin may come to twice the number (`plugin-runtime.md`, "The memory of a module"), and `/plugin info` can show the first of the two alone | it cannot grow; most languages then trap |
+| an instance's memory | 64 MiB (`plugins.memory_mb`), or what the manifest says if that is less. A language that has a collector of its own has its heap in there | it cannot grow; most languages then trap |
 | a player's data; a store; a file it writes whole | 64 KiB; 64 MiB (`plugins.store_mb`); 16 MiB | `kTooMuch` |
 | messages of one instance in a loop; tickets it holds; tasks that wait; its own threads | 1 MiB, for joins go through the hub too; 4096; 1024; 4 and a `plugin_main` | the same |
 | lines in the log | 100 a second, after the first thousand | "...and 3412 more of arena" |
@@ -986,8 +1032,8 @@ bounds. (A hundred plugins' settings in one file would be nobody's.)
 | `offers` | `[]` | which plugin is asked for a service, where several offer it |
 | `compiled` | `.compiled` in that folder | where machine code is kept (`plugin-runtime.md`) |
 | `call_ms`, `slow_ms`, `stop_seconds` | 1000, 10, 7 | the times above |
-| `memory_mb`, `store_mb` | 64, 64 | the sizes above; the first counts for a collector's heap once more |
-| `watch` | `false` | a file that is another is reloaded |
+| `memory_mb`, `store_mb` | 64, 64 | the sizes above |
+| `watch` | `false` | a plugin whose file is another is reloaded, or a file in its folder `plugins/<id>/` |
 | `strict` | `false` | for whoever writes one: a value that is none of its kind is a trap and no line in the log (`plugin-border.md`, "What comes back"), and a name that is not there ends the start |
 | `trace` | `[]` | ids whose every crossing is written down, with its values (`plugin-border.md`, "One table") |
 | `debug` | `false` | for a debugger that steps: other machine code, and no limit on a call (`plugin-runtime.md`, "What a plugin took") |
@@ -999,7 +1045,7 @@ With them `saving.plugins`; and two that are no options but ways to start: `--co
 | | |
 |---|---|
 | `list` | `3 plugins: arena 1.2.0 (0.21 ms a tick), coins 2.0 (0.02), chat 0.9 (gave up in the_nether)` |
-| `info <id>` | what it is, by whom, where it is loaded, its memory in each dimension, its store, what it wants and may, what it offers, how often it was passed by, which options are not at their default |
+| `info <id>` | what it is, by whom, where it is loaded, its memory in each dimension, its threads, its store, what it wants and may, what it offers, how often it was passed by, which options are not at their default |
 | `allow <id> [<what>]`, `deny` | above |
 | `load`, `reload`, `unload <id>` | "While it runs" |
 | `log <id> (debug\|info\|warn)` | which of its lines are written |
@@ -1015,21 +1061,50 @@ table with a line for each plugin, dimension and event. The time is part of the 
 
 ### Languages, in order
 
-What each language is worth here - size, speed, what it asks of the engine - is `plugin-runtime.md`'s, "The languages". Of those that run, these get
-an SDK of ours, in this order:
+What each language is worth here - size, speed, what it asks of the engine - is `plugin-runtime.md`'s, "The languages". These get something of ours,
+in this order:
 
-| | Why here |
+| | For whom, and why |
 |---|---|
-| 1. **The C header**, generated | it is the interface at its plainest, what the tests are written with, and the way in for any language that nobody here thought of. clang, and no library |
-| 2. **Rust**, the first SDK | the toolchain that is most at home in WebAssembly: small modules, attributes that write the manifest, `async` without a runtime of its own. Stable Rust; a panic is a trap (above) |
-| 3. **Kotlin**, on a condition | Bukkit's authors write Java and Kotlin, and `suspend` is what "later" wants to be. **Allowed from the first day, and promised when two things are known**: how long its collector stops a tick, and whether a module of it can lend an inbox for good and read a record without making objects (`plugin-runtime.md`, "The languages", has the ways to try in their order; "What is to be measured", 9). The SDK brings what its toolchain lacks or calls unsafe, in its own files, and an author sees none of it: the opt-ins (`@WasmImport`, `@WasmExport`, linear memory), the two buffers that are lent, and a dispatcher of its own, whose `delay` is a timer ("Time") - that of kotlinx.coroutines sleeps by `poll_oneoff` until nothing waits any more, which in a game's instance ends the call. If either comes out badly there is no SDK for it, and the examples above are how it would have looked |
-| 4. **Scripts**: JavaScript, a `.js` in a folder | for who has a server and no toolchain: save, and it runs. One plugin of ours, written with 2, that has an engine in it (QuickJS) and reads `plugins/scripts/`; the table of names and thunks that it calls by is `gen.py`'s. Slow for what is heard with every step of every player. If Kotlin falls away these come third, for whoever comes from Bukkit and will not learn Rust |
+| 1. **The C header**, generated | the interface at its plainest, what the tests are written with, and the way in for any language that nobody here thought of; C++ and Zig begin with it. clang, and no library |
+| 2. **Rust**, the first SDK | who writes something large, or something that is heard with every step of every player: small modules, no collector, attributes that write the manifest, `async` without a runtime of its own. Stable Rust; a panic is a trap (above) |
+| 3. **Scripts**, in JavaScript | who comes from Bukkit, who has a server and no toolchain, who wants to see something today: save, and it runs |
+| 4. **TinyGo**, when somebody asks for it | who wants a compiled language with a collector and without Rust's rules. It needs nothing of the engine: its collector lies in the module, and stops the tick for as long as it takes, which grows with what the plugin keeps. Its goroutines would sleep in the tick, so an SDK does without them |
 
-**Java itself has no good road today**, and TeaVM's would be ours to keep up (`plugin-runtime.md`): Kotlin is what can be offered to a Java author.
+**Kotlin and Java are not on it**, and what else needs the engine's own collector: that is switched off, and a module that asks for it is not loaded
+(the user, 2026-12-29; `plugin-runtime.md`). Nor are AssemblyScript - it looks like TypeScript, and has no closures, no exceptions and no `async`
+(its own page on that, read 2026-12-29), which is what one writes a plugin with; a script has all three - and C#, whose every instance takes 23 ms
+and 50 MB to start (`plugin-runtime.md`).
 
-**A binding** - the lower half, records and calls, that `gen.py` writes - is made for C, Rust and Kotlin. Zig, TinyGo, C# and AssemblyScript can
-begin with the header; one of them gets a binding from us when somebody brings `arena` in it and CI builds it, for one that nobody runs is a promise
-that nobody keeps.
+**What the manual tells who writes Java or Kotlin.** First, and in as many words: there is no road of their own here, and none of the JVM's
+libraries comes along. Then what does come along, which is most of what they know: events with an order and a no, commands, a scheduler, data on
+things - "For who comes from Bukkit" is written for them, a line for each. Then where to begin: **with a script**. It reads at first sight to who
+writes Kotlin, nothing has to be installed, and a change is there when the file is saved. Rust is for what a script is too slow for, and is learned
+and not picked up. And a plugin may be both: a script that asks a service which a module in Rust offers.
+
+**A binding** - the lower half, records and calls, that `gen.py` writes - is made for C and Rust; for scripts it is a table of names and thunks.
+Another language gets one from us when somebody brings `arena` in it and CI builds it, for one that nobody runs is a promise that nobody keeps.
+
+### Scripts
+
+**`scripts.wasm` is a plugin of ours like any other**, written with the Rust SDK, with QuickJS in it (MIT; 0.19.0 of 2026-12-23 can be built as a
+module that is no program). Whoever wants scripts lays it into `plugins/`, and the scripts into its folder, `plugins/scripts/`: each `.js` there is
+one. It knows every call and every event by its name (`plugin-border.md`, "One table": names and thunks), and has the Rust SDK's words above them.
+
+- **Save, and it runs**: with `plugins.watch` a file in that folder that is another has the plugin reloaded, as any ("While it runs"). Players' data
+  and the store are there afterwards.
+- **A mistake costs the call**, and the log has the script, the line and the stack. One that does not come to its end is stopped by QuickJS too
+  (`JS_SetInterruptHandler`), after half a second and so ahead of the watch: the other scripts lose nothing by it.
+- **A script's own** are its name, which is the file's; what it keeps, below `scripts.<name>`; its options, in a `.json` beside it. **All scripts
+  share** one instance a dimension, its memory, one thread for what waits, and the grants: the manifest is one and cannot know which address a
+  script will want, so the operator names it: `plugin allow scripts connect discord.com:443`.
+- Its commands are added as it runs, so a data pack's function finds none of them before the next `/reload`.
+- **How fast**: some forty times as long as C where it computes (`plugin-runtime.md`), and no longer than anybody where it calls, for that work is
+  the server's. A handler is some microseconds, by a guess: nothing for a command, a click, a death, a line of chat, and too much for each step of
+  500 players. But what most plugins want of steps and blocks is said ahead - standing answers, areas, filters -, and that costs a script what it
+  costs Rust.
+- An editor knows the words: `gen.py` writes them as a `.d.ts`, by which plain JavaScript is completed and checked. Who writes TypeScript has its
+  own compiler make the `.js`.
 
 ### What an SDK has above the bindings
 
@@ -1038,7 +1113,7 @@ Bindings are generated (part 2). An SDK is what makes them pleasant, and is writ
 - handles as types; names of blocks and items as constants that find their numbers at `load`; texts;
 - **the plugin's state in every handler**, as `&mut self` in Rust: that holds because the border enters no instance that is in the middle of a call.
   Where a plugin marks anything *nested*, every handler of it has its state shared instead (`&self`, and what changes lies in `Cell`s): the macro
-  sees them all, and does not compile the other. In a language without such rules nothing looks different, and the manual says what *nested* means;
+  sees them all, and does not compile the other. In a script nothing looks different, and the manual says what *nested* means;
 - **a player's data, the store, `there`, `background`**, as above; tickets as the language's own `async`; the heap of timers;
 - options and kept data as the author's own types, by the names of their fields: one that is new is at its default and one that is gone is passed
   over, so a plugin's own old data needs no conversion;
@@ -1119,6 +1194,7 @@ plugin". **An SDK is inside every plugin that uses it**, so it must neither be G
 | `src/server/plugins/stores.*` | the stores, in `server::Shared` | `server/commands/storages.*` |
 | `src/server/plugins/thread.*` | a plugin's own thread: its rings, tasks, what it may call | `server/remote_console.*` |
 | `src/server/plugins/net.*` | HTTP and sockets for that thread | `server/login/session_auth_curl.cpp` |
+| `src/base/platform.hpp` | the lowest kind of thread there is, and one that cannot be had without ending the server | `set_thread_background`; `server/console.cpp` |
 | `src/server/commands/plugin.cpp` | `/plugin` | `server/commands/datapack.cpp` |
 | `sdk/` | the interface's table and its lock, the header, the SDKs, templates | - |
 
@@ -1134,7 +1210,7 @@ entered before it is written, beside the two of `plugin-runtime.md`:
 |---|---|---|
 | Which plugins there are, their manifests, options; what each may; who hears a login | the hub (`plugins::Keeper`), which writes `allowed.json` | every game the same, whole and never written again; another comes by mail |
 | What an instance has in the server: its things | its game; of a plugin's own thread that thread | never see it |
-| A plugin's store | `server::Shared`'s, behind a mutex for each plugin | read and write it there; the hub writes its log |
+| A plugin's store | `server::Shared`'s, behind a mutex for each plugin | every game reads and writes it there; the hub too, for the plugin's own thread, and writes its log |
 | A plugin's data of a player, their rights | the game that has the player (`Game::Player`) | - |
 
 ## How it is tested
@@ -1159,7 +1235,8 @@ Scenarios of this part, each seen to fail first:
 - a timer over `/tick freeze`, `step`, `sprint`, and on a server that sleeps; a player's over a portal, and an entity's;
 - a trap in a hook, and the match is gone and the kills are not; that nobody is sent the tree of commands behind it; a guarded ask in the loop
   between the two instances; three of them; a call that never ends, in a start, in an event, in `stop`;
-- a task that is out as the server stops, and one that does not come back: exit code 0;
+- a task that is out as the server stops, and one that does not come back: exit code 0; two tasks on one thread, in their order; a task that traps,
+  and the next one; a thread that the system will not give, and one that computes past its end and is left behind: 0 as well;
 - a reload with a menu open, with a task out, with a player between two dimensions, of a plugin that another needs; a row of "What makes that safe"
   each;
 - not allowed, allowed, denied again; an address out of an option; a line of level 2 and one of level 3.
@@ -1214,7 +1291,8 @@ Four wrote at once, and this is what this file said otherwise in the first round
 | Compiled code; WASI; what a language is worth | sketched here | R's; here is where the code lies, and what a fleet does |
 | The interface's number | `"1.4"`, and what has to go goes with a major number | one number; the manifest says the least the plugin can do with; nothing goes (B) |
 | A command's handler | one for all, found by the manifest | `command.on`, as the instance starts (B) |
-| Kotlin | promised, behind Rust | allowed, and promised when two things are known (R) |
+| Kotlin, Java | promised, behind Rust | given up, with whatever needs the engine's own collector (the user, 2026-12-29); scripts are what comes behind Rust |
+| A plugin's thread that computes | in the background, as the workers are | behind the workers as well; and it holds no mutex, for the hub asks the store for it (found over the user's question: "If there are not enough threads"). So it ends with its instance, and may be left behind at the stop (R) |
 | A timer of a player's, of an entity's | not said | the first goes with the player, the second ends with the entity (S asked) |
 | The modules of the tests | `ears` | *silent* and *restless* (B) |
 | The licence of the table | with the SDKs | the same, and now B's too; the generator stays GPL |
@@ -1241,7 +1319,7 @@ Each step ends in something that can be tested, and the server without plugins s
 8. **Between plugins**: services, plugins' own asks, the four interfaces written down.
 9. **While it runs**: `load`, `reload`, `unload`, `watch`; the two tables of what is let go of, a scenario a row.
 10. **`arena.zip`**, with a data pack. `--plugin-test`.
-11. **Kotlin**, if what it hangs on is known by then; then the scripts.
+11. **Scripts**: `scripts.wasm`. It can begin behind step 3, and has each area as that is there. Then TinyGo, if somebody asks.
 
 The *silent* run stands in the gate from the first event on, the *restless* one from the first ask.
 
@@ -1259,7 +1337,11 @@ No number of a plugin's own is claimed here. On the user's machine, release buil
 - from `task.begin` to `done`, for a task that does nothing: how much more than a loop it is;
 - a login that a plugin answers at once, at home and on its own thread, as against none that hears it; ten thousand pings of a status that a plugin
   has set;
-- what counting the calls takes, and timing one loop of sixteen.
+- what counting the calls takes, and timing one loop of sixteen;
+- the ticks of a full server while its plugins' threads compute, twenty-five for each processor: with a niceness of five, and as `SCHED_IDLE`; and
+  of one server while another in a group of its own does;
+- a `store.add` that a plugin's thread asks the hub for;
+- a script's handler that does nothing, and one that makes ten calls.
 
 ## What this needs of the other parts
 
@@ -1269,13 +1351,9 @@ player who is none, for a plugin's tests ("Not looked at").
 
 ## Questions for the user
 
-1. **May a plugin have a thread of its own, with an instance that is no game's?** It is beyond the decision ("an instance is a game's"), though
-   nothing of a game's is touched there. *Yes, I would*: without it there is no database, no HTTP and no heavy work but by an interface of ours for
-   each. If yes, a login may be heard there too, while the overworld lags. If no: those three become calls that answer later, served by threads of
-   the server's; every protocol is then read in the tick, no library that exists works, and a login is home's alone.
-2. **May the store stand behind a mutex** (one a plugin), where `dimensions.md` has a plugin's server-wide things go by mail? *Yes*: it is the
-   scoreboard's case, and an economy that answers a loop later cannot be asked by a shop. If no: a balance is read from a copy that may be a loop
-   old, and to spend is something to wait for.
+Answered on 2026-12-29: 1, a thread of a plugin's own - *yes*; 2, the store behind a mutex - *yes*; and of 7 the licence and the place of the SDKs -
+*yes* - and Kotlin - *no*. What is left keeps its number:
+
 3. **Does it stay one instance a dimension?** I looked for a reason to ask you to change it, and found none. What it costs an author is the five
    lines under "Whose is it?", and what they would miss most - a field that is the server's - the store and `playerData` give them in as many words.
    The other way, one instance for all behind a lock, has every dimension wait for a slow handler in any, which is what your decision of 2026-12-20
@@ -1287,11 +1365,11 @@ player who is none, for a plugin's tests ("Not looked at").
    one line a plugin that needs it. If you would have plugins free as on Bukkit, `plugins.allow` begins as `["*"]`, and the manifest only tells.
 6. **Options in JSON** (with comments), as `elaine.json`? *Yes.* YAML is what Bukkit's operators know; it is a dependency more (libyaml, MIT) or a
    parser of ours, and could be read beside JSON later without changing a plugin.
-7. **The SDKs.** Rust first; Kotlin when its collector's pause and its way to lend a buffer are known, and scripts behind it - or scripts ahead of
-   Kotlin, which reach who has no toolchain and hang on nothing that is not known? *Kotlin ahead, if the numbers let it*: it is the one road for who
-   writes plugins today. And all of it - the interface's table, the bindings, the SDKs - under 0BSD, in this repository (`sdk/`), so that one commit
-   changes the interface and everything made of it? *Yes to both.* They need a name of their own for crates.io and Maven, since the project's stays
-   out of the interface.
+7. **What comes behind Rust, now that it is not Kotlin?** *Scripts in JavaScript*, I would say, *and then TinyGo if somebody asks*. A script is what
+   Bukkit's authors can begin with on the first day; it needs no toolchain and nothing of the engine, and a mistake in one costs what it costs
+   there. It is slow where it computes, and most plugins do not. The other way round, TinyGo first, makes faster plugins for fewer people: who comes
+   from Java or Kotlin would have a language to learn either way, and could then learn Rust. And **the SDKs need a public name**, for crates.io, npm
+   and the pages that explain them, since the project's own stays out of the interface: that is yours to give.
 8. **OpenSSL's `libssl`** beside `libcrypto`, for TLS over a plugin's socket: no new package on either system, but a library more that is linked.
    *Yes*, when sockets are built.
 
@@ -1303,6 +1381,7 @@ player who is none, for a plugin's tests ("Not looked at").
 - Signatures on plugins, updates, and other places to publish them than Modrinth.
 - Moving a Bukkit plugin's data over.
 - Players who are none, for a plugin's tests.
-- How much of an SDK Go, C#, Swift or Zig would need.
+- How much of an SDK C#, Swift or Zig would need. Which of the two QuickJS there are - Bellard's or the one that others carry on - is the better to
+  build in.
 - A player's client in a configuration that takes long: what vanilla's does while a dialog is open there and nothing else is said to it.
 - Nothing was built or run. What is said of the server's code was read at `872923e0b`; of Windows nothing was tried.

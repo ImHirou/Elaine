@@ -103,7 +103,7 @@ What the usual things then come to, by the rest of this file:
 One function and a number, not a function an event. `handler` is a number that the module chose when it subscribed, and the server only gives it
 back: to C, C++, Rust and Zig it is a function's own number (its place in the module's table), so that `plugin_call` is one indirect call; to a
 language whose closures are objects it is a place in a list. So one plugin may have several handlers for one ask, each with its order and its
-filter; the server keeps one function an instance at hand and not eighty; and nothing depends on how a toolchain spells an export (Go, C# and Kotlin
+filter; the server keeps one function an instance at hand and not eighty; and nothing depends on how a toolchain spells an export (Go and C#
 each have their own way, and need it once).
 
 **What a module imports** is nothing but the calls of the table. An import of ours that this server has not is bound all the same, and ends the
@@ -159,7 +159,7 @@ What the server says unasked - a record of 72 bytes and a name of twelve letters
 
 The first is the cheapest, and what the last costs beside it is a copy: two or three nanoseconds for these bytes. For that it carries a string, a
 list, and next year's field. What is lent is an array of the module's own. **The server never makes a module's memory larger to have a place in
-it**: Go's runtime counts for itself where its memory ends, and Kotlin's allocator takes every address for its own (`plugin-runtime.md`, "The memory
+it**: Go's runtime counts for itself where its memory ends, and it is not the only one (`plugin-runtime.md`, "The memory
 of a module").
 
 What the module asks for, of a length that nobody knows - the name of a player, a tag:
@@ -1378,7 +1378,7 @@ Nothing of `Game::DataAccess`, `KeptLines` or the tracker's tick has to be other
 
 | Rule | How it is kept |
 |---|---|
-| 1, threads | an instance is entered by one thread, its game's or the plugin's own; nothing of the border is shared or locked. (The scoreboard, a storage, a plugin's store and the names of rights each have a mutex, and a call finds it there) |
+| 1, threads | an instance is entered by one thread, its game's or the plugin's own; nothing of the border is shared or locked. (The scoreboard, a storage, a plugin's store and the names of rights each have a mutex, and a call of a game's instance finds it there; a plugin's own thread takes none of them, and asks the hub: `plugin-life.md`, "If there are not enough threads") |
 | 2, 4: one writer, one send | what a call sends goes into `out(pi)`, as everything of the game's does; the tap is done with it before it is posted |
 | 5: serialize once | by the audience; `packet_made` is once a packet; the tap costs those alone who have one |
 | 7: vanilla on the wire | an ask changes nothing by being asked: the silent module, below, is the proof |
@@ -1522,8 +1522,8 @@ Nothing any more: what was asked of the runtime (part 1), of the surface (part 3
   `kElsewhere`.
 - A mob's goal, a generator of chunks, what a line suggests while it is typed, the configuration: each is a handler by `plugin_call` like the
   others, and none of their rows was laid out.
-- Languages whose objects lie in no linear memory (Kotlin; Java by way of TeaVM): how one lends an inbox and reads a row is worked out for Kotlin in
-  `plugin-runtime.md` ("The languages"), and tried by nobody yet.
+- Languages whose objects lie in no linear memory (Kotlin; Java by way of TeaVM): they are not carried - the engine's collector is off, by the
+  user's word of 2026-12-29 -, and how one of them would lend an inbox and read a row is kept in `plugin-runtime.md` for whoever asks again.
 - How the table of areas holds a box over a hundred thousand chunks ("everywhere but at the spawn"): by its chunks it would be large. A flag of the
   filter turns such a one round, and so there may be no need.
 - What a client does with a string beyond 65 535 bytes in form 0; how vanilla's own `Component.literal` with `§` is shown in places that are not the

@@ -10,9 +10,9 @@ own beside this one, and this file is what holds them together:
 | 3 | `plugin-surface.md` | what a plugin can ask, do and hear, measured against Bukkit, and the function of this server each lands on |
 | 4 | `plugin-life.md` | how an author thinks, what is kept, work that takes long, loading and stopping, grants, limits, SDKs |
 
-**It is a proposal.** `docs/plugins.md` is still what binds today's code; nothing here does until the user has said so, and "Questions for the
-user" is what waits for that. A name of a call, an event, a file or an option is a proposal everywhere; a rule is meant as one. Where this file and
-a part disagree, the part is right about its matter and this file is to be mended.
+**What of it is decided** is what the user answered on the day it was written ("What the user decided"); the rest is a proposal, and "Questions
+for the user" is what still waits. A name of a call, an event, a file or an option is a proposal everywhere; a rule is meant as one. Where this
+file and a part disagree, the part is right about its matter and this file is to be mended.
 
 Nothing was built, run or measured for it. Every time and every size in the four files is somebody else's, with its source, or is marked as a
 guess; "What is to be measured first" says which of them the design stands on.
@@ -29,11 +29,30 @@ module has a memory of its own and sees none of the server's; entities and playe
 test; what goes wrong in a module ends its call and not the server; a plugin's command is registered like the server's own; the interface is a
 legal boundary as well (`PLUGIN-EXCEPTION`).
 
+## What the user decided
+
+On 2026-12-29, to the questions this design put first; the words in quotes are theirs.
+
+| | |
+|---|---|
+| A plugin has a thread of its own, with an instance that is no game's | **yes** ("in general yes" - with the question of what happens when threads run short: `plugin-life.md`, "If there are not enough threads") |
+| A plugin's store stands behind a mutex, and does not go by mail | **yes** |
+| The engine comes as its makers' binary, pinned by its hash | **yes** |
+| A module may make land, on a worker - last of all | **yes** |
+| The interface's table, what is generated from it and the SDKs are 0BSD, in `sdk/` of this repository; the generator is GPL | **yes** |
+| Kotlin, and whatever else needs the engine's garbage collection (Java with it) | **no**: "too high a price in stability for one language" |
+| What a plugin is on the disk | "the main way is `.wasm`, and `.zip` if the plugin has something more"; no site's rules bend that ("Being published") |
+
+What followed from the sixth, and was not asked: the engine's long-term release from the start, which changes nothing until August 2028 but what
+has to be mended (only Kotlin spoke for the newest one); the collector switched off; and a second look at the smaller engine, which found that its
+compiled code cannot end a module that loops (`plugin-runtime.md`, "WAMR, looked at again") - so the engine stays.
+
 ## The design on one page
 
-1. **The engine is Wasmtime**, by its C interface and its unchecked calls; nothing of ours is written in Rust. It is a library that is opened
-   when there is a plugin and not before. A module is compiled once, by a worker, and kept as machine code in a file that every later start and
-   every other server of the machine maps. (`plugin-runtime.md`)
+1. **The engine is Wasmtime**, by its C interface and its unchecked calls; nothing of ours is written in Rust. It is its makers' binary of the
+   long-term release, pinned by its hash, and a library that is opened when there is a plugin and not before. A module is compiled once, by a
+   worker, and kept as machine code in a file that every later start and every other server of the machine maps. Its garbage collection is off:
+   what runs is Rust, C, C++, Zig, TinyGo and their like, and JavaScript by an engine of its own inside a module. (`plugin-runtime.md`)
 2. **One door each way.** The server enters a module by one function, `plugin_call(handler, at)`, and what it has to say lies in a piece of the
    module's memory that the module lent it once (the inbox): no allocator of a module's is ever called. A module calls imported functions of plain
    numbers, named by an area and a word (`block.set`). (`plugin-border.md`)
@@ -53,7 +72,9 @@ legal boundary as well (`PLUGIN-EXCEPTION`).
    (the plugin's store, asked and answered in the tick). With one dimension all of it comes down to what Bukkit's authors know.
    (`plugin-life.md`, "Whose is it?")
 8. **What takes long runs on a thread of the plugin's own**, in an instance that is no game's and may wait: a database, HTTP, a socket, heavy
-   work. No plugin's code runs on the hub, a reactor or the workers. (`plugin-life.md`, "What takes long")
+   work. A plugin's tasks stand in a line on its one thread; two plugins never share one; and such a thread is of the lowest kind the system
+   has, takes no mutex that a tick takes, and asks the hub for what is the store's. No plugin's code runs on the hub, a reactor or the workers.
+   (`plugin-life.md`, "What takes long", "If there are not enough threads")
 9. **What happens to the server and to no dimension** - a login, the server list, the console - is said ahead as data where that will do, and is
    else heard by one instance, the plugin's *home*; a login, which may wait for a database, on the plugin's own thread if the plugin says so.
    (`plugin-life.md`, "Home", "Who comes in")
@@ -83,25 +104,27 @@ legal boundary as well (`PLUGIN-EXCEPTION`).
  ────────────────             ─────────────────────────────────   ──────────────
  compile a module, once       an instance that is no game's       the engine and the compiled modules: read by all
  write the stores' logs       may wait: files, HTTP, sockets      a store a plugin, behind a mutex of its own
- never enter a module         has no world; answers by mail       the names of rights
+ let go of an instance       has no world; answers by mail       the names of rights
+ never enter a module         lowest kind of thread; no mutex:
+                              the hub asks the store for it
 ```
 
 A thing with a place is heard in the game it happens in, on its thread, in the tick it happens. Two instances never share memory; what one says
-to another is mail, a loop later. That is `dimensions.md` as it stands, and the three places where this design asks for more than was decided are
+to another is mail, a loop later. That is `dimensions.md` as it stands, and the four places where this design went beyond what had been decided are
 the next section.
 
-## Where it goes beyond what was decided
+## Where it went beyond what had been decided
 
-Each is the user's to confirm ("Questions for the user", 1 to 4); the design holds without any of them, at the price named.
+Four things, each of which the user has confirmed since ("What the user decided"). What stood before, and what it would have cost to stay there:
 
-| What | Was | Proposed | Without it |
+| What | Was | Is | Without it |
 |---|---|---|---|
 | A thread and an instance that are no game's | "an instance is a game's ... called from no other" | a plugin's own thread, for what blocks and what is heavy; it has no world and touches nothing of a game's | files, HTTP, sockets and databases become calls of ours that answer later, each with buffers and an end of its own; protocols are read in the tick; no library that waits can be used |
 | A store behind a mutex | "what a plugin wants to keep for the server it keeps through the hub's mail" | one store a plugin in `server::Shared`, a mutex each, asked and answered in the tick - the scoreboard's and the command storages' case | a balance is read from a copy a loop old, to spend is something to wait for, and an economy cannot be asked by a shop in the middle of a click |
 | The engine as its makers' binary | "dependencies are system packages found by CMake" | Wasmtime's own archive of its C library, pinned by a hash in git, fetched as the jar's tables are | no system that `install.sh` knows packages the library: Rust becomes a requirement of the build, or plugins exist only where a package does |
 | A module that makes land, on a worker | "never from a worker" | an instance of another kind that imports nothing but noise and numbers of a seed (rule 12 kept by what it is not handed); last of all | land is a data pack's; what has to be *computed* - mazes, planets - is not written |
 
-AGENTS.md's rule 1 would name two kinds of mutex more (the stores, one a plugin; the table of rights' names), and its layers one more (`wasm`).
+AGENTS.md's rule 1 will name two kinds of mutex more (the stores, one a plugin; the table of rights' names), and its layers one more (`wasm`).
 
 ## What it costs
 
@@ -163,15 +186,15 @@ could be written any day, and nothing the server reads would change.
 The four files each have an order for their matter; this is the one they make together. Each step leaves the server whole and the gate green,
 ends in something that is tested, and a server without plugins stays what it is. The part and its step stand behind each.
 
-0. **The prototype**, a program beside the server and no part of it: the engine's library, a module written as text, one of Rust, one of Kotlin,
-   and the nine numbers of `plugin-runtime.md`, "What is to be measured". On the user's machine. It decides whether the engine is this one, and
-   whether Kotlin is promised. *(1: step 1)*
+0. **The prototype**, a program beside the server and no part of it: the engine's library, a module written as text, one of Rust, one of C++
+   that throws and catches, and the nine numbers of `plugin-runtime.md`, "What is to be measured". On the user's machine. It decides whether the
+   engine is this one. *(1: step 1)*
 1. **The table and the border, without an engine**: `gen.py`, the lock (a hash until the first release), the trampolines of a dozen calls; an
    `Instance` whose memory is a `std::vector<u8>` stands in for a module, and the generated test goes through every parameter of every call with
    what hurts it, under ASan and UBSan. Beside it **`src/wasm`**: the library opened, engine, module, instance, a call each way, every kind of
    trap, compiled code kept and refused. *(2: 1; 1: 2, 3)*
-2. **One plugin that says hello**: the folder, the module and its manifest, `plugin_start`, `server.hello`, the log, the stop; a module that never returns, in
-   each of them, and exit code 0; no folder, no thread, the library not opened. The C header. *(4: 1; 2: 2; 1: 4, 5)*
+2. **One plugin that says hello**: the folder, the module and its manifest, `plugin_start`, `server.hello`, the log, the stop; a module that never
+   returns, in each of them, and exit code 0; no folder, no thread, the library not opened. The C header. *(4: 1; 2: 2; 1: 4, 5)*
 3. **The register, and the first of everything**: `Because`; the tells `block_changed`, `spawned`, `gone`; names; `block.get`, `set`, `fill`,
    `read`, `write`; `entity.look`, `read`; `text.send`; timers, `tick`, the plugins' phase in `/perf`, `/plugin list`. *Tested: a log in a module
    names, for each of fourteen ways a block can change, who and why.* *(3: 1; 2: 3, 5; 4: 2; 1: 6)*
@@ -204,8 +227,8 @@ ends in something that is tested, and a server without plugins stays what it is.
 
 Beside all of it, and waiting for none of it: **vanilla's own gaps** (display entities, `interaction`, a mannequin's data, small stands and
 markers, `scale`, `server-icon.png`, `resource-pack`, `accepts-transfers`) are ordinary ports with a probe each, and eight kinds of plugin hang
-on them. **The Rust SDK** grows with every step from 3 on - it is how the steps' own test plugins are pleasant to write -; Kotlin's begins when
-the prototype's number for its collector is there; scripts after that.
+on them. **The Rust SDK** grows with every step from 3 on - it is how the steps' own test plugins are pleasant to write -; scripts in JavaScript come
+behind it, and TinyGo if somebody asks (`plugin-life.md`, "Languages, in order").
 
 ## What is to be measured first
 
@@ -214,68 +237,66 @@ would change it:
 
 | What | If it comes out otherwise |
 |---|---|
-| a call each way, unchecked: about 4 and 16 ns | more than 15 and 40: something is done wrong, or it is another engine (`plugin-runtime.md`, 1) |
+| a call each way, unchecked: about 4 and 16 ns | more than 15 and 40: something is done wrong, or it is another engine - WAMR without the assumption that keeps it from ending a loop is what is tried next (`plugin-runtime.md`, 1) |
 | the check for a loop: 10 to 14 % of a module's own time | more than 15 %: the watch is thought again |
 | the library opened and the engine made: time, and memory that is the process's own | more than 10 ms or 5 MB: the library without a compiler, and modules compiled ahead |
 | forty processes with twelve plugins each: memory by its share, time until ready | this is the user's own case; it decides what a fleet is told to do |
-| the longest pause of Kotlin's collector with 1, 5 and 20 MB alive | whether Kotlin is promised, allowed, or given up - and with it, whether a smaller engine deserves another look |
+| exceptions thrown and caught a million times by a module of C++: what one takes, and what memory is left | if it grows: exceptions are off until the next long-term release |
+| a tick beside twenty-five plugins' threads that compute on its one processor: its longest loop | if a tick waits for one of them: something it held is a lock that was overlooked |
 | all of it under AddressSanitizer, with threads that enter a module and end | if the two do not live together: traps by comparisons in the `dev` build |
 | the server without plugins, a crowd of 500, before and after the asks went in | anything that can be told from noise is a place where a test stands wrong |
 
 ## Questions for the user
 
-Each part has its own, with what follows from either answer; here they are once, the heaviest first, with the recommendation. The first five
-change something that was decided or a rule of the house.
+Seven are answered ("What the user decided"). These wait; each part has them with what follows from either answer, and the recommendation stands
+unless the user says otherwise.
 
-1. **May a plugin have a thread of its own, with an instance that is no game's?** *Yes.* It touches nothing of a game's, and without it there is
-   no database, no HTTP and no heavy work but by an interface of ours for each. (`plugin-life.md`, 1)
-2. **May a plugin's store stand behind a mutex**, one a plugin, where `dimensions.md` has mail? *Yes*: it is the scoreboard's case.
-   (`plugin-life.md`, 2)
-3. **May the engine come as its makers' binary, pinned by its hash** - and the newest release, moved month by month until the long-term one of
-   August 2027? *Yes to both.* (`plugin-runtime.md`, 1 and 2)
-4. **May a module make land, on a worker?** *Yes, but last*: packs do most of it, and nothing before it depends on the answer.
-   (`plugin-surface.md`, 1)
-5. **The interface's table, what is generated from it and the SDKs under 0BSD, in `sdk/` of this repository; the generator GPL?** *Yes*: an SDK
-   is inside every plugin that uses it, and `PLUGIN-EXCEPTION` should leave no author wondering. And a public name for the SDKs is wanted, since
-   the project's stays out of the interface. (`plugin-life.md`, 7; `plugin-border.md`, 5)
-6. **Does it stay one instance a dimension?** *Yes.* Part 4 looked for a reason to ask for a change and found none: what an author would miss -
+1. **What comes behind Rust, now that it is not Kotlin - and what are the SDKs called?** *Scripts in JavaScript, then TinyGo if somebody asks*:
+   a script is what Bukkit's authors can begin with on the first day, and needs no toolchain; it is slow where it computes, and most plugins do
+   not. The SDKs need a public name of their own - for crates.io, npm and the pages that explain them -, since the project's stays out of the
+   interface: that is the user's to give. (`plugin-life.md`, 7)
+2. **Does it stay one instance a dimension?** *Yes.* Part 4 looked for a reason to ask for a change and found none: what an author would miss -
    a field that is the server's - the store and a player's data give in as many words, and one instance for all behind a lock ties the
    dimensions together where they were taken apart. (`plugin-life.md`, 3)
-7. **Kotlin and Java: promised, allowed, or given up?** *Allowed, until two things are known: the collector's pause, and that a Kotlin module can
-   lend an inbox the way that was worked out from its source and never tried.* SDKs in this order: the C header, Rust, Kotlin, scripts. Java
-   itself has no good road today. (`plugin-runtime.md`, 3; `plugin-life.md`, 7)
-8. **Is a plugin a friend who errs, or an enemy?** *A friend*: the walls are real, and nobody is promised that strangers' modules may run on a
+3. **Is a plugin a friend who errs, or an enemy?** *A friend*: the walls are real, and nobody is promised that strangers' modules may run on a
    machine that matters. (`plugin-runtime.md`, 4)
-9. **Is what reaches out of the game - a network address, lines with the console's rights, raw packets, a path - off until it is allowed by a
+4. **Is what reaches out of the game - a network address, lines with the console's rights, raw packets, a path - off until it is allowed by a
    line?** *Yes.* (`plugin-life.md`, 5)
-10. **A plugin that cannot be loaded: does the server stop, or start without it?** *Stop*: a server whose protection is missing is an open
-    door. (`plugin-life.md`, 4)
-11. **When a plugin that was asked falls over, does the thing happen?** *Yes, unless its subscription says that it guards.*
-    (`plugin-border.md`, 4)
-12. **From when on does nothing change in the interface?** *After ten real plugins have been written against it.* (`plugin-border.md`, 1)
-13. **Raw packets in, though they break with each version - and no event for each packet and viewer?** *Yes to both.* (`plugin-border.md`, 2, 3)
-14. **Vanilla's own gaps first?** *Yes: they can be begun today.* (`plugin-surface.md`, 3)
-15. **Arenas that come and go in one server, or a process a match?** *Stay with the process.* (`plugin-surface.md`, 4)
-16. Smaller ones, each *as recommended* unless the user says otherwise: options in JSON as `elaine.json` is; OpenSSL's `libssl` for TLS over a
-    plugin's socket, when sockets are built; a library of some 30 MB beside the server for those who use plugins; no built-in groups file yet;
-    other versions of the game and Bedrock stay at the proxy; no second writer of blocks beside `Game::set_block` yet.
+5. **A plugin that cannot be loaded: does the server stop, or start without it?** *Stop*: a server whose protection is missing is an open
+   door. (`plugin-life.md`, 4)
+6. **When a plugin that was asked falls over, does the thing happen?** *Yes, unless its subscription says that it guards.*
+   (`plugin-border.md`, 4)
+7. **From when on does nothing change in the interface?** *After ten real plugins have been written against it.* (`plugin-border.md`, 1)
+8. **Raw packets in, though they break with each version - and no event for each packet and viewer?** *Yes to both.* (`plugin-border.md`, 2, 3)
+9. **Vanilla's own gaps first?** *Yes: they can be begun today.* (`plugin-surface.md`, 3)
+10. **Arenas that come and go in one server, or a process a match?** *Stay with the process.* (`plugin-surface.md`, 4)
+11. Smaller ones: options in JSON as `elaine.json` is; OpenSSL's `libssl` for TLS over a plugin's socket, when sockets are built; a library of
+    some 30 MB beside the server for those who use plugins; no built-in groups file yet; other versions of the game and Bedrock stay at the
+    proxy; no second writer of blocks beside `Game::set_block` yet.
 
-## What changes elsewhere, when this is accepted
+## What changes elsewhere
 
-Nothing of this is done: these files are a proposal, and the documents that bind today's code are as they were.
+None of this is done yet: the session that wrote these files was given `docs/conventions/` to write in and nothing else, and the documents that
+bind today's code are as they were. They say less than was decided, and in three places the opposite:
 
-- `docs/plugins.md`: what is decided grows by the answers above, and it names the files that *are* the Plugin Interface.
-- `AGENTS.md`: the threads (a plugin's own), rule 1 (the mutexes), the layers (`wasm`), "Plugins", a row for these files under "Conventions".
-- `docs/conventions/dimensions.md`: "Plugins", and the rows of "Who owns what" that parts 1 and 4 write out.
+- `docs/plugins.md`: an instance is a game's "and called from no other" thread (a plugin's own thread has an instance too, which is no
+  game's); what a plugin keeps for the whole server "goes through the server's mail" (its store, behind a mutex); which runtime carries a module
+  and how a plugin is packed "is not decided" (both are). It grows by "What the user decided" above, and names the files that *are* the Plugin
+  Interface when they exist (`sdk/interface/`).
+- `docs/conventions/dimensions.md`, "Plugins": the same two sentences, and the rows of "Who owns what" that parts 1 and 4 write out.
+- `AGENTS.md`: the threads (a plugin's own), rule 1 (the mutexes), the layers (`wasm`), "Plugins", the dependency that is no system package, a
+  row for these files under "Conventions".
 - `docs/status.md`, `docs/layout.md`, `tools/mcgen/site_areas.py`: as the steps are built.
+
+Until then: where one of them and "What the user decided" disagree about plugins, the decision is the later word.
 
 ## How this was made
 
-By five: four agents, each with a part, and a lead who set the parts, ruled where two of them met, and wrote this file. In a first round each
-part was written without sight of the others; in a second each read the other three and was brought to agree with them ("Where the parts met" in
-each file says what changed), and a third, short one closed what the second had left between them. The facts of the engines, the toolchains and of Bukkit's interface were read on 2026-12-29 where they are said to
-be; the server's own code was read at `872923e0b`.
+By five: four agents, each with a part, and a lead who set the parts, ruled where two of them met, and wrote this file. In a first round each part
+was written without sight of the others; in a second each read the other three and was brought to agree with them ("Where the parts met" in each
+file says what changed), and a third, short one closed what the second had left between them. Then the user's answers of the same day were worked
+in: the form of a plugin, the engine's release, and everything that had been written for Kotlin. The facts of the engines, the toolchains and of
+Bukkit's interface were read on 2026-12-29 where they are said to be; the server's own code was read at `872923e0b`.
 
-What nobody looked at is listed at the end of each file. The heaviest of it: nothing was tried, on Linux or on Windows; how a module in a
-language without linear memory of its own (Kotlin) lends an inbox and reads a record is worked out from its source and was never compiled; worlds
-that come and go while the server runs; signatures on plugins, and other places to publish them than Modrinth.
+What nobody looked at is listed at the end of each file. The heaviest of it: nothing was tried, on Linux or on Windows; worlds that come and
+go while the server runs; signatures on plugins and how they are updated.
