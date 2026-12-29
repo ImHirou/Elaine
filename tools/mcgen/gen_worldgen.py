@@ -714,7 +714,14 @@ struct Preset {
     // Nanoseconds that a chunk of it may take, but for what the carvers of its biomes dig: of one that a data pack makes
     // (worldgen/budget.hpp). Of the jar's nobody reckons it.
     u64 reckoned = 0;
+    // What a data pack's CornerConstraints ask, compiled for this preset: kCornerNodes[corner_nodes + CornerCheck::function].
+    u32 corner_nodes = 0;
 };
+struct CornerNode {
+    u16 node;
+    u32 cost;  // nanoseconds, about, at a place
+};
+inline constexpr CornerNode kCornerNodes[1] = {};
 namespace preset {
 """]
     for i, name in enumerate(PRESETS):
