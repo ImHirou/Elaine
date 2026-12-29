@@ -92,7 +92,7 @@ inline u64 volume(worldgen::Sampler& sampler, u32 node, u32 shape, i32 x, i32 y,
     std::vector<float> values(v.size());
     sampler.volume(node, values.data(), v);
     u64 h = kFnv;
-    for (const float f : values) h = fnv(h, bits(f));
+    terrain_steps::in_vanillas_order(v, [&](u32 at) { h = fnv(h, bits(values[at])); });
     return h;
 }
 
@@ -173,6 +173,7 @@ struct Script {
     std::string name, refused, no_functions;
     struct Of {
         bool legacy;
+        i32 min_y, height, sea;  // what its heights are counted from (VerticalAnchor.Context)
         std::vector<Function> functions;
     };
     std::vector<Of> functions;
@@ -180,7 +181,7 @@ struct Script {
 
     explicit Script(std::span<const u8> bytes) {
         In in(bytes);
-        EXPECT_TRUE(in.magic("WGPACK02"));
+        EXPECT_TRUE(in.magic("WGPACK03"));
         name = in.str(), refused = in.str();
         if (!refused.empty()) return;
         no_functions = in.str();
@@ -188,6 +189,7 @@ struct Script {
         for (i32 n = no_functions.empty() ? fn.whole() : 0; n > 0; --n) {
             Of& of = functions.emplace_back();
             of.legacy = fn.num<u8>() != 0;
+            of.min_y = fn.whole(), of.height = fn.whole(), of.sea = fn.whole();
             for (i32 k = fn.whole(); k > 0; --k) {
                 Function& f = of.functions.emplace_back();
                 f.name = fn.str(), f.wrong = fn.str();
@@ -289,7 +291,7 @@ inline void expect_same_world(In in, const worldgen::NoiseWorld& world, const st
             EXPECT_EQ(Stage::of(*terrain).against(want), "") << where << what;
         };
         made(noise, ", the noise", [&](worldgen::NoiseChunk& chunk) {
-            terrain_steps::noise_alone(world, chunk, *terrain, static_cast<u16>(proto::gen::block_state::kStone));
+            terrain_steps::noise_alone(world, chunk, *terrain, static_cast<u16>(proto::gen::block::kStone));
         });
         made(surface, ", with nothing carved out of it",
              [&](worldgen::NoiseChunk& chunk) { worldgen::build_terrain(world, chunk, *grid, nullptr, *terrain); });

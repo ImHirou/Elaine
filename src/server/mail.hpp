@@ -68,6 +68,9 @@ enum class MailKind : u16 {
     kSet,        // SetHeader + the value: a setting was changed here; from the hub: its word, to every game
     kLeft,       // Left (+ Bytes): a player is gone; what is kept of it, where that is not what its file holds
     kSave,       // Save + Bytes: what is kept of a player that stays (its autosave)
+    // Save: this game could read nothing of that player's file; + Bytes, the file's: it could not read all of it. The hub sets it
+    // aside before anything is written over it.
+    kNotRead,
     kWorld,      // a WorldState (server/save/world_info.hpp): what this game keeps in world.json, as it is now
     kStopAsked,  // `/stop` was typed here: the server is to stop
     // SaveWord: `/save-all` was typed here (server/commands/saving.cpp); from the hub, to every game: all that is its own is to
@@ -340,7 +343,7 @@ struct Left {
     ConnId conn;
 };
 
-// MailKind::kSave, with a Bytes.
+// MailKind::kSave, with a Bytes; kNotRead.
 struct Save {
     u64 uuid_hi, uuid_lo;
 };

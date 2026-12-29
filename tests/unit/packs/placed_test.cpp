@@ -446,9 +446,9 @@ TEST_F(PackPlaced, WhatNoFileOfTheJarsSays) {
     EXPECT_EQ(set("x:fixed"), (Set{{{1, 70, 1}, stone}, {{1, 71, 1}, stone}}));
     EXPECT_EQ(set("x:over"), here);
     EXPECT_EQ(set("x:under"), Set{});
-    // Of a cuboid from nought to three each way - four across -: without its inside, and without its twelve edges.
-    EXPECT_EQ(set("x:edges").size(), 64u - 8u);
-    EXPECT_EQ(set("x:interior").size(), 64u - 32u);
+    // Of a cuboid of three each way: without its inside, and without its twelve edges.
+    EXPECT_EQ(set("x:edges").size(), 27u - 1u);
+    EXPECT_EQ(set("x:interior").size(), 27u - 20u);
 }
 
 // A mistake is said of the file that it is in, once, whoever names that - and one who names it is handed what places nothing.

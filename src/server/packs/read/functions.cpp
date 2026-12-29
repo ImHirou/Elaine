@@ -45,7 +45,7 @@ void read_lines(const Reading& r, const Library& out, Functions& made) {
     all.each("function", ".mcfunction", [&](std::string id, Stack stack) {
         if (r.lines.commands && !check.good) {  // (the first there is: a server without any makes none)
             r.lines.commands(commands.first);
-            commands.first.names_of(&names);
+            commands.first.names_of(&names, &all.may());
             check = {&good_line, &commands};
         }
         Function function;

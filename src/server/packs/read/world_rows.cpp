@@ -335,6 +335,26 @@ u16 WorldRows::row_of(Record& in, const Tested& test) {
     return append(in, rules_, test.in ? ft::Rule{ft::RuleOp::kStateIn, set(in, test.states), 0} : test.row);
 }
 
+std::array<i32, 2> WorldRows::ends(u32 row) const {
+    const ft::Int& its = ints_[row];
+    switch (its.op) {
+        case ft::IntOp::kConstant: return {its.a, its.a};
+        case ft::IntOp::kClamped: {
+            const auto [least, most] = ends(static_cast<u32>(its.c));
+            return {std::max(its.a, least), std::min(its.b, most)};
+        }
+        case ft::IntOp::kWeightedList: {
+            std::array<i32, 2> all{INT32_MAX, INT32_MIN};
+            for (i32 i = its.a; i < its.a + its.b; ++i) {
+                const auto [least, most] = ends(int_entries_[static_cast<usize>(i)].value);
+                all = {std::min(all[0], least), std::max(all[1], most)};
+            }
+            return all;
+        }
+        default: return {its.a, its.b};
+    }
+}
+
 u16 WorldRows::rule(Record& in, std::string_view key) {
     u16 row = 0;
     in.within(key, [&](Record& its) {

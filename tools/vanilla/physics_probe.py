@@ -1515,6 +1515,17 @@ def record(out_path: str, only: str | None) -> None:
         time.sleep(1.6)
         v.cmd("tick freeze")
         v.until(r"^The game is frozen", 20)
+        # What stands where no entity ticks yet begins a tick or two late, and that is no recording: the game says when it does
+        # (ExecuteCommand.isChunkLoaded: FullChunkStatus.ENTITY_TICKING), and a machine with much to do takes its time.
+        end = time.time() + 120
+        for x, y, z in sorted({(sc.origin[0] + dx, sc.origin[1], sc.origin[2] + dz) for sc in scs for dx in (-6, 6) for dz in (-6, 6)}):
+            while True:
+                v.cmd(f"execute if loaded {x} {y} {z}")
+                if v.until(r"^Test (passed|failed)", 20)[0].group(1) == "passed":
+                    break
+                if time.time() > end:
+                    raise SystemExit(f"nothing ticks at {x} {y} {z}")
+                time.sleep(0.2)
 
         # ---- fixtures
         entities = []   # (tag, scenario index, entity index in the scenario)

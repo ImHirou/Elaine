@@ -178,8 +178,8 @@ def ice_crystal_stands_on_what_holds_it(srv: Server):
 
 @test()
 def icicle_hangs_and_falls(srv: Server):
-    """IcicleBlock: it hangs from what is over it and thickens as more hang on, stands on nothing but the ground it is put on, and falls once what held it is
-    gone - as a block that hurts. No lava under it and no cauldron makes it drip."""
+    """SpeleothemBlock.getStateForPlacement, spawnFallingStalactite: an icicle hangs from what is over it and thickens as more hang on, stands on the ground it
+    is put on, and falls once what held it is gone: heard as it lands (level event 1055), and who is under it is hurt."""
     a, put, hit, hold = _frozen_blocks(srv)
     ceiling = (10, -52, 12)
     put(ceiling, "stone")
@@ -187,14 +187,95 @@ def icicle_hangs_and_falls(srv: Server):
     settle(a)
     run_command(a, "tp @s 10.5 -56 9.5")
     one = hit(ceiling, face=0, cursor=(0.5, 0.0, 0.5)).get((10, -53, 12))
-    assert one, "nothing hangs"
     got = hit((10, -53, 12), face=0, cursor=(0.5, 0.0, 0.5))
-    assert got.get((10, -54, 12)) and got.get((10, -53, 12)) not in (None, one), got        # (a tip again, and what holds it is thicker)
+    assert one and got.get((10, -54, 12)) and got.get((10, -53, 12)) not in (None, one), (one, got)     # (a tip again, and what holds it is thicker)
+    run_command(a, "tp @s 10.5 -60 9.5 0 60")       # (looking down: it points up)
+    stands = hit((12, -61, 11)).get((12, -60, 11))
+    assert stands and stands not in (one, got[(10, -54, 12)]), (stands, got)
+    run_command(a, "summon pig 10.5 -60 12.5 {NoAI:1b,Silent:1b,Tags:[under]}")
+    mark = len(a.level_events)
     run_command(a, "setblock 10 -52 12 air")
     step_game(a, 3)
-    assert len(of_type(a, "kFallingBlock")) + len(items_of(a, "kIcicle")) >= 1, a.entities
+    assert len(of_type(a, "kFallingBlock")) == 2 and not of_type(a, "kItem"), a.entities
     step_game(a, 40)
     assert not of_type(a, "kFallingBlock"), a.entities
+    assert [e[0] for e in a.level_events[mark:]].count(1055) == 2, a.level_events[mark:]
+    assert not of_type(a, "kPig") or float(_entity_tag(a, "@e[tag=under,limit=1]", "Health").rstrip("f")) < 10, "it fell on nobody"
+
+
+@test(random_tick_speed=4096)
+def icicle_melts_in_the_warm(srv: Server):
+    """IcicleBlock.randomTick, wouldMelt: by a light of blocks over four, or over magma, one or two below, what is not the first of its column goes - what hangs
+    free falls, what stands or hangs down to something breaks -, and the first stays. In the cold nothing does; and one that hangs under water fills no
+    cauldron, which is dripstone's."""
+    a, put, hit, hold = _frozen_blocks(srv)
+    run_command(a, "gamerule minecraft:random_tick_speed 0")
+
+    def hang(x: int, z: int, top: int, count: int) -> list:
+        put((x, top, z), "stone")
+        for n in range(count):
+            assert put((x, top - 1 - n, z), "icicle[vertical_direction=down]")
+        return [(x, top - 1 - n, z) for n in range(count)]
+    cold, lit, over, onto = hang(24, 24, -50, 3), hang(4, 4, -50, 3), hang(24, -8, -55, 2), hang(-8, 4, -55, 2)
+    put((6, -52, 4), "glowstone")
+    put((24, -59, -8), "magma_block")
+    put((-8, -58, 4), "stone")
+    put((-8, -59, 4), "magma_block")
+    stands = [(24, -60, 4), (24, -59, 4)]
+    for at in stands:
+        assert put(at, "icicle[vertical_direction=up]")
+    put((26, -60, 4), "glowstone")
+    # (Water over the stone the cold one hangs from, and a cauldron under it.)
+    run_command(a, "fill 23 -49 23 25 -49 25 stone")
+    put((24, -49, 24), "water")
+    pot = (24, -60, 24)
+    put(pot, "cauldron")
+    settle(a)
+    run_command(a, "gamerule minecraft:random_tick_speed 4096")
+    mark = len(a.level_events)
+    got = step_game(a, 60)
+    run_command(a, "gamerule minecraft:random_tick_speed 0")
+    for column in (lit, over, onto, stands):
+        assert got.get(column[0]) != AIR and all(got.get(at) == AIR for at in column[1:]), (column, got)
+    assert not [at for at in (*cold, pot) if at in got], got
+    broke = {e[1] for e in a.level_events[mark:] if e[0] == DESTROY_BLOCK}
+    assert broke == {onto[1], stands[1]}, a.level_events[mark:]
+    step_game(a, 40)
+    landed = [e[1] for e in a.level_events[mark:] if e[0] == 1055]
+    assert sorted({(x, z) for x, _, z in landed}) == [(4, 4), (24, -8)] and len(landed) == 3, a.level_events[mark:]
+
+
+@test(random_tick_speed=4096)
+def icicle_grows_under_packed_ice(srv: Server):
+    """SpeleothemBlock.randomTick, IcicleBlock.canGrow, getMaxGrowthLength: under the ice it is made for it grows down, by itself, as long as its tip is among the
+    first four; under anything else, and in the warm, it does not."""
+    a, put, hit, hold = _frozen_blocks(srv)
+    grows, stone, warm = (24, -45, 24), (24, -45, 4), (4, -45, 24)
+    for (x, y, z), over in ((grows, "packed_ice"), (stone, "stone"), (warm, "packed_ice")):
+        put((x, y, z), over)
+    put((6, -46, 24), "glowstone")
+    for x, y, z in (grows, stone, warm):
+        assert put((x, y - 1, z), "icicle[vertical_direction=down]")
+    got: dict = {}
+    for _ in range(5):
+        got.update(step_game(a, 500))
+    long = [y for y in range(-46, -60, -1) if got.get((24, y, 24), AIR) != AIR]
+    # (findTip looks at the block itself and three more: the fourth grows once, and the fifth is found no more.)
+    assert long == [-46, -47, -48, -49, -50], (long, got)
+    assert not [at for at in got if (at[0], at[2]) in ((24, 4), (4, 24))], got
+
+
+@test()
+def speleothem_that_is_silent_lands_unheard(srv: Server):
+    """SpeleothemBlock.onBrokenAfterFall: "if (!entity.isSilent()) level.levelEvent(getStalactiteLandingSound(), pos, 0)"."""
+    a = wet_start(srv)
+    for block, event in (("pointed_dripstone", 1045), ("icicle", 1055)):
+        for more, heard in (("", [event]), (",Silent:1b", [])):
+            setblock(a, (10, -60, 10), "torch")
+            mark = len(a.level_events)
+            run_command(a, f'summon falling_block 10.5 -57 10.5 {{Time:1,BlockState:{{id:"minecraft:{block}",properties:{{vertical_direction:"down"}}}}{more}}}')
+            step_game(a, 30)
+            assert not of_type(a, "kFallingBlock") and [e[0] for e in a.level_events[mark:]] == heard, (block, more, a.level_events[mark:])
 
 
 @test()
@@ -207,13 +288,90 @@ def fire_that_is_punched_out_is_a_block_that_breaks(srv: Server):
     settle(b)
     put((8, -61, 11), "netherrack")
     fire = put((8, -60, 11), "fire").get((8, -60, 11))
-    settle(b)
+    collect(b)
     marks = len(a.level_events), len(b.level_events)
     dig(a, (8, -60, 11), 70)
     assert collect(a).get((8, -60, 11)) == AIR
-    settle(b)
+    collect(b)
     assert [e[:3] for e in b.level_events[marks[1]:]] == [(DESTROY_BLOCK, (8, -60, 11), fire)], b.level_events[marks[1]:]
     assert not a.level_events[marks[0]:], a.level_events[marks[0]:]
+
+
+@test()
+def fire_that_loses_its_ground_is_seen_to_go(srv: Server):
+    """BaseFireBlock has no spawnDestroyByEntityParticles of its own any more: a fire that goes with what held it breaks as a torch does (Level.destroyBlock)."""
+    a = wet_start(srv)
+    for what in ("fire", "torch"):
+        setblock(a, (8, -59, 11), "stone")
+        state = setblock(a, (8, -58, 11), what)[(8, -58, 11)]
+        mark = len(a.level_events)
+        got = setblock(a, (8, -59, 11), "air")
+        got.update(step_game(a, 2))
+        assert got.get((8, -58, 11)) == AIR and [e[:3] for e in a.level_events[mark:]] == [(DESTROY_BLOCK, (8, -58, 11), state)], (what, got, a.level_events[mark:])
+
+
+@test()
+def ice_that_is_mined_in_the_nether_leaves_no_water(srv: Server):
+    """IceBlock.playerDestroy: where water evaporates there is none, whatever is under the ice. (That it leaves water elsewhere: what_a_mined_block_gives.)"""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 4.5 0 0")
+    a.send("player_loaded")
+    settle(a)
+    run_command(a, "fill 0 69 0 16 69 16 minecraft:obsidian")
+    a.ignore = set(a.ignore) | {"player_abilities", "game_event", "update_mob_effect", "update_attributes", "set_health", "set_experience"}
+    run_command(a, "gamemode survival")
+    ice = (8, 70, 6)
+    assert run_command(a, "setblock 8 70 6 ice")["blocks"].get(ice) == mc.BLOCK["kIce"]
+    run_command(a, "effect give @s minecraft:haste infinite 100 true")
+    run_command(a, "item replace entity @s weapon.mainhand with minecraft:diamond_pickaxe[minecraft:enchantments={efficiency:5}]")
+    dig(a, ice, 1)
+    got = collect(a)
+    for _ in range(12):
+        got.update(collect(a))
+    dig(a, ice, 2, action=2)
+    got.update(collect(a))
+    assert got.get(ice) == AIR, got
+    said = run_command(a, "execute if block 8 70 6 minecraft:air")["said"]
+    assert said[0]["translate"] == "commands.execute.conditional.pass", said
+
+
+@test()
+def honey_is_heard_under_who_falls_on_it(srv: Server):
+    """HoneyBlock.fallOn: the slide, then of a fall that hurts the block's own sound twice (LivingEntity.playBlockFallSound, and its own), half as loud and lower;
+    of one that hurts nobody the slide alone; of who is silent nothing."""
+    a = wet_start(srv)
+    run_command(a, "fill 9 -61 9 15 -61 15 honey_block")
+    for high, more, thuds in ((20, "", 2), (2, "", 0), (20, ",Silent:1b", None)):
+        mark = len(a.sounds)
+        run_command(a, f"summon pig 12.5 {-60 + high} 12.5 {{{NO_SPEED},Health:1000f{more}}}")
+        step_game(a, 50)
+        slides, falls = (sounded(a, sound, mark) for sound in ("kBlockHoneyBlockSlide", "kBlockHoneyBlockFall"))
+        assert [(s[0], *s[2:]) for s in slides] == [(NEUTRAL_SOURCE, 1.0, 1.0)] * (thuds is not None), (high, more, a.sounds[mark:])
+        assert [(s[0], *s[2:]) for s in falls] == [(NEUTRAL_SOURCE, 0.5, 0.75)] * (thuds or 0), (high, more, a.sounds[mark:])
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        run_command(a, "kill @e[type=item]")
+
+
+@test()
+def jukebox_that_is_given_another_disc_by_a_tag(srv: Server):
+    """JukeboxBlockEntity.loadAdditional: the song of another disc stops, for which a list goes on - its disc goes back into the chest and the next one comes,
+    whose place the tag's own takes then."""
+    a, put, hit, hold = _frozen_blocks(srv)
+    box, chest = (8, -60, 11), (8, -59, 11)
+    put(box, "jukebox")
+    put(chest, 'chest{Items:[{Slot:3b,id:"minecraft:music_disc_13",count:1},{Slot:9b,id:"minecraft:music_disc_11",count:1}]}')
+    step_game(a, 1)
+    assert _disc_in(srv, box) == "music_disc_13"
+    mark = len(a.level_events)
+    run_command(a, f'data merge block {box[0]} {box[1]} {box[2]} {{RecordItem:{{id:"minecraft:music_disc_cat",count:1}}}}')
+    assert (1011, box) in [e[:2] for e in a.level_events[mark:]], a.level_events[mark:]
+    assert _disc_in(srv, box) == "music_disc_cat" and "music_disc_13" in block_data(srv, chest), (block_data(srv, box), block_data(srv, chest))
+    step_game(a, 3)
 
 
 # ----------------------------------------------------------------------------- what a dispenser does is data
@@ -251,7 +409,18 @@ def dispenser_does_what_the_stack_says(srv: Server):
     run_command(a, "kill @e[type=snowball]")
     far = shot.replace("[0.0,1.0,0.0]", "[1.0e12,0.0,0.0]")
     events, holds, _ = gun.fire("snowball", "air", f'components:{{"minecraft:dispense_behavior":[{far}]}}')
-    assert "minecraft:snowball" in holds and not of_type(a, "kSnowball"), (events, holds)
+    assert events == STOPPED and "minecraft:snowball" in holds and not of_type(a, "kSnowball"), (events, holds)
+    # ...nor a rocket so hard and so wide that its way would be millions of blocks
+    wild = shot.replace("uncertainty:0.0,power:0.5", "uncertainty:128.0,power:128.0")
+    events, holds, _ = gun.fire("firework_rocket", "air", f'components:{{"minecraft:dispense_behavior":[{wild}]}}')
+    assert events == FAILED and "minecraft:firework_rocket" in holds and not of_type(a, "kFireworkRocket"), (events, holds)
+    # ---- nor where no chunk is: none is brought in for it, near or far
+    for away in ("100000.0", "400.0"):
+        off = shot.replace("[0.0,1.0,0.0]", f"[{away},0.0,0.0]")
+        events, holds, _ = gun.fire("arrow", "air", f'components:{{"minecraft:dispense_behavior":[{off}]}}')
+        assert events == STOPPED and "minecraft:arrow" in holds and not of_type(a, "kArrow"), (away, events, holds)
+        said = run_command(a, f"execute if loaded {16 + int(float(away))} -60 12")["said"]
+        assert said == [failure(tr("commands.execute.conditional.fail"))], said
     # ---- a dropper drops it
     setblock(a, gun.trigger, "air")
     setblock(a, gun.at, "air")
@@ -296,6 +465,64 @@ def dispenser_places_what_a_stack_lets_it(srv: Server):
             assert events == DID and front in changed, (events, changed)
         else:
             assert events == FAILED and front not in changed and f"minecraft:{item}" in holds, (item, events, holds, changed)
+
+
+@test()
+def dispenser_makes_a_whole_slab_of_two(srv: Server):
+    """DirectionalPlaceContext.canPlace asks SlabBlock.canBeReplaced a second time, when it says yes to any half of the same: the second slab makes one whole,
+    whatever half the first is; and into that goes none."""
+    a = wet_start(srv)
+    gun = Gun(a, at=(16, -56, 12))      # (nothing under the block before it: it is clicked on its side)
+    placed = 'components:{"minecraft:dispense_behavior":[{type:"minecraft:place_block"}]}'
+    double = setblock(a, gun.front, "oak_slab[type=double]")[gun.front]
+    for first in ("bottom", "top", None):
+        setblock(a, gun.front, "air")
+        if first:
+            setblock(a, gun.front, f"oak_slab[type={first}]")
+        else:
+            events, holds, changed = gun.fire("oak_slab", None, placed)
+            assert events == DID and changed.get(gun.front) not in (None, double), (events, changed)
+        events, holds, changed = gun.fire("oak_slab", None, placed)
+        assert events == DID and shows(changed, {gun.front: double}) and "oak_slab" not in holds, (first, events, holds)
+        events, holds, changed = gun.fire("oak_slab", None, placed)
+        assert events == FAILED and gun.front not in changed and "oak_slab" in holds, (first, events, holds)
+    setblock(a, gun.front, "birch_slab")
+    events, holds, changed = gun.fire("oak_slab", None, placed)
+    assert events == FAILED and gun.front not in changed, (events, changed)
+
+
+@test()
+def dispenser_pays_for_what_it_does(srv: Server):
+    """All dispensers of a dimension have one purse (docs/conventions/redstone.md). What is refused costs it nothing: dispensers full of boats that find no water,
+    two hundred and fifty times a shot, keep nobody else's box in. Where it is empty the item stays - it is not the next behaviour's either."""
+    a = wet_start(srv)
+    many = ",".join(['{type:"minecraft:place_boat"}'] * 250)
+    stick = f'{{Slot:0b,id:"minecraft:stick",count:1,components:{{"minecraft:entity_data":{{id:"minecraft:oak_boat"}},"minecraft:dispense_behavior":[{many}]}}}}'
+    box = ('{Slot:0b,id:"minecraft:white_shulker_box",count:1,components:{"minecraft:custom_name":"Box",'
+           '"minecraft:dispense_behavior":[{type:"minecraft:place_block"},{type:"minecraft:drop_item"}]}}')
+    gun = Gun(a, at=(16, -50, 12))
+
+    def box_behind(guns: list) -> list:
+        """The box's dispenser, set off in the same tick behind those: its level events."""
+        for pos in (gun.trigger, gun.at, gun.front):
+            setblock(a, pos, "air")
+        setblock(a, gun.at, f"dispenser[facing=east]{{Items:[{box}]}}")
+        for line in guns:
+            a.send("chat_command", mc.mc_str(line))
+        a.send("chat_command", mc.mc_str("setblock %d %d %d redstone_block" % gun.trigger))
+        mark = len(a.level_events)
+        run_command(a, "tick step 6", ticks=12)
+        settle(a, ticks=5)
+        return [(e[0], e[2]) for e in a.level_events[mark:] if e[1] == gun.at]
+
+    for i in range(12):
+        setblock(a, (2 * i - 8, -60, 2), f"dispenser[facing=north]{{Items:[{stick}]}}")
+    assert box_behind([f"setblock {2 * i - 8} -60 3 redstone_block" for i in range(12)]) == DID
+    # ---- and where it has been spent: five hundred and seventy-six eggs of thirty kilobytes
+    egg = 'id:"minecraft:pig_spawn_egg",count:1,components:{"minecraft:custom_data":{a:"' + "x" * 30_000 + '"}}'
+    run_command(a, f"fill 0 -58 -30 23 -58 -7 dispenser[facing=down]{{Items:[{{Slot:0b,{egg}}}]}}")
+    assert box_behind(["fill 0 -57 -30 23 -57 -7 redstone_block"]) == STOPPED
+    assert "white_shulker_box" in tag_of(a, gun.at, "Items") and not items_of(a, "kWhiteShulkerBox")
 
 
 @test()

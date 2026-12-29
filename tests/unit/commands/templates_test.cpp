@@ -97,7 +97,7 @@ const Bytes kHouse = file(
        {compound({s("id", "minecraft:stone")}), compound({s("id", "minecraft:torch")}),
         compound({s("id", "minecraft:chest"),
                   c("properties", {s("waterlogged", "false"), s("facing", "east"), s("type", "single")})})}),
-     i("DataVersion", 5023)});
+     i("DataVersion", proto::gen::kWorldVersion)});
 
 }  // namespace
 
@@ -153,7 +153,7 @@ TEST(Templates, SeveralPalettesStayInStep) {
     const Bytes ship =
         file({ints("size", 1, 2, 1), none("entities"), l("blocks", 10, {block(0, 0, 0, 0), block(0, 1, 0, 1)}),
               l("palettes", 9, {palette("minecraft:oak_planks", "minecraft:stone"), palette("minecraft:dirt", "minecraft:sand")}),
-              i("DataVersion", 5023)});
+              i("DataVersion", proto::gen::kWorldVersion)});
     LooseTemplate t;
     std::string why;
     ASSERT_TRUE(load(ship, t, why)) << why;

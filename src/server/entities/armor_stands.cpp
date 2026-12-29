@@ -66,7 +66,6 @@ bool Game::dispense_armor_stand(BlockPos at, u32 facing, const ItemStack& stack)
     stand.ok = true, stand.type = entity_type::kArmorStand;
     // Direction.toYRot: "(float)((this.data2d & 3) * 90)" - of up and down, which have -1, 270
     const float yaw = facing < world::kNorth ? 270.0f : static_cast<float>(hanging::quarter(facing) * 90);
-    if (!dispenser_may_use(stack)) return false;
     const u32 slot = hatch(kNone, stack, stand, at, false, false, &yaw);
     if (slot == kNone) return false;
     const u32 row = ents_.by_slot(slot);

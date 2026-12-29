@@ -981,10 +981,10 @@ TEST(Criteria, EachTakesOneOfItsOwn) {
 // "effects": each of them, and nothing of how strong it is.
 TEST(Criteria, EveryEffectAtOnce) {
     const u32 potions = named("minecraft:nether/all_potions", "all_effects");
-    const std::set<u32> wanted = {fx::kFireResistance, fx::kInfested,   fx::kInvisibility, fx::kJumpBoost,      fx::kNightVision,
-                                  fx::kOozing,         fx::kPoison,     fx::kRegeneration, fx::kResistance,     fx::kSlowFalling,
-                                  fx::kSlowness,       fx::kSpeed,      fx::kStrength,     fx::kWaterBreathing, fx::kWeakness,
-                                  fx::kWeaving,        fx::kWindCharged};
+    const std::set<u32> wanted = {fx::kFireResistance, fx::kFreezing, fx::kInfested,   fx::kInvisibility, fx::kJumpBoost,
+                                  fx::kNightVision,    fx::kOozing,   fx::kPoison,     fx::kRegeneration, fx::kResistance,
+                                  fx::kSlowFalling,    fx::kSlowness, fx::kSpeed,      fx::kStrength,     fx::kWaterBreathing,
+                                  fx::kWeakness,       fx::kWeaving,  fx::kWindCharged};
     std::set<u32> asked;
     EXPECT_TRUE(holds(potions, field::kEffects, [&](u32 cond) {
         criteria::any_of_set(table::kConds[cond].a, [&](u32 effect) { return asked.insert(effect), false; });

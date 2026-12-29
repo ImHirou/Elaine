@@ -5,7 +5,9 @@ vanilla's expressions as they are written (`v + 0.0`, two multiplications where 
 has float); a shortcut must give the same answer as the long way and is tested against it (`world::slow::`, the
 lockstep test of what is at rest). New behaviour - a block that acts on entities, a fluid, another kind of mover -
 gets scenarios in `physics_probe.py`, a new recording (`record`, then `emit` into `tests/unit/data/`), and passes
-`Physics.ReplaysWhatAVanillaServerRecorded` before it is called done. Whatever changes what an entity at rest would
+`Physics.ReplaysWhatAVanillaServerRecorded` before it is called done. **A lot is recorded by itself**: the plots stand fourteen
+blocks one over another in the order of the list, a giant is twelve tall, and what is recorded together with another lot has
+other neighbours - hurt, shoved and wetted by them. Whatever changes what an entity at rest would
 read wakes it (`Game::wake`, `wake_near`, `wake_touching`): a tick that is skipped must be one that changes nothing.
 A changed block does so by itself; what no block tells of has to be thought of: a count that runs out in a block entity (an
 end gateway's cooldown), a game rule that a body asks (`max_entity_cramming`), and a draw that every tick makes, which is no
@@ -72,8 +74,9 @@ blocks were asked for - so behind what they did, and behind the bounce. Water le
 for on the ground, by a block of `#fall_damage_resetting` that the middle of its feet went through (`breaks_falls`), by bubbles, honey, a cobweb. Of a player, and
 of what a player steers, no tick counts it but each packet (`player_moved`, `steered_moved`), and a player's looks back over its way first for what breaks a fall
 (`broken_on_the_way`), its portals among that. A cart counts twice: no way in its effects, and its way behind them - so it comes down twice, from as high as it
-fell before and from as high as that tick took it (`Body::landed_before`). What a piston or a lid moved is counted by its own tick (`Body::went_before`), and by a
-piston's own look at the blocks as well (`apply_effects_over`). An item that is not moved in a tick counts its last way again. What flies counts too: an arrow that
+fell before and from as high as that tick took it (`Body::landed_before`). What a lid moved is counted by its own tick (`Body::went_before`); what a piston did, by
+that push itself (`apply_effects_over`), and nothing of that way is left for its tick (`Entity.removeLatestMovementRecording`: `Game::move_entity`). Of what a client moves
+nothing is counted where a chunk about it is not there (`count_client_fall`: `touchingUnloadedChunk`). An item that is not moved in a tick counts its last way again. What flies counts too: an arrow that
 came down 2.5 blocks lands on powder snow.
 
 ## What flies

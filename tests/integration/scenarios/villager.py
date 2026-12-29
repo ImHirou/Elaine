@@ -795,7 +795,7 @@ def test_villager_is_left_under_the_ceiling_it_stands_in(srv: Server):
 @test()
 def test_villager_turns_into_another_as_one_is_made(srv: Server):
     """Mob.convertTo, of a villager and into one: the new one stands and looks where the old one did (Entity.copyPosition: its yaw and its pitch),
-    but its head is where its constructor turned it, in the first six degrees, for nobody says otherwise; and which hand it uses is drawn
+    but its head is where its constructor turned it, anywhere at all, for nobody says otherwise; and which hand it uses is drawn
     anew (Mob.finalizeSpawn: "setLeftHanded(random.nextFloat() < 0.05f)") - of six that were left-handed not all are, but once in sixty-four
     million times. By one bolt six witches, by a zombie's blows six zombie villagers, by their cure six villagers."""
     a = wet_start(srv)
@@ -812,7 +812,9 @@ def test_villager_turns_into_another_as_one_is_made(srv: Server):
         how()
         made = list(of_type(a, becomes).values())
         assert len(made) == 6 and not of_type(a, kind), (becomes, len(made))
-        assert all(e.faced[:2] == (64, packed_degrees(20.0)) and 0 <= e.faced[2] <= 4 for e in made), [e.faced for e in made]
+        assert all(e.faced[:2] == (64, packed_degrees(20.0)) for e in made), [e.faced for e in made]
+        # ("this.setYRot(this.random.nextFloat() * 360.0f); this.yHeadRot = this.getYRot()": up to 26.3 it was 6.28 for 360, a step of 0 to 4.)
+        assert len({e.faced[2] for e in made}) > 1 and not all(0 <= e.faced[2] <= 4 for e in made), [e.faced for e in made]
         assert not all(LEFT(e) for e in made), "each of them is left-handed as who it was"
         run_command(a, "kill @e[type=!player]")
         step_game(a, 22)
@@ -855,7 +857,7 @@ def _villager_places(world: str) -> dict:
     """{where a point of interest is: how many may still have it}, as a server that has stopped left poi.bin (docs/conventions/villages.md)."""
     with open(os.path.join(world, "chunks", "minecraft", "overworld", "poi.bin"), "rb") as f:
         r = mc.Reader(f.read())
-    assert r.u8() == 1
+    lowest = _poi_head(r)
     free = {}
     for _ in range(r.varint()):
         cx, cz = r.i32(), r.i32()
@@ -863,7 +865,7 @@ def _villager_places(world: str) -> dict:
             section = r.u8()
             for _ in range(r.varint()):
                 record = int.from_bytes(r.take(3), "little")            # the place, 12 bits; the type, 5; the tickets that are left
-                free[16 * cx + (record & 15), 16 * section - 64 + (record >> 8 & 15), 16 * cz + (record >> 4 & 15)] = record >> 17
+                free[16 * cx + (record & 15), 16 * (section + lowest) + (record >> 8 & 15), 16 * cz + (record >> 4 & 15)] = record >> 17
     r.done()
     return free
 

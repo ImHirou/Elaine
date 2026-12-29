@@ -83,9 +83,14 @@ whatever it holds, `minecraft:dropper`. The rows are `gen::dispense::kLists` and
 - **Nobody places a block** (`DirectionalPlaceContext`): `pi` is `kNone` in `place_block` and in every `*_for_placement`. How whoever
   places looks, turns and sneaks, and what the hand holds, is asked by `placer_looks`, `placer_turn`, `placer_sneaks`,
   `placer_holds`, `nearest_looking_directions` - never of `ents_.yaw[pi]` or `players_[pi]` there. A new block class asks them so.
-- What makes somebody of a stack copies its components, and nobody stands behind a dispenser who could pay:
-  `Game::dispenser_may_use` is asked first - one purse for all the dispensers of a dimension, as large as one player's; over it the
-  item stays, with a click, as it does where there is no room for another entity.
+- **Its numbers are anybody's**: `offset` and `scale` any double. A shot that would leave from where `/summon` makes nobody, or where no
+  chunk is, stays in the dispenser, with a click: a dispenser brings no chunk in. (Vanilla does not either, and keeps such a shot in a
+  section by itself until somebody comes; here an entity is its chunk's.) `power` and `uncertainty` are up to 128 each, with which a
+  rocket would look through millions of blocks a tick (it moves by `Entity.move`): over 131 072 it is not shot.
+- **One purse for all the dispensers of a dimension**, as large as one player's: what makes somebody, or a block, of a stack copies its
+  components, and nobody stands behind a dispenser who could pay (`Game::dispenser_may_use`). It is asked behind all that refuses for
+  nothing - no water, no rail, a block in the way -, and whoever has paid is done or stops the others: one shot pays once, however many
+  behaviours it lists. Over it the item stays, with a click, as it does where there is no room for another entity.
 
 Who stands there, in the order they are asked, is `Game::living_in_block`. What is thrown out has no pickup delay. Compared by
 `shot_probe -k dispense` (blocks) and `mob_probe -k pickup` (who stands there).

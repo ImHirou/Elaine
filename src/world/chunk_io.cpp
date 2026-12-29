@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/chunk_io.hpp"
 
+#include <algorithm>
 #include <array>
+#include <bitset>
+#include <utility>
 #include <vector>
 
 #include "nbt/nbt.hpp"
@@ -30,7 +33,6 @@ constexpr u16 kDataVersion = proto::gen::kWorldVersion;
 constexpr i64 kMostInhabited = i64{1} << 60;  // (a file may say any number, and it is counted on from there)
 enum : u8 { kAbsent = 0, kUniform = 1, kFolded = 2, kArray = 3 };
 // The first byte of Chunk::keep: as an import wrote it, and as part_kept_entities left it.
-constexpr u8 kKeptAsImported = 1, kKeptAndParted = 2;
 
 void put_layer(base::ByteBuf& out, const LightLayer& l) {
     u8* p = out.reserve(2 + LightLayer::kBytes);
@@ -224,6 +226,9 @@ bool entities_now(std::span<const u8> records, i32 from, base::ByteBuf& out) {
     }
     return other && in.ok;
 }
+constexpr u32 kHoleBytes = 32;  // behind the first byte of Chunk::keep, where that is kNothingBeneath as well
+bool nothing_beneath(const Chunk& c) { return c.keep.len > kHoleBytes && (c.keep.bytes[0] & kNothingBeneath) != 0; }
+
 void bring_up_entities(Chunk& c, ChunkArena& arena, i32 from) {
     const auto held = [&](KeptData& to, const base::ByteBuf& bytes) {
         const std::span<const u8> copied = copy_into(arena, {bytes.data, bytes.len});
@@ -232,7 +237,8 @@ void bring_up_entities(Chunk& c, ChunkArena& arena, i32 from) {
     if (base::ByteBuf now; entities_now({c.made_entities.bytes, c.made_entities.len}, from, now)) held(c.made_entities, now);
     // (Chunk::keep: a byte, the import's other entries, how many entities there are, and they.)
     In in{c.keep.bytes, c.keep.bytes + c.keep.len};
-    in.num<u8>(), in.bytes(), in.num<u32>();
+    if (in.num<u8>() & kNothingBeneath) in.take(kHoleBytes);
+    in.bytes(), in.num<u32>();
     if (!in.ok) return;
     base::ByteBuf now;
     now.append(c.keep.bytes, static_cast<usize>(in.p - c.keep.bytes));
@@ -335,6 +341,115 @@ void part_kept_entities(Chunk& c, ChunkArena& arena) {
     if (kept.len) left.append(kept.data, kept.len);
     const std::span<const u8> bytes = copy_into(arena, {left.data, left.len});
     c.keep = {static_cast<u32>(bytes.size()), const_cast<u8*>(bytes.data())};
+}
+
+void forget_light(Chunk& c, const Layout& l) {
+    with_way(l.sections, [&]<class S>(S) {
+        typename S::Chunk& its = S::of(c);
+        for (u32 li = 0; li < S::light_sections(l.sections); ++li) its.sky[li] = its.block[li] = {};
+    });
+}
+
+// ---- a chunk with nothing beneath (server/save/import.cpp, Finished::kFromNoughtUp)
+
+// Two chunks' worth of scheduled ticks, of one form (write_saved_ticks), as one's.
+std::span<const u8> ticks_of_both(std::span<const u8> a, std::span<const u8> b, ChunkArena& arena) {
+    constexpr usize kHead = 5;
+    if (a.size() <= kHead || b.size() <= kHead || a[0] != b[0]) return a.size() > kHead ? a : b;
+    base::ByteBuf all;
+    all.append(a.data(), a.size());
+    all.append(b.data() + kHead, b.size() - kHead);
+    store_le<u32>(all.data + 1, load_le<u32>(a.data() + 1) + load_le<u32>(b.data() + 1));
+    return copy_into(arena, {all.data, all.len});
+}
+
+// What lies below y 0 of the chunk the generator made here goes beneath one that has nothing there: blocks and biomes, and what
+// is in them - block entities, who is to be made, what is to flow. None made (`made` null): it stays as it is. (RetroGen: vanilla
+// goes through the statuses again, with a chunk that is only as high as that. What is beneath is by our generator what is beneath
+// the chunks around it, whether they are new or not: a chunk is a function of the seed and its place.)
+void put_beneath(GenChunk* made, const Layout& l, LoadedChunk& out) {
+    Chunk& c = out.chunk;
+    std::bitset<256> holes;
+    for (u32 i = 0; i < 256; ++i) holes[i] = c.keep.bytes[1 + i / 8] >> (i % 8) & 1;
+    c.keep.bytes[kHoleBytes] = c.keep.bytes[0] & static_cast<u8>(~kNothingBeneath);
+    c.keep.bytes += kHoleBytes, c.keep.len -= kHoleBytes;
+    c.dirty = true;
+    if (!made) return part_kept_entities(c, out.arena);
+    GenChunk& g = *made;
+    const u32 sections = static_cast<u32>(-l.min_section), nought = sections * 16;  // of them, and of blocks: below y 0
+    out.arena.absorb(g.arena);
+    for (u32 si = 0; si < sections; ++si) {
+        c.sections[si] = std::exchange(g.sections[si], Section{});
+        c.biome_of(si) = g.biome[si];
+        const BiomeSection several = g.several ? g.several[si] : BiomeSection{};
+        if (several.bits && !c.biomes) c.biomes = biome_row_in(out.arena, l.sections);
+        if (c.biomes) c.biomes[si] = several;
+    }
+    // RetroGen.replaceOldBedrock: what was the bottom of the world is stone of the deep; applyBedrockMask: what had none has
+    // none.
+    namespace blk = proto::gen::block;
+    for (u32 i = 0; i < 5 * 256; ++i)
+        if (c.sections[sections].get(i) == blk::kBedrock)
+            c.sections[sections].set(out.alloc, i, static_cast<BlockState>(blk::kDeepslate));
+    if (holes.any())
+        for (u32 si = 0; si < sections; ++si)
+            for (u32 i = 0; i < Section::kVolume; ++i)
+                if (holes[i & 255] && c.sections[si].get(i) != kAir) c.sections[si].set(out.alloc, i, kAir);
+
+    // (Chunk::post_process: by section, the lowest first.)
+    base::ByteBuf marks;
+    std::stable_sort(g.marks.begin(), g.marks.end(), [](u32 a, u32 b) { return a >> 12 < b >> 12; });
+    for (const u32 mark : g.marks)
+        if (mark >> 12 < sections) {
+            u8* const p = marks.reserve(4);
+            store_le<u32>(p, mark);
+            marks.commit(p + 4);
+        }
+    if (marks.len) {
+        if (c.post_process.len) marks.append(c.post_process.bytes, c.post_process.len);
+        const std::span<const u8> all = copy_into(out.arena, {marks.data, marks.len});
+        c.post_process = {static_cast<u32>(all.size()), const_cast<u8*>(all.data())};
+    }
+    const auto ticks = [&](std::vector<SavedTick>& of, std::span<const u8>& to) {
+        std::erase_if(of, [&](const SavedTick& t) { return t.y >= nought || holes[t.z * 16u + t.x]; });
+        if (of.empty()) return;
+        base::ByteBuf bytes;
+        write_saved_ticks(of, bytes, ticks_need_height(l.sections));
+        to = ticks_of_both(to, copy_into(out.arena, {bytes.data, bytes.len}), out.arena);
+    };
+    ticks(g.block_ticks, out.parts.ticks);
+    ticks(g.fluid_ticks, out.parts.fluid_ticks);
+    std::erase_if(g.block_entities, [&](const GenBlockEntity& e) { return e.at >> 8 >= nought || holes[e.at & 255]; });
+    if (!g.block_entities.empty()) out.parts.made_block_entities = made_block_entities(g, out.arena);
+
+    base::ByteBuf who;
+    if (c.made_entities.len) who.append(c.made_entities.bytes, c.made_entities.len);
+    const u32 had = who.len;
+    In in{g.entities.data(), g.entities.data() + g.entities.size()};
+    nbt::Doc doc;
+    while (in.ok && in.p != in.end) {
+        const std::span<const u8> tag = in.bytes();
+        if (!in.ok || doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) continue;
+        const nbt::Tag at = doc.root().get("Pos");
+        if (at.type != nbt::kList) continue;
+        u32 axis = 0;
+        for (const nbt::Tag v : at.elements())
+            if (axis++ == 1 && v.numeric() && v.as_double() < 0.0) put_record(who, tag);
+    }
+    if (who.len != had) {
+        const std::span<const u8> all = copy_into(out.arena, {who.data, who.len});
+        c.made_entities = {static_cast<u32>(all.size()), const_cast<u8*>(all.data())};
+    }
+    std::erase_if(g.structure_boxes, [](const StructureBox& b) { return b.y1 >= 0; });
+    if (!g.structure_boxes.empty()) {
+        const usize had_boxes = c.structure_boxes.len, more = g.structure_boxes.size() * sizeof(StructureBox);
+        u8* const all = static_cast<u8*>(out.arena.alloc(had_boxes + more));
+        if (had_boxes) std::memcpy(all, c.structure_boxes.bytes, had_boxes);
+        std::memcpy(all + had_boxes, g.structure_boxes.data(), more);
+        c.structure_boxes = {static_cast<u32>(had_boxes + more), all};
+    }
+    forget_light(c, l);
+    part_kept_entities(c, out.arena);
 }
 
 template <class S>
@@ -533,6 +648,8 @@ bool read_biomes(In& in, const older::Numbers* old, ChunkArena& arena, u16& one,
         u16 ids[kSectionVolume];
         unpack_biomes(b, 0, ids);
         b = pack_biomes(ids, one, [&](usize n) { return arena.alloc(n); });
+    } else {
+        one = b.at(0);  // (by the numbers of here: what the file said first is by its own)
     }
     return true;
 }
@@ -669,6 +786,12 @@ void skip_section(In& in) {
 
 bool has_cells(std::span<const u8> blob) {
     return blob.size() > 1 && blob[0] >= kVersionWithoutTicks && blob[0] <= kVersionOfCells && (blob[1] & kTerrain) != 0;
+}
+
+bool of_unknown_version(std::span<const u8> blob) {
+    if (blob.size() < 4 || blob[0] <= kVersionWithoutDataVersion) return false;
+    const older::Numbers* old = nullptr;
+    return blob[0] > kVersion || !older::numbers_of(load_le<u16>(blob.data() + 2), old);
 }
 
 void cells_from(std::span<const u8> blob, i32 dx, i32 dz, i32 cx, i32 cz, const Layout& l, i64 zoom_seed, CellsAround& out) {
@@ -838,17 +961,18 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         // (Behind that: what a cat is that lives in a hut goes by where the hut is.)
         if (version <= kVersionWithoutMadeEntities && terrain && c.keep.len) part_made_entities(c, out.arena, gen);
         if (terrain && c.keep.len) part_kept_entities(c, out.arena);
-        // (What of a file the world is not high enough for would be gone with the first writing.)
-        if (UNLIKELY(head.cells()) && !out.other_height) c.dirty = true;
+        if (UNLIKELY(terrain && nothing_beneath(c))) {
+            if (gen.staged() && l.min_section < 0)
+                out.unmade = true;
+            else
+                put_beneath(nullptr, l, out);  // (it stays as it is)
+        }
     }
     if (!out.unmade) {
         out.traits = derive(c, l);
         if (!c.loaded_lit) {
             // (What an unlit chunk was saved with had come to it from the chunks around, and comes again.)
-            with_way(l.sections, [&]<class S>(S) {
-                typename S::Chunk& its_light = S::of(c);
-                for (u32 li = 0; li < S::light_sections(l.sections); ++li) its_light.sky[li] = its_light.block[li] = {};
-            });
+            forget_light(c, l);
             light_alone(c, l, out.arena);
         }
     }
@@ -857,7 +981,10 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
 
 void made_chunk(GenChunk& made, const Layout& l, LoadedChunk& out) {
     DCHECK(out.unmade && made.x == out.chunk.x && made.z == out.chunk.z);
-    finish_chunk(made, out);
+    if (UNLIKELY(nothing_beneath(out.chunk)))
+        put_beneath(&made, l, out);
+    else
+        finish_chunk(made, out);
     out.unmade = false;
     out.traits = derive(out.chunk, l);
     light_alone(out.chunk, l, out.arena);

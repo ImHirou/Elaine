@@ -378,13 +378,14 @@ def parrot_says_what_the_monsters_near_it_say(srv: Server):
     for i in range(30):
         _mob(a, "kParrot", f"summon parrot {x - 6 + i % 6} {y} {z - 3 + i // 6} {{NoAI:1b}}")
     run_command(a, f"summon zombie {x + 4} {y} {z} {{NoAI:1b,PersistenceRequired:1b}}")
-    run_command(a, f"summon creeper {x + 4} {y} {z + 3} {{NoAI:1b,Silent:1b,PersistenceRequired:1b}}")
+    _ask_all(a, [f"summon creeper {x + 4 + i % 5} {y} {z + 3 + i // 5} {{NoAI:1b,Silent:1b,PersistenceRequired:1b}}" for i in range(19)])
     run_command(a, f"summon blaze {x + 4} {y} {z + 26} {{NoAI:1b,PersistenceRequired:1b}}")
-    # (Of thirty in five hundred ticks: nineteen times, half of them of the silent one. None: one run in ten thousand.)
+    # (Of thirty in five hundred ticks: nineteen times, for who is silent is not among those that are drawn of. Fewer than five: one run in
+    # thirty thousand - and where they were, one of twenty of these was heard, five of them hardly ever.)
     mark = len(a.heard)
     step_game(a, 500)
     said = [(ids[s[0]], s[1], round(s[3], 2)) for s in a.heard[mark:] if s[0] in ids and round(s[3], 2) != 1.0]
-    assert set(said) == {("zombie", PARROT_NEUTRAL, 0.7)}, said
+    assert set(said) == {("zombie", PARROT_NEUTRAL, 0.7)} and len(said) >= 5, said
     run_command(a, "kill @e[type=parrot]")
     step_game(a, 22)
     for i in range(30):
@@ -415,6 +416,14 @@ def parrot_flies_to_a_tree(srv: Server):
     # A cow that stands, six blocks off: it is by it within a few looks. (Alice farther from both than a parrot looks at a player from:
     # one that looks at her follows nobody.)
     _mob(a, "kCow", f"summon cow {x} {y} {z + 20} {{{NO_SPEED}}}")
-    one = _mob(a, "kParrot", f"summon parrot {x} {y} {z + 14} {{PersistenceRequired:1b}}")
-    assert _until(a, lambda: "FollowMobGoal" in _running(a, one), 150) is not None, _running(a, one)
-    assert _until(a, lambda: math.dist(one.pos, (x, y, z + 20)) < 3.6, 400) is not None, one.pos
+    # (Its wanderings come before that: one that thinks of a stroll on its way there may be out of sight of the cow behind it, and stay away.
+    # Another then: four of them in a row never do.)
+    for _ in range(4):
+        one = _mob(a, "kParrot", f"summon parrot {x} {y} {z + 14} {{PersistenceRequired:1b}}")
+        follows = _until(a, lambda: "FollowMobGoal" in _running(a, one), 150) is not None
+        if follows and _until(a, lambda: math.dist(one.pos, (x, y, z + 20)) < 3.6, 200) is not None:
+            break
+        run_command(a, "kill @e[type=parrot]")
+        step_game(a, 22)
+    else:
+        raise AssertionError("four parrots and none went to the cow")

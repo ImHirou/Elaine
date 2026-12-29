@@ -239,6 +239,14 @@ def rabbit_eats_what_is_ripe_of_a_garden(srv: Server):
     for _ in range(9):
         got.update(step_game(a, 50))
     assert not got and wants() == 0, (got, wants())
+    # A silent one is seen to bite and not heard: 2014 in the place of 2001 (playParticlesAndSoundDestroyBlock).
+    run_command(a, "kill @e[type=rabbit]")
+    step_game(a, 21)
+    setblock(a, eaten, "carrots[age=7]")
+    _mob(a, "kRabbit", f"summon rabbit {eaten[0] + 0.5} {eaten[1] - 0.0625} {eaten[2] + 0.5} {{{NO_SPEED},RabbitType:1,Silent:1b}}")
+    mark = len(a.level_events)
+    assert step_game(a, 3).get(eaten) == CARROTS + 6
+    assert [e[:3] for e in a.level_events[mark:]] == [(2014, eaten, CARROTS + 7)], a.level_events[mark:]
 
 
 @test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false", spawn_mobs="true")

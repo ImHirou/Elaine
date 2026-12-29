@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <map>
 #include <random>
+#include <span>
 #include <utility>
 
 using namespace generation_worlds;
@@ -104,8 +105,19 @@ class Maker {
                 return record("interval_select", {{"input", inner()},
                                                   {"thresholds", "[" + number(-1, 0) + "," + number(0, 1) + "]"},
                                                   {"functions", "[" + inner() + "," + inner() + "," + inner() + "]"}});
-            case 15: return record(once_in(4) ? "blend_density" : "cache", {{"input", inner()}});
+            // (A cache answers by what was asked before it, and a world with one in its density goes the plain way: seldom, then.)
+            case 15: return record(once_in(4) ? "cache" : "blend_density", {{"input", inner()}});
             case 16:
+                if (once_in(3)) {
+                    const auto away = [&] {
+                        return once_in(3) ? number(-20, 20) : record("mul", {{"left", number(-20, 20)}, {"right", inner()}});
+                    };
+                    return record("domain_warp", {{"input", inner()},
+                                                  {"offset_x", once_in(4) ? "0" : away()},
+                                                  {"offset_y", once_in(2) ? "0" : away()},
+                                                  {"offset_z", away()}});
+                }
+                [[fallthrough]];
             case 17:
             case 18: return cells(inner());
             default:
@@ -139,15 +151,14 @@ class Maker {
         static constexpr std::string_view kBlocks[] = {"stone", "netherrack", "end_stone", "oak_log"},
                                           kFluids[] = {"water", "water", "lava", "air"};
         std::string out = R"({"noise":{"min_y":)" + std::to_string(min_y) + ",\"height\":" + std::to_string(height) +
-                          "},\"default_block\":" + in_quotes(one_of(kBlocks)) +
-                          ",\"default_fluid\":" + in_quotes(one_of(kFluids)) + ",\"noise_router\":{";
+                          "},\"default_fluid\":" + in_quotes(one_of(kFluids)) + ",\"noise_router\":{";
         for (const char* const name : {"temperature", "vegetation", "continents", "erosion", "depth", "ridges"})
             out += in_quotes(name) + ":" + (once_in(2) ? noise() : function(2)) + ",";
         out += "\"chunk_surface_level\":" +
                (once_in(2)
                     ? top_surface()
                     : record("add", {{"left", number(20, 90)}, {"right", record("mul", {{"left", "10"}, {"right", noise()}})}})) +
-               ",\"final_density\":" + density + "},\"material_rule\":" + rule(4) +
+               ",\"final_density\":" + density + "},\"material_rule\":" + ground(kBlocks) +
                ",\"spawn_target\":[],\"sea_level\":" + std::to_string(whole(-40, 120)) +
                ",\"disable_mob_generation\":false,\"legacy_random_source\":" + (once_in(4) ? "true" : "false");
         if (once_in(2)) {
@@ -193,6 +204,13 @@ class Maker {
             case 3: {
                 // (Two places may be further apart than an int is wide.)
                 if (once_in(12)) return gradient("y", INT32_MIN, once_in(2) ? INT32_MAX : 60, 1.0, -1.0);
+                if (once_in(8))
+                    return record("gradient", {{"axis", in_quotes("y")},
+                                               {"tiling", in_quotes(one_of(kTilings))},
+                                               {"from_coordinate", R"({"above_bottom":)" + std::to_string(whole(0, 30)) + "}"},
+                                               {"to_coordinate", R"({"below_top":)" + std::to_string(whole(0, 30)) + "}"},
+                                               {"from_value", number(-2, 2)},
+                                               {"to_value", number(-2, 2)}});
                 const i32 from = whole(-100, 200);
                 return record("gradient", {{"axis", in_quotes(once_in(3) ? one_of(kAxes) : "y")},
                                            {"tiling", in_quotes(one_of(kTilings))},
@@ -238,8 +256,14 @@ class Maker {
         static constexpr i32 kSizes[][2] = {{4, 8}, {4, 8},   {4, 8}, {4, 8}, {8, 4}, {4, 4},
                                             {8, 8}, {16, 16}, {3, 5}, {2, 6}, {5, 4}};
         const i32* const its = kSizes[whole(0, static_cast<i32>(std::size(kSizes)) - 1)];
-        return record("interpolated",
-                      {{"input", input}, {"cell_size_xz", std::to_string(its[0])}, {"cell_size_y", std::to_string(its[1])}});
+        if (!once_in(5)) return in_cells(input, its[0], its[1]);
+        // Any way along each axis.
+        static constexpr std::string_view kModes[] = {"nearest_neighbor", "interpolate_linear", "interpolate_cosine",
+                                                      "interpolate_cubic", "b_spline_cubic"};
+        const auto axis = [&](i32 most) {
+            return "{\"mode\":" + in_quotes(one_of(kModes)) + ",\"cell_size\":" + std::to_string(whole(1, most)) + "}";
+        };
+        return record("upscale", {{"input", input}, {"x", axis(9)}, {"y", axis(16)}, {"z", axis(9)}});
     }
     std::string top_surface() {
         const std::string ground = record("add", {{"left", gradient("y", -64, 200, 1.5, -1.5)},
@@ -277,6 +301,13 @@ class Maker {
                                            {"raw_ore_chance", number(0, 1)}});
             default: return record("condition", {{"if_true", condition()}, {"then_run", rule(deep - 1)}});
         }
+    }
+    // ...and what the ground is besides: one block, for the most part. (Else some of it is air.)
+    std::string ground(std::span<const std::string_view> blocks) {
+        const std::string its = rule(4);
+        if (once_in(8)) return its;
+        const std::string all = record("block", {{"result_state", in_quotes(blocks[static_cast<usize>(whole(0, 3))])}});
+        return record("sequence", {{"sequence", "[" + its + "," + all + "]"}});
     }
     std::string anchor() {
         static constexpr std::string_view kFrom[] = {"absolute", "above_bottom", "below_top", "relative_to_sea_level"};
@@ -327,7 +358,7 @@ class Maker {
 
 // A world of one function: how dense it is, and where its ground lies.
 std::string of_density(const std::string& density, const std::string& level) {
-    return R"({"settings":{"noise":{"min_y":0,"height":48},"default_block":"stone","default_fluid":"water","noise_router":)"
+    return R"({"settings":{"noise":{"min_y":0,"height":48},"default_fluid":"water","noise_router":)"
            R"({"temperature":)" +
            level + R"(,"vegetation":0,"continents":0,"erosion":0,"depth":0,"ridges":0,"chunk_surface_level":)" + level +
            R"(,"final_density":)" + density +
@@ -402,7 +433,8 @@ TEST_F(PackNumbers, AWorldOfWhateverFunctionsIsTheSameMadeQuickly) {
         return out;
     };
     EXPECT_GE(made * 2, wanted) << "refused:" << listed(refused);
-    EXPECT_GE(quick * 6, made) << "not quick:" << listed(plain);
+    // (Most ask something that divides, or warps, or keeps what it was asked before: those go the plain way.)
+    EXPECT_GE(quick * 10, made) << "not quick:" << listed(plain);
     if (std::getenv("GENERATION_WORLDS"))
         std::printf("%u worlds made, %u quickly; refused:%s\nnot quick:%s\n", made, quick, listed(refused).c_str(),
                     listed(plain).c_str());
@@ -432,9 +464,9 @@ TEST_F(PackNumbers, WhateverFunctionsComeToIsWithinWhatWasSaidOfThem) {
         R"({"type":"lerp","alpha":{"type":"gradient","axis":"y","from_coordinate":200,"to_coordinate":320,"from_value":1,)"
         R"("to_value":1.00001},"first":1000000,"second":{"type":"add","left":0.02,"right":)"
         R"({"type":"mul","left":0.001,"right":{"type":"noise","noise":"surface","xz_scale":1,"y_scale":1}}}})",
-        R"({"type":"interpolated","cell_size_xz":4,"cell_size_y":8,"input":{"type":"mul","left":7e-45,"right":{"type":"clamp",)"
-        R"("min":0,"max":1,"input":{"type":"sign","input":{"type":"noise","noise":"cave_cheese","xz_scale":0,"y_scale":9}}}}})",
-        R"({"type":"interpolated","cell_size_xz":4,"cell_size_y":8,"input":)" + vast + "}",
+        in_cells(R"({"type":"mul","left":7e-45,"right":{"type":"clamp","min":0,"max":1,"input":{"type":"sign","input":)"
+                 R"({"type":"noise","noise":"cave_cheese","xz_scale":0,"y_scale":9}}}})"),
+        in_cells(vast),
         R"({"type":"spline","spline":{"coordinate":{"type":"clamp","min":-1,"max":1,)"
         R"("input":{"type":"noise","noise":"cave_cheese","xz_scale":1,"y_scale":1}},)"
         R"("points":[{"location":-1,"value":0,"derivative":2e38},{"location":1,"value":0.5,"derivative":0}]}})",
@@ -554,8 +586,7 @@ TEST_F(PackNumbers, AFunctionAsDeepAsMayBeIsMade) {
     Worlds worlds(*this, {"one"});
     std::vector<u32> presets;
     for (const bool by_cells : {false, true}) {
-        const std::string density =
-            by_cells ? R"({"type":"interpolated","cell_size_xz":4,"cell_size_y":8,"input":)" + last + "}" : last;
+        const std::string density = by_cells ? in_cells(last) : last;
         std::string why;
         presets.push_back(worlds.add(of_density(density, last), 0, 48, why));
         ASSERT_NE(presets.back(), ~0u) << why;

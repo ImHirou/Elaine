@@ -3,8 +3,8 @@
 
 #include <algorithm>
 #include <bit>
-#include <cmath>
 
+#include "base/clamp.hpp"
 #include "entity/store.hpp"
 #include "proto/identifier.hpp"
 #include "world/older.hpp"
@@ -24,12 +24,6 @@ u32 mix(i32 hash) {  // HashCommon.mix: h * -1640531527, then h ^ (h >>> 16)
 u32 max_fill(u32 n) { return std::min((n * 3 + 3) / 4, n - 1); }  // HashCommon.maxFill(n, 0.75f)
 u32 array_size(u32 expected) {                                    // HashCommon.arraySize(expected, 0.75f)
     return std::max(2u, std::bit_ceil((expected * 4 + 2) / 3));
-}
-
-double java_min(double a, double b) {  // Math.min
-    if (a != a) return a;
-    if (a == 0.0 && b == 0.0 && std::signbit(b)) return b;
-    return a <= b ? a : b;
 }
 
 bool same_bits(double a, double b) { return std::bit_cast<u64>(a) == std::bit_cast<u64>(b); }
@@ -92,7 +86,7 @@ bool read_varlong(proto::Reader& r, u64& out) {
 double sanitize(u32 attribute, double value) {
     const attr::Info& info = attr::kInfo[attribute];
     if (value != value) return info.min;                             // "if (Double.isNaN(value)) return this.minValue"
-    return value < info.min ? info.min : java_min(value, info.max);  // Mth.clamp
+    return base::java_clamp(value, info.min, info.max);
 }
 
 i32 identifier_hash(std::string_view id) {

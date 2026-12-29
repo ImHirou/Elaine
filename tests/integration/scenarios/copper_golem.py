@@ -237,6 +237,21 @@ def test_copper_golem_and_a_double_chest(srv: Server):
     assert table["translate"] == "commands.data.block.query" and "igloo_chest" in shown(table["with"][-1]), table
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
+    # ---- half of the pair goes while it stands there: it asks for the chest anew as it acts (getBlockEntityContainer), and puts what it
+    # holds into what is left of it
+    setblock(a, left, "air")
+    setblock(a, right, "air")
+    left, right = (13, -60, 5), (14, -60, 5)
+    setblock(a, left, "chest[facing=north]")
+    setblock(a, right, "chest[facing=north,type=right]")
+    golem = _mob(a, "kCopperGolem", f'summon copper_golem 12.5 -60 2.5 {{{READY},equipment:{{mainhand:{{id:"minecraft:stone",count:3}}}},Tags:["g"]}}')
+    assert _until(a, lambda: _golem_state(golem) == DROPS, 150) is not None, (golem.pos, _brain(a, golem))
+    step_game(a, 20)
+    setblock(a, right, "air")
+    step_game(a, 39)
+    assert _golem_state(golem) == IDLE and _in_chest(a, left) == {0: ("stone", 3)}, (_golem_state(golem), _in_chest(a, left))
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
     # ---- hurt at its work: it runs (AnimalPanic), and shows that it is at nothing (CopperGolem.actuallyHurt)
     copper = (13, -60, 8)
     setblock(a, copper, 'copper_chest{Items:[{Slot:0b,id:"minecraft:stone",count:3}]}')
@@ -527,14 +542,18 @@ def test_copper_golem_in_a_hand(srv: Server):
 
 @test()
 def test_copper_golem_struck_by_lightning(srv: Server):
-    """A bolt takes a stage of the green off, one a bolt however often it hits, and off the last there is none to take."""
+    """A bolt takes a stage of the green off, one a bolt however often it hits, and off the last there is none to take. To one that is
+    waxed it does nothing (CopperGolem.thunderHit: "&& !isWaxed()")."""
     a, bolt = lightning_start(srv)
     x, y, z = SPAWN[0] + 4, SPAWN[1], SPAWN[2]
     golem = _mob(a, "kCopperGolem", f'summon copper_golem {x} {y} {z} {{NoAI:1b,Invulnerable:1b,weather_state:"weathered",next_weather_age:-2L,Tags:["g"]}}')
+    bolt_ends(a, bolt(x, y, z))
+    assert _green(golem) == 2 and _entity_tag(a, "@e[tag=g,limit=1]", "next_weather_age") == "-2L", golem.data
+    run_command(a, "data merge entity @e[tag=g,limit=1] {next_weather_age:-1L}")
     for left in (1, 0, 0):
         bolt_ends(a, bolt(x, y, z))
         assert _green(golem) == left, golem.data
-        assert int(_entity_tag(a, "@e[tag=g,limit=1]", "next_weather_age").rstrip("L")) > 504000, "(the bolt takes the wax off, too)"
+        assert int(_entity_tag(a, "@e[tag=g,limit=1]", "next_weather_age").rstrip("L")) > 504000, "(its time is drawn anew)"
 
 
 @test(heavy=True)

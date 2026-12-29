@@ -914,7 +914,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             // are in it; frost and no fire are the step's effects (flush). (Entity.getInBlockState is kept from
             // the tick's first asking only while the entity stays in that block - setPosRaw forgets it with the
             // block position - so it is the block the feet are in now.)
-            if (LIKELY(!k.never_held) &&
+            // (Frostbite.makeStuckInBlock: not of this block.)
+            if (LIKELY(!k.never_held && !k.free_in_snow) &&
                 (!k.living || material(w.blocks.block(floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2]))).inside ==
                                   gp::kInsidePowderSnow)) {
                 end_fall(b);
@@ -1115,7 +1116,9 @@ void check_fall_damage(World& w, const Kind& k, const Motion& m, Body& b) {
     // "if (fallDistance > 0) onState.getBlock().fallOn(...)": what the block makes of the fall
     // is its keeper's to work out (what lives alone is hurt by one: Entity.causeFallDamage).
     if ((k.living || UNLIKELY(b.report_landing)) && b.fall_distance > 0) {
-        if (UNLIKELY(b.landed)) b.landed_before = b.landed_distance;
+        // (Of more than two, as of a cart that a piston sets down, the higher of those before the last: whoever is hurt by one is
+        // hurt by the others for what they are more.)
+        if (UNLIKELY(b.landed)) b.landed_before = std::max(b.landed_before, b.landed_distance);
         b.landed = true;
         const BlockXyz under = on_pos(w, m, b, 0.2f);
         b.landed_on = block_at(w, under);
@@ -1376,8 +1379,8 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
                        who_of(k, m, b), walls, w.edge ? m.pos : nullptr);
     const double len2 = mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2];
     if (len2 > 1.0e-7 || (dx * dx + dy * dy + dz * dz) - len2 < 1.0e-7) {
-        // (Behind those before it only where its thought moved it in this tick: any other move is the tick's one. What a piston
-        // or a lid did to it since its last is written over, and only how far up or down that was is remembered.)
+        // (Behind those before it only where its thought moved it in this tick: any other move is the tick's one. What a lid did
+        // to it since its last is written over, and only how far up or down that was is remembered.)
         const u32 place = UNLIKELY(b.stroked) ? std::min<u32>(b.moves, Body::kMaxMoves - 1) : 0;
         Movement& rec = b.last[place];
         if (UNLIKELY(b.moves > place)) b.went_before = b.went_before + (rec.to[1] - rec.from[1]);
@@ -1436,10 +1439,22 @@ bool fits(World& w, const Kind& k, const Motion& m, const Body& b, float height)
     return (w.open || world::no_collision(w.blocks, box, w.near, who_of(k, m, b))) && !wall_in(w, m, box);
 }
 
+// updateFallDistanceAndCheckFallDamageForClientControlledEntity: "if (touchingUnloadedChunk()) return" - of its box, a block
+// wider to each side, every chunk has to be there.
+void count_client_fall(World& w, const Kind& k, const Motion& m, Body& b, double y) {
+    const Aabb box = box_of(k, m.pos);
+    const i32 x0 = floor_i(box.min[0] - 1.0) >> 4, x1 = floor_i(std::ceil(box.max[0] + 1.0)) >> 4;
+    const i32 z0 = floor_i(box.min[2] - 1.0) >> 4, z1 = floor_i(std::ceil(box.max[2] + 1.0)) >> 4;
+    for (i32 cz = z0; cz <= z1; ++cz)
+        for (i32 cx = x0; cx <= x1; ++cx)
+            if (UNLIKELY(!w.blocks.find(cx, cz))) return;
+    count_fall(w, k, m, b, y);
+}
+
 void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double went[3], bool on_ground) {
     b.on_ground = on_ground;
     check_supporting_block(w, k, m, b, on_ground, went);
-    count_fall(w, k, m, b, went[1]);
+    count_client_fall(w, k, m, b, went[1]);
 }
 
 void fell(World& w, const Kind& k, const Motion& m, Body& b, double movement_y) { count_fall(w, k, m, b, movement_y); }
@@ -2811,7 +2826,7 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
         for (u32 a = 0; a < 3; ++a) at.pos[a] = from[a], at.vel[a] = 0;
         b.on_ground = on_ground;
         check_supporting_block(w, k, at, b, on_ground, none);
-        count_fall(w, k, at, b, 0.0);
+        count_client_fall(w, k, at, b, 0.0);
         b.on_ground = own.on_ground = stands;
         own.stands = false;
         for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
@@ -2823,7 +2838,7 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     own.stands = check_supporting_block(w, k, at, b, on_ground, d);
     // updateFallDistanceAndCheckFallDamageForClientControlledEntity(clientDeltaMovement, isOnGround)
     if (d[1] < 0 && LIKELY(far <= kFarthestSquared)) broken_on_the_way(w, k, at, b, d);
-    count_fall(w, k, at, b, d[1]);
+    count_client_fall(w, k, at, b, d[1]);
     if (d[1] > 0 && !b.landed) end_fall(b);  // "if (movedUpwards) player.resetFallDistance()"
     for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
     return jumped;
@@ -3059,6 +3074,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.fall_kept = how.fall_kept;
     k.fall_kept_first = how.fall_kept_first;
     k.wall_climber = how.wall_climber;
+    k.free_in_snow = how.free_in_snow;
     k.never_moves = how.never_moves;
     k.lava_walker = how.lava_walker;
     k.water_push = how.water_push;

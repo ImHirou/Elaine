@@ -5,15 +5,16 @@
 //
 // --pack <a folder or a .zip>, any number of them: with those data packs, as a server that starts with them (packs_of.hpp).
 //
-// The file, little-endian: "TERRDMP2", i64 seed, u32 chunks, u32 biomes and the name of each by its number (u32 length, the
+// The file, little-endian: "TERRDMP3", i64 seed, u32 chunks, u32 biomes and the name of each by its number (u32 length, the
 // bytes); of each chunk
 //   i32 x, z
 //   u16 biome[sections * 64]      a cell's, by section and in it y << 4 | z << 2 | x
 //   u8  tied[sections * 64]       1: another biome is exactly as near that cell's climate
 //   i32 world_surface_wg[256], ocean_floor_wg[256]   the first free block, by x + z * 16
-//   u32 marks, u32 packed bytes
+//   u32 marks, u32 packed bytes, u32 packed bytes of the biomes
 //   u32 mark[marks]               section << 12 | x | y << 4 | z << 8, in the order of marking
 //   the blocks, deflated: u16 state[sections * 4096], by section and in it y << 8 | z << 4 | x
+//   the biome of every block, deflated, the same way
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -66,9 +67,9 @@ int main(int argc, char** argv) {
     const auto grid = std::make_unique<BiomeGrid>();
     const auto mask = std::make_unique<CarvingMask>();
     const u32 kCells = sections * 64;
-    std::vector<u16> own(kCells), again(kCells);
-    std::vector<u8> tied(kCells), packed, out;
-    out.insert(out.end(), {'T', 'E', 'R', 'R', 'D', 'M', 'P', '2'});
+    std::vector<u16> own(kCells), again(kCells), of_blocks(usize{sections} * 4096);
+    std::vector<u8> tied(kCells), packed, packed_biomes, out;
+    out.insert(out.end(), {'T', 'E', 'R', 'R', 'D', 'M', 'P', '3'});
     put(out, &seed, 1);
     const u32 count = static_cast<u32>(wanted.size());
     put(out, &count, 1);
@@ -95,10 +96,14 @@ int main(int argc, char** argv) {
         climate.reset();
         fill_biome_grid(climate, world.generation(), cx, cz, world.level_min_y(), sections, *grid, own.data());
         NoiseChunk chunk(world, sampler, cx, cz, nullptr, &area);
-        fill_from_noise(chunk, *terrain);
-        build_surface(world, chunk, *grid, *terrain);
-        CarverBiomes carver_biomes{uncached, world.generation()};
-        carve(world, chunk, carvers, carver_biomes, *mask, *terrain);
+        mask->begin(world);
+        carvers.mark(cx, cz, *mask);
+        build_terrain(world, chunk, *grid, mask.get(), *terrain);
+        const ZoomedBiomes zoomed(*grid, world.zoom_seed());
+        for (u32 s = 0; s < sections; ++s) {
+            u16 one, *const its = of_blocks.data() + usize{s} * 4096;
+            if (!zoomed.section(s, one, its)) std::fill_n(its, 4096, one);
+        }
         climate.reset();
         fill_biomes(climate, world.generation(), cx, cz, world.level_min_y(), sections, again.data(), tied.data());
 
@@ -112,10 +117,13 @@ int main(int argc, char** argv) {
         for (u32 s = 0; s < sections; ++s)
             for (const u16 mark : terrain->post_process[s]) marks.push_back(s << 12 | mark);
         world::deflate_bytes({reinterpret_cast<const u8*>(terrain->blocks), usize{sections} * 4096 * sizeof(u16)}, packed);
-        const u32 sizes[2] = {static_cast<u32>(marks.size()), static_cast<u32>(packed.size())};
-        put(out, sizes, 2);
+        world::deflate_bytes({reinterpret_cast<const u8*>(of_blocks.data()), of_blocks.size() * sizeof(u16)}, packed_biomes);
+        const u32 sizes[3] = {static_cast<u32>(marks.size()), static_cast<u32>(packed.size()),
+                              static_cast<u32>(packed_biomes.size())};
+        put(out, sizes, 3);
         put(out, marks.data(), marks.size());
         put(out, packed.data(), packed.size());
+        put(out, packed_biomes.data(), packed_biomes.size());
     }
     std::FILE* f = std::fopen(argv[2], "wb");
     if (!f || std::fwrite(out.data(), 1, out.size(), f) != out.size() || std::fclose(f) != 0) {

@@ -69,9 +69,8 @@ u8 hold_size(u32 type) {  // getContainerSize; 0: it holds nothing
     return type == entity_type::kChestMinecart ? 27 : type == entity_type::kHopperMinecart ? 5 : 0;
 }
 
-// Mth.clamp(value, 0.0F, 128.0F): "value < min ? min : Math.min(value, max)" - which leaves no number what it is, and that no
-// blast is made of here.
-float power_of(float v) { return !(v >= 0.0f) ? 0.0f : std::min(v, kMostPower); }
+// Math.clamp(value, 0.0F, 128.0F) - which leaves no number what it is, and that no blast is made of here.
+float power_of(float v) { return !(v > 0.0f) ? 0.0f : std::min(v, kMostPower); }
 
 }  // namespace
 
@@ -614,8 +613,8 @@ Game::Used Game::use_minecart_on(u32 pi, const sb::UseItemOn& u, const ItemStack
     return Used::kSuccess;
 }
 
-// MinecartDispenseItemBehavior.execute: onto the rail before it, or over an edge onto the one below that.
-bool Game::dispense_minecart(BlockPos pos, u32 facing, const ItemStack& stack) {
+// PlaceMinecartDispenseBehavior.execute: onto the rail before it, or over an edge onto the one below that.
+Game::Dispensed Game::dispense_minecart(BlockPos pos, u32 facing, const ItemStack& stack) {
     const double x = pos.x + 0.5 + static_cast<double>(world::kStepX[facing]) * 1.125;
     const double y = static_cast<double>(pos.y) + static_cast<double>(world::kStepY[facing]);  // "Math.floor(center.y()) + stepY"
     const double z = pos.z + 0.5 + static_cast<double>(world::kStepZ[facing]) * 1.125;
@@ -626,12 +625,15 @@ bool Game::dispense_minecart(BlockPos pos, u32 facing, const ItemStack& stack) {
     if (rail::is_rail(state)) {
         over = slope(state) ? 0.6 : 0.1;
     } else {
-        if (!world::is_air(state)) return false;
+        if (!world::is_air(state)) return Dispensed::kFailed;
         const BlockState below = world_.block(front.x, front.y - 1, front.z);
-        if (!rail::is_rail(below)) return false;
+        if (!rail::is_rail(below)) return Dispensed::kFailed;
         over = facing == world::kDown || !slope(below) ? -0.9 : -0.4;
     }
-    return put_cart(x, y + over, z, stack, kNone);
+    if (const EggType its = egg_type(stack); !its.ok || !entity::is_cart(its.type)) return Dispensed::kFailed;
+    // (What its data ask for and cannot be done is not tried twice: it has been paid for.)
+    if (ents_.full() || !dispenser_may_use(stack) || !put_cart(x, y + over, z, stack, kNone)) return Dispensed::kStopped;
+    return Dispensed::kDone;
 }
 
 // ---------------------------------------------------------------------------- what it keeps

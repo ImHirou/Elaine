@@ -365,12 +365,16 @@ TEST(Worldgen, NoisesAreWhatTheSeedMakesThem) {
             const float amplitude = in.f32_();
             const u32 kind = in.u8_();
             std::vector<float> buffer(v.size());
-            for (u32 j = 0; j < v.size(); ++j) buffer[j] = prefill(kind, j);
+            u32 j = 0;
+            terrain_steps::in_vanillas_order(v, [&](u32 at) { buffer[at] = prefill(kind, j++); });
             noise->add_to_volume(buffer.data(), v, xz_scale, y_scale, amplitude);
-            for (u32 j = 0; j < v.size(); ++j, ++cells)
-                ASSERT_EQ(bits(buffer[j]), in.f32_bits())
+            terrain_steps::in_vanillas_order(v, [&](u32 at) {
+                ASSERT_EQ(bits(buffer[at]), in.f32_bits())
                     << name << ": volume " << i << " (from " << v.min_x << ", " << v.min_y << ", " << v.min_z << ", scales "
-                    << xz_scale << " and " << y_scale << "), cell " << j;
+                    << xz_scale << " and " << y_scale << "), cell " << at;
+                ++cells;
+            });
+            ASSERT_FALSE(HasFatalFailure());
         }
     }
     EXPECT_EQ(in.p, in.end) << "the script was not read to its end";
@@ -416,14 +420,16 @@ TEST(Worldgen, DensityFunctionsAnswerAsVanillasSamplers) {
                 v.step_x = in.i32_(), v.step_y = in.i32_(), v.step_z = in.i32_();
                 std::vector<float> buffer(v.size());
                 sampler.volume(nodes[root], buffer.data(), v);
-                for (u32 j = 0; j < v.size(); ++j, ++cells) {
+                terrain_steps::in_vanillas_order(v, [&](u32 at) {
                     const u32 want = in.f32_bits();
-                    ASSERT_EQ(bits(buffer[j]), want)
+                    ASSERT_EQ(bits(buffer[at]), want)
                         << "session " << s << ", question " << q << ": " << names[root] << " over " << v.size_x << "x" << v.size_y
                         << "x" << v.size_z << " from " << v.min_x << ", " << v.min_y << ", " << v.min_z << " in steps of "
-                        << v.step_x << ", " << v.step_y << ", " << v.step_z << ", cell " << j << " is " << buffer[j]
+                        << v.step_x << ", " << v.step_y << ", " << v.step_z << ", cell " << at << " is " << buffer[at]
                         << ", vanilla's is " << std::bit_cast<float>(want);
-                }
+                    ++cells;
+                });
+                ASSERT_FALSE(HasFatalFailure());
                 ++volumes;
             }
         }
@@ -460,7 +466,7 @@ TEST(Worldgen, ClimateSearchFindsVanillasBiome) {
         }
     }
     EXPECT_EQ(searches, 24u * 96u);
-    // The script lands on the faces of boxes on purpose: some searches are decided by the one before.
+    // The script lands on purpose where two biomes are as near: some searches are decided by the one before.
     EXPECT_GT(kept, 0u);
 }
 
@@ -621,7 +627,7 @@ void expect_terrain(In& in, const NoiseWorld& world, bool with_biomes, TerrainSc
         EXPECT_EQ(biomes, in.num<u64>()) << where << ": the biomes of its blocks";
         {
             NoiseChunk chunk(world, sampler, cx, cz);
-            terrain_steps::noise_alone(world, chunk, *terrain, static_cast<u16>(blk::kStone));
+            terrain_steps::noise_alone(world, chunk, *terrain, static_cast<u16>(proto::gen::block::kStone));
         }
         expect_stage(in, *terrain, all, where + ", the noise");
         {

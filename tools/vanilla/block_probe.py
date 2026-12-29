@@ -1514,7 +1514,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              ticks=400, until=became([at(2, 0, 3)]), about=[at(2, 0, 3)])
         step("the console fills a row of three", lambda: fill(at(-3, 0, 3), at(-1, 0, 3), "minecraft:frosted_ice"), ticks=4)
         step("the console sets one, and one beside it", ticks=4,
-             action=lambda: (setblock(at(0, 0, 6), "minecraft:frosted_ice"), setblock(at(1, 0, 6), "minecraft:frosted_ice")))
+             action=lambda: (setblock(at(0, 0, 6), "minecraft:frosted_ice"), lock.sync(), setblock(at(1, 0, 6), "minecraft:frosted_ice")))
         plate = [at(x, 0, z) for x in (-5, -4, -3) for z in (6, 7, 8)]
         step("the console fills three by three", lambda: fill(at(-5, 0, 6), at(-3, 0, 8), "minecraft:frosted_ice"), ticks=4)
         step("...and all of it is water in the end", ticks=1200, until=became(plate), about=plate)
@@ -1547,6 +1547,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(0, 7, 4), "minecraft:stone"), lock.sync(),
                              [(setblock(at(0, y, 4), "minecraft:icicle[vertical_direction=down]"), lock.sync()) for y in (6, 5, 4)]))
         step("what they hang from goes: they fall, and break on the ground", ticks=40, shown=True, action=lambda: setblock(at(0, 7, 4), "minecraft:air"))
+        hung = lambda x, over, count: (setblock(at(x, 8, 4), over), lock.sync(),
+                                       [(setblock(at(x, 7 - k, 4), "minecraft:icicle[vertical_direction=down]"), lock.sync()) for k in range(count)])
+        # (Two, of which one may fall: which of several is ticked first is chance.)
+        step("with random ticks, beside a light: the first of two stays, and the other falls", ticks=400,
+             action=lambda: (console("kill @e[type=minecraft:item]"), hung(0, "minecraft:stone", 2), setblock(at(2, 6, 4), "minecraft:glowstone"),
+                             speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: blocks.get(at(0, 6, 4)) == 0, about=[at(0, 7 - k, 4) for k in range(2)])
+        step("the light goes; under packed ice one grows, by itself, to five", ticks=4000,
+             action=lambda: (speed(0), clear(), lock.sync(), hung(0, "minecraft:packed_ice", 1), speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: blocks.get(at(0, 3, 4), 0) != 0, about=[at(0, 7 - k, 4) for k in range(5)])
+        step("...and no further", ticks=1500, about=[at(0, y, 4) for y in range(1, 8)])
+        step("the light of day and no more: random ticks are over", lambda: speed(0), ticks=4, loose=True)
         step("the console clears the place", action=clear, ticks=6, loose=True)
         speed(rest_speed)
 

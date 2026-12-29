@@ -28,8 +28,8 @@ namespace gp = proto::gen::physics;
 
 namespace {
 
-constexpr i64 kHeardBefore = 36;        // TICKS_BEFORE_ABOUT_TO_SPAWN_SOUND
-constexpr u32 kEventSpawnItem = 3021;   // LevelEvent.PARTICLES_TRIAL_SPAWNER_SPAWN_ITEM
+constexpr i64 kHeardBefore = 36;       // TICKS_BEFORE_ABOUT_TO_SPAWN_SOUND
+constexpr u32 kEventSpawnItem = 3021;  // LevelEvent.PARTICLES_TRIAL_SPAWNER_SPAWN_ITEM
 
 }  // namespace
 

@@ -431,7 +431,7 @@ TEST(ForcedChunks, AreListedAsTheirNumbersAre) {
 // ---------------------------------------------------------------------------- what is placed
 
 TEST(Placed, EverythingTheJarHasANameForIsThere) {
-    EXPECT_EQ(worldgen::named_feature_count(), 240u);  // (the files of data/minecraft/worldgen/feature)
+    EXPECT_EQ(worldgen::named_feature_count(), 261u);  // (the files of data/minecraft/worldgen/feature)
     for (u32 i = 0; i < worldgen::named_feature_count(); ++i) {
         const u32 row = worldgen::find_feature(worldgen::named_feature(i));
         ASSERT_LT(row, std::size(worldgen::ft::kFeatures)) << worldgen::named_feature(i);
@@ -484,7 +484,7 @@ TEST(Placed, AStructureStandsOnTheLayersOfAFlatWorld) {
     const worldgen::NoiseWorld world(20261226);
     const u16 layers[] = {static_cast<u16>(blk::kBedrock), static_cast<u16>(blk::kDirt), static_cast<u16>(blk::kDirt),
                           static_cast<u16>(blk::kGrassBlock)};
-    const worldgen::Ground flat{layers, -63, -64};
+    const worldgen::Ground flat{layers, -63};
     const worldgen::PlaceWorld in{world, &flat, static_cast<u16>(world::find_biome("minecraft:plains"))};
     worldgen::OwnStart start;
     ASSERT_TRUE(worldgen::start_anywhere(in, worldgen::find_structure("village_plains"), 3, -2, start));
@@ -509,7 +509,7 @@ TEST(Placed, AJigsawGrowsFromAnyPool) {
     const u16 plains = static_cast<u16>(world::find_biome("minecraft:plains"));
     const u16 layers[] = {static_cast<u16>(blk::kBedrock), static_cast<u16>(blk::kDirt), static_cast<u16>(blk::kDirt),
                           static_cast<u16>(blk::kGrassBlock)};
-    const worldgen::Ground flat{layers, -63, -64}, nothing_there{{}, -63, -64};
+    const worldgen::Ground flat{layers, -63}, nothing_there{{}, -63};
     const worldgen::PlaceWorld in{world, &flat, plains}, in_the_void{world, &nothing_there, plains};
     std::vector<worldgen::JigsawPart> parts;
     const worldgen::Pos at{40, -60, -40};
@@ -539,7 +539,7 @@ TEST(Placed, WhatTheGameHasToDoItselfIsWrittenDown) {
     const worldgen::NoiseWorld world(20261226);
     const u16 layers[] = {static_cast<u16>(blk::kBedrock), static_cast<u16>(blk::kDirt), static_cast<u16>(blk::kDirt),
                           static_cast<u16>(blk::kGrassBlock)};
-    const worldgen::Ground flat{layers, -63, -64};
+    const worldgen::Ground flat{layers, -63};
     for (const bool live : {true, false}) {
         std::vector<std::unique_ptr<world::GenChunk>> owned;
         world::GenChunk* nine[9];

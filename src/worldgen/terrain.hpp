@@ -166,8 +166,6 @@ struct Terrain {
     u16 block(i32 x, i32 y, i32 z) const { return blocks[index(x, y, z)]; }
     // ProtoChunk.getBlockState: above and below the world there is air.
     u16 block_or_air(i32 x, i32 y, i32 z) const { return y < min_y || y > max_y() ? u16{0} : blocks[index(x, y, z)]; }
-    // ChunkAccess.getHighestFilledSectionIndex: the highest section that is not all air; -1: none.
-    i32 highest_filled_section() const;
     // LevelChunkSection.setBlockState (x and z within the chunk).
     void set_block(i32 x, i32 y, i32 z, u16 state) { blocks[index(x, y, z)] = state; }
     // The first free y of each column (x + z * 16) over whatever is no air; `none` where there is nothing.

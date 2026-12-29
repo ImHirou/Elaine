@@ -54,7 +54,7 @@ std::string settings(const std::string& density, const std::string& rule = R"({"
                      const std::string& noise = R"({"min_y":-64,"height":384})",
                      const std::string& more = R"("spawn_target":[])") {
     return R"(minecraft/worldgen/noise_settings/overworld.json={"noise":)" + noise +
-           R"(,"default_block":"stone","default_fluid":"water","noise_router":{"temperature":0,"vegetation":0,"continents":0,)"
+           R"(,"default_fluid":"water","noise_router":{"temperature":0,"vegetation":0,"continents":0,)"
            R"("erosion":0,"depth":0,"ridges":0,"chunk_surface_level":0,"final_density":)" +
            density + R"(},"material_rule":)" + rule + "," + more +
            R"(,"sea_level":63,"disable_mob_generation":false,"legacy_random_source":false})";
@@ -104,7 +104,17 @@ TEST_F(GenerationRefused, AFunctionThatIsNone) {
        "Unknown element name: w");
     of(R"({"type":"gradient","axis":"y","from_coordinate":7,"to_coordinate":7,"from_value":0,"to_value":1})",
        "from_coordinate cannot be equal to to_coordinate");
-    of(R"({"type":"interpolated","input":1,"cell_size_xz":0,"cell_size_y":8})", "cell_size_xz");
+    of(R"({"type":"interpolated","input":1,"cell_size_xz":4,"cell_size_y":8})",  // (as 26.3 had it)
+       "minecraft:worldgen/density_function_type]: minecraft:interpolated");
+    of(in_cells("1", 0, 8), "outside of range [1:64] (cell_size)");
+    of(in_cells("1", 4, 65), "outside of range [1:64] (cell_size)");
+    of(R"({"type":"upscale","input":1,"x":{"mode":"interpolate_linear","cell_size":4},"y":{"mode":"interpolate_linear","cell_size":4}})", "No key z");
+    of(R"({"type":"upscale","input":1,"x":{"mode":"round","cell_size":4}})", "round");
+    of(R"({"type":"domain_warp","input":1})", "At least one of offset_x, offset_y, or offset_z must be specified");
+    of(R"({"type":"gradient","axis":"x","from_coordinate":{"absolute":0},"to_coordinate":1,"from_value":0,"to_value":1})",
+       "Cannot use vertical anchor for x axis");
+    of(R"({"type":"gradient","axis":"y","from_coordinate":{"absolute":0,"below_top":0},"to_coordinate":1,"from_value":0,"to_value":1})",
+       "(from_coordinate)");
     of(R"({"type":"interval_select","input":1,"thresholds":[],"functions":[1]})", "List is too short: 1");
     of(R"({"type":"interval_select","input":1,"thresholds":[1,2],"functions":[1,2]})",
        "Expected 1 thresholds for 2 functions, but got 2");
@@ -141,7 +151,7 @@ TEST_F(GenerationRefused, SettingsThatAreNone) {
     expect(settings("0", stone, R"({"min_y":0,"height":16})", R"("spawn_target":[{"x:none":0}])"), of,
            "Failed to get element x:none from registry minecraft:worldgen/density_function");
     expect(R"(minecraft/worldgen/noise_settings/nether.json={"noise":{"min_y":0,"height":128}})",
-           std::string(kSettings) + "minecraft:nether: ", "No key default_block");
+           std::string(kSettings) + "minecraft:nether: ", "No key default_fluid");
     // One that no world goes by is read as well: vanilla reads a registry whole.
     expect("x/worldgen/noise_settings/s.json={}", std::string(kSettings) + "x:s: ", "No key noise");
     // ...and a world whose settings a pack takes away has none.
@@ -309,10 +319,6 @@ TEST_F(GenerationRefused, WhatHasNoEnd) {
         search =
             R"({"type":"find_top_surface","density":)" + search + R"(,"upper_bound":4000,"lower_bound":-4000,"cell_height":1})";
     world(search, "It takes longer to work out than a server has");
-    world(
-        R"({"type":"interpolated","input":{"type":"gradient","axis":"x","from_coordinate":0,"to_coordinate":9,"from_value":0,"to_value":1},)"
-        R"("cell_size_xz":2000000000,"cell_size_y":2000000000})",
-        "than there is room for");
     world("0", "The material rule goes round in a circle",
           {R"(x/worldgen/material_rule/r.json={"type":"sequence","sequence":["x:r"]})"}, R"("x:r")");
     world("0", "The material condition goes round in a circle",

@@ -277,7 +277,8 @@ namespace proto::gen::worldgen::jigsaw {{
 // feature (feature::kPlaced[a]). kList: kChildren[a .. a + children), placed one over the other.
 // `rigid`: StructureTemplatePool.Projection - or it lies on the ground, block by block. `liquid`: 0 as
 // its structure says, 1 water stays in what is put into it, 2 it does not. kTagBytes[tag .. tag + len):
-// the element as a piece saves it (the entries of "pool_element").
+// the element as a piece saves it (the entries of "pool_element"). kCornerChecks[checks .. checks +
+// check_count): its CornerConstraint. (None of the jar's has one.)
 enum class ElementType : u8 {{ kEmpty, kSingle, kLegacySingle, kFeature, kList }};
 struct Element {{
     ElementType type;
@@ -286,7 +287,20 @@ struct Element {{
     u16 a, children;
     u16 processors, processor_count;
     u32 tag, tag_len;
+    u32 checks = 0;
+    u8 check_count = 0;
 }};
+// CornerConstraint.DensityPredicate: of so many of the corners of a piece's box, `padding` blocks wider on
+// every side, a density function has to lie from `least` to `most`: of `fewest` at the fewest, and no more than
+// `most_corners`. `function`: its place among those that such a check asks (kCornerNodes, worldgen.hpp).
+enum class Corners : u8 {{ kTop, kBottom, kAll }};
+struct CornerCheck {{
+    double least, most;
+    u16 function;
+    Corners corners;
+    u8 padding, fewest, most_corners;
+}};
+inline constexpr CornerCheck kCornerChecks[1] = {{}};
 // A StructureTemplatePool: kPoolElements[first .. first + count) - each element as often as its
 // weight says, in the order of the file - the pool that is drawn from when none of them fits, and
 // the tallest of its elements (getMaxSize).

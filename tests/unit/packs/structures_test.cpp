@@ -22,6 +22,7 @@
 #include "server/packs/kinds.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/feature_rows.hpp"
+#include "server/packs/read/generation.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/spawns.hpp"
 #include "server/packs/read/template_rows.hpp"
@@ -114,6 +115,7 @@ bool does_the_same(const jg::Element& a, const jg::Element& b) {
 
 // What structures and features have in common, put in its place: as read_kinds does behind the last reader.
 void put_rows(packs::Once& made) {
+    if (made.generators) made.generators->put(made.rows), made.generators.reset();
     if (made.features) made.features->put(made.rows), made.features.reset();
     if (made.world) made.world->done(), made.world.reset();
     if (made.spawns) made.spawns->put(made.rows);
@@ -256,7 +258,10 @@ struct PackStructures : PackNumbers {
         const packs::Resources laid_over(laid({"p"}).packs(), &packs::lies_there_at_the_start);
         const packs::Numbers numbers;
         packs::Problems problems(laid_over);
-        packs::read_structures(packs::Reading{laid_over, numbers, problems, {}}, made);
+        const packs::Compilation lines;
+        const packs::Reading reading{laid_over, numbers, problems, lines};
+        packs::read_structures(reading, made);
+        packs::read_generation(reading, made);  // (for the functions that a pool asks)
         put_rows(made);
         for (const packs::Problems::Wrong& w : problems.all()) wrong.push_back(w.id + ": " + w.what);
         tables.apply(made.rows.patches());
@@ -734,6 +739,9 @@ struct PackTemplatesOfAWorld : PackStructures {
     // The boxes of the pieces that a structure comes to in the chunk 0, 0.
     static std::vector<worldgen::Box> pieces(std::string_view id) {
         static const worldgen::NoiseWorld world(20261227);
+        return pieces(world, id);
+    }
+    static std::vector<worldgen::Box> pieces(const worldgen::NoiseWorld& world, std::string_view id) {
         worldgen::OwnStart start;
         std::vector<worldgen::Box> out;
         if (!worldgen::start_anywhere({world}, worldgen::find_structure(id), 0, 0, start)) return out;
@@ -780,6 +788,51 @@ TEST_F(PackTemplatesOfAWorld, StandWhereTheirJigsawsMeet) {
     ASSERT_EQ(other.size(), 1u);
     EXPECT_EQ(volume(other[0]), 27);
     EXPECT_EQ(pieces("x:gone").size(), 2u);  // ("orElse(startPool.value())")
+}
+
+// CornerConstraint: a function that has to lie so at so many corners of the box, of the start and of what is set against it.
+TEST_F(PackTemplatesOfAWorld, StandWhereTheirCornersSuit) {
+    const auto of = [](const std::string& id, const std::string& checks) {
+        std::string its = of_template(id);
+        return its.insert(its.size() - 2, ",\"corner_constraint\":" + checks);
+    };
+    const auto check = [](const std::string& density, const std::string& corners, const std::string& required, int padding = 0) {
+        return R"([{"density_function":"x:height","acceptable_density":)" + density + ",\"corners\":\"" + corners +
+               "\",\"required_corners\":" + required + ",\"padding\":" + std::to_string(padding) + "}]";
+    };
+    // (The hall's lowest blocks lie at y = 2 and its highest at 5, the room's at 2 and 4.)
+    const auto big = hall(5, 4, 5, {{{4, 1, 2}, "east_up", "x:hall", "x:door", "x:rooms"}});
+    const auto room = hall(3, 3, 3, {{{0, 1, 1}, "west_up", "x:door", "x:none", "minecraft:empty"}});
+    const Strings templates = {"x/structure/hall.nbt=" + file_of(big), "x/structure/room.nbt=" + file_of(room),
+                               R"(x/worldgen/density_function/height.json={"type":"gradient","axis":"y","from_coordinate":-1024,)"
+                               R"("to_coordinate":1024,"from_value":-1024,"to_value":1024})"};
+    const std::string always = check("[-99,99]", "all", "8");
+    const struct {
+        std::string hall, room;
+        usize pieces;
+    } kCases[] = {{always, always, 2},
+                  {check("2", "bottom", "4"), always, 2},
+                  {check("2", "bottom", "4", 1), always, 0},
+                  {check("1", "bottom", "4", 1), always, 2},
+                  {check("[2,2]", "all", "[1,4]"), always, 2},
+                  {check("[2,9]", "all", "[1,4]"), always, 0},
+                  {always, check("4", "top", R"({"min_inclusive":4,"max_inclusive":4})"), 2},
+                  {always, check("[5,9]", "top", "[1,4]"), 1}};
+    for (const auto& c : kCases) {
+        read({"template_pool/p=" + pool_of(of("x:hall", c.hall)), "template_pool/rooms=" + pool_of(of("x:room", c.room)),
+              "structure/two=" + jigsaw_file()},
+             templates);
+        ASSERT_EQ(wrong, Strings{});
+        const worldgen::NoiseWorld world(20261227);
+        EXPECT_EQ(pieces(world, "x:two").size(), c.pieces) << c.hall << "\n" << c.room;
+    }
+    for (const std::string& none : {check("[3,2]", "all", "8"), check("2", "all", "9"), check("2", "all", "0"),
+                                    check("2", "top", "[1,5]"), check("2", "side", "1"), check("2", "all", "8", 9),
+                                    std::string("[]"), std::string(R"([{"density_function":"x:nobody"}])")}) {
+        read({"template_pool/p=" + pool_of(of("x:hall", none)), "structure/two=" + jigsaw_file()}, templates);
+        ASSERT_FALSE(wrong.empty()) << none;
+        EXPECT_TRUE(wrong[0].starts_with("x:p: ")) << wrong[0];
+    }
 }
 
 // A structure of a size of nought is none: vanilla hands over not even its first piece (JigsawPlacement.addPieces).

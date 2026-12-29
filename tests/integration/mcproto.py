@@ -1171,12 +1171,12 @@ class Client:
         elif name in MOVES and len(payload) != MOVES[name] or name == "accept_teleportation" and len(payload) < 33:
             pass
         elif name in MOVES:
-            if payload[-1] & 1 and self.feet:
-                x, y, z = self.feet            # (as wide as it stands: 0.6f)
+            place = struct.unpack(">ddd", payload[:24]) if name in PLACES else self.feet
+            if payload[-1] & 1 and place and all(abs(v) < 3.2e7 for v in place):
+                x, y, z = place                # (26.4: the server has moved it before it looks - and as wide as it stands: 0.6f)
                 for px in (x - 0.30000001192092896, x + 0.30000001192092896):
                     for pz in (z - 0.30000001192092896, z + 0.30000001192092896):
                         self._under[(int(px // 1), int((y - 9.999999747378752e-06) // 1), int(pz // 1))] = self._pings
-            place = struct.unpack(">ddd", payload[:24]) if name in PLACES else self.feet
             too_far = self._too_far(place) if name in PLACES else ""
             assert not too_far, too_far
             self._moves += 1
@@ -3140,10 +3140,17 @@ def java_round(v: float) -> int:
 
 
 def pack_degrees(angle: float) -> int:
-    """Mth.packDegrees as a signed byte. Float arithmetic, as the server must do it."""
+    """Mth.packDegrees as a signed byte. Float arithmetic, as the server must do it: what is beyond a float is infinite, what is
+    beyond an int its end, and of what is no number it is nought."""
     import math
-    f32 = lambda v: struct.unpack(">f", struct.pack(">f", v))[0]  # noqa: E731
-    b = math.floor(f32(f32(f32(angle) * 256.0) / 360.0)) & 0xFF
+
+    def f32(v: float) -> float:
+        try:
+            return struct.unpack(">f", struct.pack(">f", v))[0]
+        except OverflowError:
+            return math.copysign(math.inf, v)
+    turns = f32(f32(f32(angle) * 256.0) / 360.0)
+    b = (0 if math.isnan(turns) else math.floor(max(-2.0 ** 31, min(turns, 2.0 ** 31 - 1)))) & 0xFF
     return b - 256 if b >= 128 else b
 
 

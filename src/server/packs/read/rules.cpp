@@ -86,7 +86,8 @@ MaterialRows MaterialRows::of_the_jar() {
 
 u16 MaterialRows::given_always(u32 rule) const {
     // (A row stands behind those it is made of: this comes to an end.)
-    while (rules[rule].op == wg::RuleOp::kSequence) rule = children[static_cast<u32>(rules[rule].a) + rules[rule].b - 1];
+    while (rules[rule].op == wg::RuleOp::kSequence && rules[rule].b != 0)
+        rule = children[static_cast<u32>(rules[rule].a) + rules[rule].b - 1];
     return rules[rule].op == wg::RuleOp::kBlock ? rules[rule].a : u16{world::kAir};
 }
 

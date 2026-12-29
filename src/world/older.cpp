@@ -222,14 +222,46 @@ struct Making {
     }
 };
 
-bool older_numbers(i32 version, const Numbers*& out) {
-    // Made when a file of an older version is first read, by whichever thread that is, and kept for good.
+namespace {
+
+// Made when a world is opened, or a file of an older version is first read, by whichever thread that is, and kept for good.
+const std::vector<Numbers>& made() {
     static const std::vector<Numbers>& all = *new std::vector<Numbers>(Making::all());
+    return all;
+}
+
+}  // namespace
+
+bool older_numbers(i32 version, const Numbers*& out) {
     if (version == gen::kWorldVersion) return out = nullptr, true;
+    const std::vector<Numbers>& all = made();
     const auto at = std::ranges::find(all, version, &Numbers::version);
     if (at == all.end()) return false;
     out = &*at;
     return true;
+}
+
+bool all_worked_out(std::string& err) {
+    const auto older = std::ranges::count_if(rows::kSteps, [](const Step& s) { return s.version < gen::kWorldVersion; });
+    if (made().size() == static_cast<usize>(older)) return true;
+    err =
+        "this build cannot work out what the numbers in the files of an older version are now (above), and would take such files "
+        "for broken ones: no world is opened";
+    return false;
+}
+
+std::vector<u16> recipes_26_3(std::span<const u64> keys) {
+    std::vector<u16> now;
+    u64 sum = 0;
+    for (const Run& run : rows::kRecipes26_3)
+        for (u32 i = 0; i < run.count; ++i) {
+            const u32 n = static_cast<u32>(run.from) + i;
+            if (run.from == kGoneRun || n >= keys.size()) return {};
+            sum = (sum ^ keys[n]) * 0x100000001b3;
+            now.push_back(static_cast<u16>(n));
+        }
+    if (sum != rows::kRecipeKeys26_3 || now.size() != rows::kRecipeCount26_3) now.clear();
+    return now;
 }
 
 }  // namespace world::older

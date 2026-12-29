@@ -124,6 +124,7 @@ struct PortalShape;  // (world/portal_shape.hpp)
 namespace server {
 namespace record {
 struct Of;  // server/save/persist.hpp
+struct Unread;
 }
 struct LootWork;                                          // server/items/loot_context.hpp
 namespace of_place = proto::gen::environment::attribute;  // Game::says
@@ -531,6 +532,7 @@ class Game {
         // the height alone.)
         bool impulse = false;
         u8 impulse_grace = 0;
+        bool dusty = false;  // ServerPlayer.spawnExtraParticlesOnFall: it came down on somebody with a mace, and has yet to land
         double impulse_y = 0, impulse_x = 0, impulse_z = 0;
         // LivingEntity.recentKineticEnemies: what the spear it holds out has touched, and at which
         // tick of the game - not again for the weapon's contact cooldown. Empty but while it charges.
@@ -1108,6 +1110,7 @@ class Game {
     // One of them alone: these two are write_group's and read_group's.
     void write_entity(u32 slot, base::ByteBuf& out);
     bool read_entity(proto::Reader& r, const record::Of& of, const Placed* at, u32& slot, i64 ahead = 0);
+    record::Unread* unread_ = nullptr;  // where read_entity says what it could not read, of a chunk's
     bool twin_read_ = false;  // ...the last that was read is in this world already: passed over
     void read_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_made_block_entities(world::Chunk& c, std::span<const u8> bytes);
@@ -1199,8 +1202,11 @@ class Game {
     bool count_copy(Player& p, u64 bytes);
     void pay_copy(Player& p, u64 bytes);
     bool may_use(u32 pi, const ItemStack& held);
+    // One purse for all dispensers of a dimension, and what is paid is paid for what is done: it is asked behind everything that
+    // refuses for nothing, and whoever has paid is `kDone` or `kStopped`, never `kFailed` - one shot pays once.
     bool dispenser_may_use(const ItemStack& held);
     bool dispensers_may(u64 bytes);
+    void dispensers_take_back(const ItemStack& held);
     bool crafters_look_long_ = false;  // Menu::looks_long, of the crafters of this dimension: they pay out of the same purse
     u64 dispensed_bytes_ = 0, dispensed_tick_ = 0;  // Player::copied and copied_tick, of all dispensers here
     // ...a click on this slot of the open menu (a button, a name: -1), which is paid for with its effects (Menu::worked).
@@ -1355,8 +1361,9 @@ class Game {
         kShotLargeFireball,     // a ghast's (server/entities/wind_charges.cpp)
         kShotSpit,              // a llama's (server/mobs/mob_llama.cpp)
         kShotWitherSkull,       // a wither's (server/mobs/wither_skulls.cpp)
+        kShotIceBall,           // a frostbite's, and anybody's: a ThrowableBallProjectile, as a snowball is
     };
-    static constexpr u32 kShotKinds = kShotWitherSkull + 1;
+    static constexpr u32 kShotKinds = kShotIceBall + 1;
     static constexpr u8 kNoBulletDir = 6, kNoBulletAxis = 3;
     enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
     static constexpr i32 kSpectralDuration = 200;                          // SpectralArrow.DEFAULT_DURATION
@@ -1511,7 +1518,7 @@ class Game {
     EventSource shot_source(u32 slot);
     void shot_landed(u32 slot, const EventSource& itself, double x, double y, double z);
     void shot_landed_in(u32 slot, proto::BlockPos pos, const EventSource* itself = nullptr);
-    void thrown_hit(u32 slot);
+    void thrown_hit(u32 slot, const double (&at)[3]);
     // ---- what breaks and spills (server/entities/potions.cpp): a splash potion, a lingering one, a bottle o' enchanting.
     // `at`: where it hit; `block`: ...a block, null: `victim`.
     void potion_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
@@ -1818,6 +1825,8 @@ class Game {
     // ---- item entities (server/entities/item_entities.cpp)
     u32 spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay = 40, u64 age = 0);
     u32 spawn_item(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, u64 pickup_delay, u64 age = 0);
+    // Entity.spawnAtLocation: what falls of an entity - nothing of a stack that is empty, or as worn as it can be.
+    u32 spawn_at_location(ItemStack stack, double x, double y, double z);
     u32 add_item(Uuid uuid, float yaw, ItemStack stack, double x, double y, double z, double vx, double vy, double vz,
                  u64 pickup_delay, u64 age, i8 health);
     // (`told`, of this and of what removes an orb, a shot, a cloud, a spawner of items: the scoreboard knows that it is no more
@@ -2296,7 +2305,6 @@ class Game {
     bool without_item_ = false;
     Used name_with_tag(u32 pi, u32 row, u32 hand);
     Used egg_on_mob(u32 pi, u32 row, u32 hand);
-    Used dye_sheep(u32 pi, u32 row, u32 hand);
     // ---- a fight (server/mobs/mobs.cpp: whom a mob is after and how it hits; server/mobs/mob_monsters.cpp: what a
     // monster is beside its goals - the sun, a zombie's young, a creeper's fuse, a spider's wall, a skeleton's bow)
     MobTick tick_of(u32 slot, u32 row, ai::Mind& mind, const phys::Kind& kind);
@@ -2380,6 +2388,8 @@ class Game {
     void zombie_attributes(u32 row, float special, SpawnReason reason);
     bool conversion_tick(u32 slot, u32 row, ai::Mind& mind, const Conversion& how, bool afflicted);
     void write_conversion(u32 row, const ai::Mind& mind, const Conversion& how, bool afflicted, nbt::Writer& w) const;
+    void conversion_loaded(u32 row, ai::Mind& mind, const Conversion& how, i32 affliction, i32 conversion);
+    bool takes_frost(u32 row) const;
     bool baby_zombie(u32 row) const { return ents_.monster(row, entity::cold::kBabyZombie); }
     // Is it the body of a young one now - an AgeableMob below its age of nought, a Zombie whose DATA_BABY_ID says so?
     bool is_small(u32 row, const entity::Cold& cold) const {
@@ -2614,6 +2624,7 @@ class Game {
         i16 creeper_fuse = 30;
         i8 creeper_radius = 3;
         i32 affliction_time = 0, conversion_time = -1;
+        i32 freezing_time = 0, frostbite_time = -1;  // ...and its second tracker's: a zombie's
         // NeutralMob.readPersistentAngerSaveData's: `anger_end_time`, the old `AngerTime`, `angry_at`.
         i64 anger_end = -1;
         i32 anger_time = 0;
@@ -2638,6 +2649,7 @@ class Game {
     void shulker_set_pos(u32 row, double x, double y, double z);
     bool shulker_teleport(u32 row);
     bool shulker_step(u32 slot, u32 row, ai::Mind& mind);
+    bool shulker_peeks(u32 slot, u32 row, ai::Mind& mind);
     void shulker_look(MobTick& t);
     bool shulker_hurt(u32 row, const entity::DamageSource& source, float damage);
     void shulker_hit_by_bullet(u32 row);
@@ -2905,7 +2917,10 @@ class Game {
     double dry_below(u32 vehicle) const;                        // modifyPassengerFluidInteractionBox: phys::World::fluid_from
     void boat_moved(u32 row);                                   // checkFallDamage's "lastYd", where its tick has not said it
     Used use_boat(u32 pi, const ItemStack& held, u32 hand);     // BoatItem.use
-    bool dispense_boat(proto::BlockPos pos, u32 facing, const ItemStack& stack);  // BoatDispenseItemBehavior; false: dropped
+    // DispenseBehavior.DispenseResult: a behaviour did nothing, and the next is tried; it did nothing, and that is that (it
+    // clicks); it is done.
+    enum class Dispensed : u8 { kFailed, kStopped, kDone };
+    Dispensed dispense_boat(proto::BlockPos pos, u32 facing, const ItemStack& stack);  // PlaceBoatDispenseBehavior
     u32 make_boat(u32 type, const double at[3], float yaw, const ItemStack& stack);
     bool boat_fits(const world::Aabb& box, u32 slot);
     static void read_boat_tag(u32 type, nbt::Tag tag, EntityTag& out);
@@ -2925,7 +2940,7 @@ class Game {
     bool cart_destroyed(u32 row, const entity::DamageSource& source);  // destroy, of who has its own (TNT); true: that was all
     Used use_minecart_on(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);  // MinecartItem.useOn
     // MinecartDispenseItemBehavior; false: dropped
-    bool dispense_minecart(proto::BlockPos pos, u32 facing, const ItemStack& stack);
+    Dispensed dispense_minecart(proto::BlockPos pos, u32 facing, const ItemStack& stack);
     static void read_cart_tag(u32 type, nbt::Tag tag, EntityTag& out);
     void take_cart_tag(u32 slot, CartTag&& tag);
     void write_cart_tag(u32 row, nbt::Writer& w, bool all) const;
@@ -3067,7 +3082,7 @@ class Game {
     i32 horse_gallops(u32 row);
     u32 horse_wades(u32 row);
     bool horse_hurt(u32 row, const entity::DamageSource& source, float damage);
-    void horse_fell(u32 row, double distance, float modifier, u32 type);
+    bool horse_fell(u32 row, double distance, float modifier, u32 type);
     void horse_drops(u32 row);
     u32 horse_voice(u32 row, u32 sound) const;
     void stand_if_possible(u32 row);
@@ -3891,8 +3906,9 @@ class Game {
     void breathe(u32 row, bool eyes_in_water, double eye_y);
     bool breathes_water(u32 row) const;  // LivingEntity.canBreatheUnderwater
     bool gasp(u32 row, i32 before, bool dry);
+    void raise_dust(u32 row, world::BlockState on, proto::BlockPos at, double fell);
     void fall_on(u32 row, world::BlockState state, proto::BlockPos at, double distance, bool carefully);
-    void cause_fall_damage(u32 row, double distance, float modifier, u32 type);
+    bool cause_fall_damage(u32 row, double distance, float modifier, u32 type);
     void play_block_fall_sound(u32 row, u32 but);
     // LivingEntity.knockback(power, xd, zd, source, damage, comesFromEffect): what it is thrown for, which a class of its own
     // asks (ClassHooks::knockback).
@@ -4563,6 +4579,7 @@ class Game {
         i8 creeper_radius = 3;
         // A ConversionTracker's (a zombie's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
         i32 affliction_time = 0, conversion_time = -1;
+        i32 freezing_time = 0, frostbite_time = -1;  // ...and a zombie's other: `FreezingTime`, `FrostbiteConversionTime`
         // What is neutral: NeutralMob's `anger_end_time` (or the old `AngerTime`) and `angry_at`.
         i64 anger_end = -1;
         i32 anger_time = 0;
@@ -4705,6 +4722,10 @@ class Game {
     void pop_resource_from_face(proto::BlockPos pos, u32 face, ItemStack stack);
     void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone) { tell_level_event(type, pos, data, except); }
     u32 tell_level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone);  // ...and how many it was told to
+    // LevelEvent.playParticlesAndSoundDestroyBlock: what breaking `state` looks and sounds like - of a silent one, looks alone.
+    void destroy_block_event(u32 row, proto::BlockPos pos, world::BlockState state) {
+        level_event(silent(row) ? kLevelEventBlockBits : kLevelEventDestroyBlock, pos, static_cast<i32>(state));
+    }
     void spawn_destroy_particles(proto::BlockPos pos, world::BlockState state);
     void update_neighbors_at(proto::BlockPos pos, u32 source_block);
     void update_neighbour_shapes(world::BlockState state, proto::BlockPos pos, u32 flags, i32 limit);
@@ -5270,9 +5291,6 @@ class Game {
         u32 facing, chest, slot;
         ItemStack stack;
     };
-    // DispenseBehavior.DispenseResult: a behaviour did nothing, and the next is tried; it did nothing, and that is that (it
-    // clicks); it is done.
-    enum class Dispensed : u8 { kFailed, kStopped, kDone };
     bool dispenser_there(const Dispensing& d) const;
     void dispense(Dispensing& d, const proto::gen::dispense::List& list);
     void dispense(Dispensing& d, std::span<const item::DispenseBehavior> own);
@@ -6497,6 +6515,7 @@ class Game {
     struct NobodyPlaces {
         u32 direction = 0;
         const ItemStack* stack = nullptr;
+        bool over = false;  // the dispensers' purse was empty, or what the stack says is nothing that can be done here
     } nobody_places_;
     u32 placer_looks(u32 pi) const {
         if (LIKELY(pi != kNone)) return horizontal_direction(ents_.yaw[pi]);
@@ -6505,7 +6524,7 @@ class Game {
     float placer_turn(u32 pi) const;
     bool placer_sneaks(u32 pi) const { return pi != kNone && players_[pi].shift; }
     const ItemStack& placer_holds(u32 pi, u32 hand) const;
-    bool dispense_block(proto::BlockPos pos, u32 facing, ItemStack& stack);  // PlaceBlockDispenseBehavior
+    Dispensed dispense_block(proto::BlockPos pos, u32 facing, ItemStack& stack);  // PlaceBlockDispenseBehavior
     // ---- mining (server/blocks/mining.cpp)
     bool has_correct_tool(u32 pi, world::BlockState state) const;
     float destroy_progress(u32 pi, world::BlockState state);

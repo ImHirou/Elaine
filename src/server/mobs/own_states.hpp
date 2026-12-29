@@ -117,3 +117,6 @@
 #if __has_include("server/mobs/own/spears.hpp")
 #include "server/mobs/own/spears.hpp"
 #endif
+#if __has_include("server/mobs/own/frostbite.hpp")
+#include "server/mobs/own/frostbite.hpp"
+#endif
