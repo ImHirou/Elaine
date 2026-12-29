@@ -1016,7 +1016,8 @@ TEST(ChunkBytes, EntitiesThatAreToBeMadeAreToldFromAnImports) {
     EXPECT_EQ(std::vector<u8>(mixed.chunk.made_entities.bytes, mixed.chunk.made_entities.bytes + mixed.chunk.made_entities.len),
               want);
     EXPECT_TRUE(kept_is(mixed, {all + 1, 1}));
-    EXPECT_FALSE(mixed.chunk.dirty);  // (nothing of it is made yet: on disk it is what it was)
+    EXPECT_TRUE(
+        mixed.chunk.dirty);  // (not for them, of which nothing is made yet: it had the biomes of cells, and has its blocks')
     // An import's alone are not touched; nor is what is kept by a version nobody knows.
     LoadedChunk imported, unknown;
     version_4(imports, 1, imported);
