@@ -670,8 +670,8 @@ void Game::on_mob_removed(u32 row, const entity::Effect& e) {
         }
         case fx::kKindOozing: {
             // OozingMobEffect: two slimes of size two - "spawnedCount.applyAsInt(random)" is a two that nothing is drawn for -,
-            // but no more than there is room for: "if (maxEntityCramming < 1) return numberRequested; return Mth.clamp(0,
-            // maxEntityCramming - nearbySlimes.count(maxEntityCramming), numberRequested)", of the slimes within two blocks of
+            // but no more than there is room for: "if (max < 1) return numberRequested; n = Math.max(0, max - slimes);
+            // return Math.clamp(numberRequested, 0, n)" (max: maxEntityCramming), of the slimes within two blocks of
             // it, itself not among them.
             constexpr i32 kRequested = 2;
             i32 slimes = 0;
@@ -683,7 +683,7 @@ void Game::on_mob_removed(u32 row, const entity::Effect& e) {
                 });
                 slimes = std::min(static_cast<i32>(about), max_entity_cramming_);  // (it stops counting there)
             }
-            // (Mth.clamp(value, min, max) with a nought for its value: "min(max(value, min), max)" - the room there is, held to
+            // ("Math.clamp(numberRequested, 0, maxCount)", of a maxCount that is no less than nought: the room there is, held to
             // what was asked for.)
             const i32 come =
                 max_entity_cramming_ < 1 ? kRequested : std::min(std::max(0, max_entity_cramming_ - slimes), kRequested);

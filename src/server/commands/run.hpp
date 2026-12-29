@@ -287,7 +287,7 @@ struct Game::Run {
     static Answer here(Game& g, const KeptLine::Part& part, cmd::Source& s, text::Text* why, i32& count);
 
     // ---- `execute store`
-    // ScoreHolderArgument.getNames, or - `wildcard` - getNamesWithDefaultWildcard, of one source: behind `words`, each up to its
+    // ScoreHolderArgument.getNames, of one source (`wildcard`: its TRACKED_PLAYERS_WILDCARD): behind `words`, each up to its
     // `ends`. Null: there are some; else what is said of it. (`one`: getName, the first of them.)
     const text::Text* score_names(const cmd::Value& v, const cmd::Source& who, bool wildcard, bool one, std::string& words,
                                   std::vector<u32>& ends);

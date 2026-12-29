@@ -26,8 +26,8 @@
 // Every number that is computed is computed by vanilla's operations in vanilla's order (those of sampleVolume), so what is
 // decided from it is what vanilla decides, to the bit; what is left out is what vanilla computes and does not look at. That is
 // sound because a function's values depend on the place and on nothing else (Bounds::steady): over a volume by the volume's way
-// of computing, and what differs between volumes - of an interpolated function that one layer alone is asked for, Bounds::layered -
-// is not asked here.
+// of computing, and what differs between volumes - of an interpolated function that one layer alone is asked for, Bounds::layered
+// - is not asked here.
 //
 // The cells are as small as the smallest that a function of the world is interpolated in; one that has larger ones, two of these
 // wide or high, has corners of its own, and what fills a cell here is that part of what fills one of those. What structures add
@@ -100,8 +100,8 @@ class CellPlans {
     std::vector<Size> sizes;
     struct Sampled {
         u16 node;
-        // How far apart the floors are that it is sampled from, where there is a function within it that is interpolated in cells of
-        // another size (Bounds::layered). 1: from anywhere.
+        // How far apart the floors are that it is sampled from, where there is a function within it that is interpolated in cells
+        // of another size (Bounds::layered). 1: from anywhere.
         i32 floors;
         // When so many cells of a piece of a chunk have asked for it by themselves it is sampled over all of the piece at once,
         // as vanilla samples it: about what those took.

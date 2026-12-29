@@ -72,7 +72,7 @@ inline Range speed_range() {
 // range is as far inside it.
 template <class NextDouble>
 double offspring_attribute(double a, double b, Range range, NextDouble&& next_double) {
-    a = std::min(std::max(a, range.min), range.max);  // (Mth.clamp: "Math.min(Math.max(value, min), max)")
+    a = std::min(std::max(a, range.min), range.max);  // (Math.clamp: "Math.min(Math.max(value, min), max)")
     b = std::min(std::max(b, range.min), range.max);
     const double margin = 0.15 * (range.max - range.min);
     const double wide = std::fabs(a - b) + margin * 2.0;

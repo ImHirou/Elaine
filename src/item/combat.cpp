@@ -32,7 +32,7 @@ ALWAYS_INLINE bool said(const ItemStack& stack, u32 type, Patches::Found& f) {
 
 constexpr std::string_view kDamageTypes = "minecraft:damage_type";
 
-// Mth.clamp(float, float, float): "value < min ? min : Math.min(value, max)" - of no number, none.
+// Math.clamp of floats, but a -0.0 at a least of nought stays (nothing here tells the two apart) - of no number, none.
 float clamp(float v, float lo, float hi) { return v < lo ? lo : std::min(v, hi); }
 
 // A requirement of the shape "the entity `who` is of a type in this set" (EntityTypePredicate).

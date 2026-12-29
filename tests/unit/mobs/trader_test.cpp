@@ -50,7 +50,7 @@ const ItemStack kNone;
 
 }  // namespace
 
-// getModifiedCostCount: "Mth.clamp(basePrice + Math.max(0, Mth.floor((float) (basePrice * demand) * priceMultiplier)) +
+// getModifiedCostCount: "Math.clamp(basePrice + Math.max(0, Mth.floor((float) (basePrice * demand) * priceMultiplier)) +
 // specialPriceDiff, 1, itemStack.getMaxStackSize())"
 TEST(Trading, APriceFollowsDemandAndFavour) {
     Offer o = offer(it::kEmerald, 10, it::kDiamond, 1);

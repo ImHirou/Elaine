@@ -506,7 +506,7 @@ void DragonPhases::scanning(Game& g, Dragon& d) {
         if (!(angle < 0.0f) && !(angle > 10.0f)) return;
         const double* const head = d.body.part[dragon_part::kHead];
         const double x = g.ents_.x[near] - head[0], z = g.ents_.z[near] - head[2];
-        // "Mth.clamp(Mth.wrapDegrees(180.0 - Mth.atan2(x, z) * 57.2957763671875 - (double) getYRot()), -100.0, 100.0)"
+        // "Math.clamp(Mth.wrapDegrees(180.0 - Mth.atan2(x, z) * 57.2957763671875 - (double) getYRot()), -100.0, 100.0)"
         double turned = std::fmod(180.0 - phys::mth_atan2(x, z) * kDegrees - static_cast<double>(g.ents_.yaw[row]), 360.0);
         if (turned >= 180.0) turned -= 360.0;
         if (turned < -180.0) turned += 360.0;

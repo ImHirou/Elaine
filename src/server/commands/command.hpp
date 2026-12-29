@@ -80,7 +80,7 @@ struct LootNumber;     // ...
 namespace packs {
 struct Library;   // server/packs/library.hpp
 class Allowance;  // server/packs/allowance.hpp
-}
+}  // namespace packs
 namespace chat {  // server/chat_session.hpp
 struct Signed;
 struct SignedArguments;
@@ -782,7 +782,7 @@ text::Text error_context(std::string_view line, i32 cursor);
 // value outside a command. Each reads from line[cursor], moves the cursor, and returns false
 // with `err` set as vanilla's parser throws.
 bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinates& out, Error& err);
-// LocalCoordinates.apply: where "^1 ^2 ^3" is of who stands at `from` and looks along these angles - to the left, up, ahead -, in
+// LocalCoordinates.XYZ.apply: where "^1 ^2 ^3" is of who stands at `from` and looks along these angles - left, up, ahead -, in
 // floats and off vanilla's table of sines.
 void local_position(const double (&from)[3], float yaw, float pitch, const Coordinates& c, double out[3]);
 bool parse_selector(std::string_view line, u32& cursor, Type type, bool allow_selectors, Selector& out, Error& err);
@@ -809,16 +809,16 @@ bool parse_slot_source(std::string_view line, u32& cursor, const packs::Library*
                        std::shared_ptr<const SlotSource>& out, Error& err);
 bool parse_loot(std::string_view line, u32& cursor, const packs::Library* packs, Type type, Value& out, Error& err);
 bool parse_slot(std::string_view line, u32& cursor, i32& slot, Error& err);
-// ParticleArgument.parse: the type, and all of it as a packet has it. ResourceOrIdArgument.dialog's: the id of one of the
+// ParticleArgument.parse: the type, and all of it as a packet has it. DialogArgument's: the id of one of the
 // registry, or -1 and one as a tag (item::inline_dialog_from_nbt).
 bool parse_particle(std::string_view line, u32& cursor, i32& type, std::vector<u8>& wire, Error& err);
 bool parse_dialog(std::string_view line, u32& cursor, i32& id, std::vector<u8>& written, Error& err);
-// ResourceOrIdArgument.feature's: the name, and its row of the features' table.
+// FeatureArgument's: the name, and its row of the features' table.
 bool parse_feature(std::string_view line, u32& cursor, std::string& name, i32& row, Error& err);
 // TagParser.parseAsArgument / parseCompoundAsArgument, the tag appended to `out`.
 bool parse_nbt(std::string_view line, u32& cursor, bool compound, std::vector<u8>& out, Error& err);
 
-// SharedSuggestionProvider.filterResources: does what is typed (lower case) lead to this
+// SuggestionContext.filterResources: does what is typed (lower case) lead to this
 // identifier? With a ':' in it, it must begin the identifier or a part of it (after '.', '_' or
 // '/'); without one, the namespace or the path.
 bool suggests_resource(std::string_view typed, std::string_view id);

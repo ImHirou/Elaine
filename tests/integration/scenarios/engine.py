@@ -490,7 +490,7 @@ def engine_a_function_runs_its_lines_where_it_is_called(srv: Server):
     assert _engine_calls(a, "function e:order", "#n")[1] == ((1 * 2 + 3) * 2 + 3) * 2 + 3 + 1
     assert _engine_calls(a, "execute as @e[tag=three] run function e:three", "#n") == ([one("three")] * 3, 30)
     for line, why in (("function e:nothing", tr("arguments.function.unknown", "e:nothing")), ("function #e:none", tr("commands.function.scheduled.no_functions", "e:none")),
-                      ("function #e:nothing", tr("commands.function.scheduled.no_functions", "e:nothing"))):
+                      ("function #e:nothing", tr("arguments.function.tag.unknown", "e:nothing")), ("schedule function #e:nothing 5", tr("arguments.function.tag.unknown", "e:nothing"))):
         assert said_one(a, line) == failure(why), line
     assert run_command(a, "execute as @s run function e:nothing")["said"] == []
     mark = len(a.chat)

@@ -143,6 +143,6 @@ std::string computed_name_key(const ItemStack& stack, std::string* arg = nullptr
 std::string book_title(const ItemStack& stack);
 
 // text::ItemComponents: the components of a stack in a hover event, read and written again.
-text::Result hover_components(nbt::Tag components, base::ByteBuf& out);
+text::Result hover_components(nbt::Tag components, base::ByteBuf& out, bool partial);
 
 }  // namespace item

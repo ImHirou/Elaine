@@ -487,7 +487,7 @@ void Game::Enchants::apply(Doing& d, const EntityEffect& e, bool begins) {
             const u16 effect = e.set.members[g.random_int(static_cast<u32>(e.set.members.size()))];
             const i32 ticks = java_round(d.between(e, 0) * 20.0f);
             const i32 amplifier = std::max(0, java_round(d.between(e, 2)));
-            // "new MobEffectInstance(effect, duration, amplifier)": "Mth.clamp(amplifier, 0, 255)"
+            // "new MobEffectInstance(effect, duration, amplifier)": "Math.clamp(amplifier, 0, 255)"
             g.add_effect(row, {ticks, static_cast<u8>(effect), static_cast<u8>(std::min(amplifier, 255))});
             return;
         }

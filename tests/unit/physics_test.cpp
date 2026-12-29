@@ -172,7 +172,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
         // keeps them (server/entities/damage.cpp), and deals a tick's hurts out to them (Game::tick_health).
         float life = 0, most = 0;
         i32 air = 300;
-        i32 frozen = 0;  // Entity.ticksFrozen
+        i32 frozen = 0;  // Entity.getTicksFrozen
         entity::Vitals vitals = {};
         std::vector<entity::Active> effects = {};  // LivingEntity.activeEffects
         float rot[2] = {0, 0};                     // what flies: how it is turned, and what an arrow keeps

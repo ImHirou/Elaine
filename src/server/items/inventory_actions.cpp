@@ -329,7 +329,9 @@ void Game::sync_menus() {
         if (UNLIKELY(dirty_[pi] & (kMenuDirty | kMenuTold))) sync_menu(pi);
         // (One whose death is over is out of the level, and that ticks nobody who is not in it: all this waits for its respawn.)
         if (UNLIKELY(ents_.flags[pi] & entity::flag::kGone)) continue;
-        // ServerPlayer.tick, behind its menu and its camera: "CriteriaTriggers.TICK.trigger(this)".
+        // ServerPlayer.tick: behind its menu whom it looks through (what that sends comes before what the tracker tells of the
+        // tick), and behind that "CriteriaTriggers.TICK.trigger(this)".
+        if (UNLIKELY(players_[pi].camera != Player::kNoCamera)) tick_camera(pi);
         if (UNLIKELY(Criteria::heard(*this, pi, trigger::kTick))) Criteria::tick(*this, pi);
         Tracks::tick(*this, pi);  // ...then how far it has got in what it is in the middle of
     }

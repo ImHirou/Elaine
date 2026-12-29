@@ -458,7 +458,7 @@ TEST(Furnace, EdgesOfTheTick) {
     EXPECT_EQ(is(sponge.items[Furnace::kFuel]), is(it::kWaterBucket, 1));
 }
 
-// A tag may give a furnace any ints and any speed: Java's sums wrap, its casts stop at an int's ends, and "Mth.clamp" (the
+// A tag may give a furnace any ints and any speed: Java's sums wrap, its casts stop at an int's ends, and "Math.clamp" (the
 // smaller of the upper end and what is not below the lower) gives the upper end where that is the lesser of the two.
 TEST(Furnace, NumbersOnlyATagGives) {
     constexpr i32 kMost = std::numeric_limits<i32>::max(), kLeast = std::numeric_limits<i32>::min();
@@ -1440,7 +1440,8 @@ TEST(Stations, CartographyTableMarksWhatItsResultIsToBecome) {
 //
 // DyeRecipe, ImbueRecipe, BannerDuplicateRecipe, BookCloningRecipe, the three of fireworks, MapExtendingRecipe,
 // RepairItemRecipe, ShieldDecorationRecipe, DecoratedPotRecipe (26.4), worked out by hand. The colours are
-// CommonColors.TEXTURE_TINT_COLORS and FireworkExplosion.DEFAULT_COLOR_TINTS; values are written out as their STREAM_CODECs write them.
+// CommonColors.TEXTURE_TINT_COLORS and FireworkExplosion.DEFAULT_COLOR_TINTS; values are written out as their STREAM_CODECs write
+// them.
 
 namespace {
 
@@ -1642,7 +1643,7 @@ TEST(SpecialRecipes, Repairs) {
 TEST(SpecialRecipes, Fireworks) {
     item::load_defaults();
     const ItemStack powder(it::kGunpowder, 1), paper(it::kPaper, 1), red(it::kRedDye, 1), blue(it::kBlueDye, 1);
-    // A star: gunpowder and a red dye - a small ball of red (fireworkColor 0xB3312C).
+    // A star: gunpowder and a red dye - a small ball of red (defaultFireworkTint 0xB3312C).
     const ItemStack red_star = made({{0, powder}, {1, red}});
     EXPECT_EQ(is(red_star), is(it::kFireworkStar, 1));
     EXPECT_EQ(value_of(red_star, comp::kFireworkExplosion), (Bytes{0, 1, 0x00, 0xB3, 0x31, 0x2C, 0, 0, 0}));

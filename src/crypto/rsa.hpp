@@ -20,7 +20,7 @@ enum class Digest : u8 {
 
 class RsaPublicKey {
   public:
-    // X.509 SubjectPublicKeyInfo, as Crypt.byteToPublicKey reads it. Null: it is none, or no key of RSA, or one of less than the
+    // X.509 SubjectPublicKeyInfo, as SigningCryptoUtils.byteToPublicKey reads it. Null: none, no RSA, or under the
     // 512 bits that Java takes.
     static std::shared_ptr<const RsaPublicKey> parse(std::span<const u8> der);
     ~RsaPublicKey();

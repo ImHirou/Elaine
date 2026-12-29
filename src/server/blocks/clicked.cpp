@@ -90,7 +90,7 @@ i32 Game::compost_layers(const ItemStack& stack, BlockState state, BlockPos pos)
 BlockState Game::compost(BlockState state, BlockPos pos, i32 layers, u32 by) {
     if (layers <= 0) return state;
     const BlockInfo& info = world::block_info_of(state);
-    // "Mth.clamp(fillLevel + layersToAdd, 0, 7)" (as Java adds: the most there is empties one that is not empty)
+    // "Math.clamp(fillLevel + layersToAdd, 0, 7)" (as Java adds: the most there is empties one that is not empty)
     const i32 level = std::clamp(java_add(static_cast<i32>(state - info.first_state), layers), 0, 7);
     const BlockState filled = static_cast<BlockState>(info.first_state + level);
     set_block(pos, filled);

@@ -24,7 +24,7 @@ struct ScoreHolder {
     std::vector<u8> called = {};
 };
 
-// ScoreHolderArgument.getNames - or, with `wildcard`, getNamesWithDefaultWildcard: "*" is then everybody the scoreboard keeps a
+// ScoreHolderArgument.getNames, with `wildcard` of TRACKED_PLAYERS_WILDCARD: "*" is then everybody the scoreboard keeps a
 // score of, and nobody at all without it. False: it named nobody, and Invocation::fail has said so.
 bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
 

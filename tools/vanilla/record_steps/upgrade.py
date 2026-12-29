@@ -370,6 +370,37 @@ def words(v) -> str:
     return str(v.get("text", "")) + "".join(words(x) for x in v.get("extra", [])) + "".join(words(x) for x in v.get("with", [])) if isinstance(v, dict) else str(v)
 
 
+def in_order(text: str) -> str:
+    """A tag as `/data get` writes it, each compound's entries by their names. Vanilla's own order is a draw where two share a place in a map: what
+    lies in it was laid there out of one that goes by where its keys are in memory (DataComponentPatch, DropChances), or by the salt of the run (Map.copyOf)."""
+    at = text.find("{")
+    if at < 0:
+        return text
+    head, i = text[:at], at
+
+    def value() -> str:
+        nonlocal i
+        while text[i] == " ":
+            i += 1
+        if text[i] not in "{[":
+            m = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|[^,;{}\[\] ]+').match(text, i)
+            i = m.end()
+            return m[0]
+        opens, i, parts = text[i], i + 1, []
+        closes = "}" if opens == "{" else "]"
+        while text[i] != closes:
+            key = ""
+            if opens == "{":
+                m = re.compile(r'("(?:[^"\\]|\\.)*"|[^":,{}\[\] ]+): ').match(text, i)
+                key, i = m[0], m.end()
+            parts.append(key + value())
+            while text[i] in ",; ":
+                i += 1
+        i += 1
+        return opens + ", ".join(sorted(parts) if opens == "{" else parts) + closes
+    return head + value() + text[i:]
+
+
 def told(p, mark: int):
     """The state of the block that A was last told of since, or none. (The updates are in the probe's log, not in the client's model.)"""
     state_ = None
@@ -389,11 +420,11 @@ def there(p, name: str, block: bool, entity: bool) -> dict:
     facts: dict = {"said": p.said(p.a, f"place template upgrade:{name} {p.w(4, 0, 4)} none none 1 0 strict")}
     if block:
         # (Placing it, vanilla draws a seed for the loot of what has a table: StructureTemplate.placeInWorld.)
-        facts["block entity"] = re.sub(r"LootTableSeed: -?\d+L", "LootTableSeed", words(p.said(p.a, f"data get block {p.w(4, 0, 4)}")))
+        facts["block entity"] = in_order(re.sub(r"LootTableSeed: -?\d+L", "LootTableSeed: drawn", words(p.said(p.a, f"data get block {p.w(4, 0, 4)}"))))
     if entity:
         # (By its tag, for what the one before it dropped may lie there. Its own UUID is drawn as it is placed.)
         said = words(p.said(p.a, "data get entity @e[tag=upgrade,limit=1]"))
-        facts["entity"] = re.sub(r"\bUUID: \[I;[^]]*\]", "UUID", said)
+        facts["entity"] = in_order(re.sub(r"\bUUID: \[I;[^]]*\]", "UUID: drawn", said))
     # (What a client is told of a block goes out with a tick. A block entity and an entity were asked before one went by.)
     p.run(1)
     facts["block"] = told(p, mark)

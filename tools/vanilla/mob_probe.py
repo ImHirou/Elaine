@@ -3867,10 +3867,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         facts["running"] = running(eid)
         facts["arms"] = (flag(eid, MOB_DATA, "kMobFlags") or 0) & 4
         out.append(("a skeleton without a bow that was hurt", facts))
-        # ---- the sun: alight, it runs for the shade there is
+        # ---- the sun: alight, it runs for the shade there is. (Alight from the first: when the sun sets it on fire is drawn, and one that
+        # has strolled into the shade before that has nothing to flee from.)
         begin("creative", time=6000)
         lock.console(f"fill {at((0, 3, 0))} {at((4, 3, 15))} minecraft:stone")
-        eid, tag = summon_even("skeleton", gx - 2.5, float(gy), gz + 0.5)
+        eid, tag = summon_even("skeleton", gx - 2.5, float(gy), gz + 0.5, ",Fire:160s")
         lock.run(400)
         a.absorb()
         state = asked(tag)
@@ -9812,6 +9813,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         print(f"a herd: {idle}")
     # (-k paths, -k walk: the part; any other word: the scenarios whose names hold that word.)
     words = {word for word in only if word not in PARTS}
+    # (The ground about the plot whole again, and under A: what the creepers of `fight` have taken out of it is drawn, and a search looks at it.)
+    lock.console(f"fill {at((-14, -BELOW, -14))} {at((SIZE + 13, -2, SIZE + 13))} minecraft:dirt")
+    lock.console(f"fill {at((-14, -1, -14))} {at((SIZE + 13, -1, SIZE + 13))} minecraft:grass_block")
+    lock.sync()
     if not only & PARTS or "walk" in only:
         lock.console("difficulty peaceful")
         for sc in walks():

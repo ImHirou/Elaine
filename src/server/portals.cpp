@@ -1326,7 +1326,7 @@ void Game::collision_free_position(double pos[3], float width, float height) con
                     ++end_y;
                     for (u32 cx = x; cx <= end_x; ++cx) clear_strip(z0, z, cx, end_y);
                 }
-                // closestPointTo: "Mth.clamp(point, x1, x2)"; "if (currentClosest == null || distanceToSqr(x, y, z) <
+                // closestPointTo: "Math.clamp(point, x1, x2)"; "if (currentClosest == null || distanceToSqr(x, y, z) <
                 // distanceToSqr(currentClosest))"
                 const double p[3] = {std::clamp(centre[0], cuts[0][x], cuts[0][end_x + 1]),
                                      std::clamp(centre[1], cuts[1][y], cuts[1][end_y + 1]),

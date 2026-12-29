@@ -305,7 +305,7 @@ void each_tag(std::string_view registry, const std::function<void(std::string_vi
 
 namespace {
 
-// MinMaxBounds.Bounds.fromReader: "1", "1..2", "..2", "1.."
+// MinMaxBounds.Bounds.fromNumberReader: "1", "1..2", "..2", "1.."
 bool read_range(Reader& r, bool integers, bool may_swap, Range& out, Error& err) {
     if (!r.can_read()) {
         err = here(r, tr("argument.range.empty"));
@@ -315,7 +315,7 @@ bool read_range(Reader& r, bool integers, bool may_swap, Range& out, Error& err)
     const std::string_view invalid = integers ? "parsing.int.invalid" : "parsing.double.invalid";
     const auto number = [&](double& value, bool& present) {  // readNumber
         const u32 from = r.at;
-        // isAllowedInputChar: a digit, a minus, or a point that does not begin "..".
+        // isAllowedNumberChar: a digit, a minus, or a point that does not begin "..".
         while (r.can_read()) {
             const char c = r.peek();
             const bool ok = (c >= '0' && c <= '9') || c == '-' || (c == '.' && !(r.can_read(2) && r.peek(1) == '.'));
@@ -924,7 +924,7 @@ void suggest_selector(std::string_view line, u32 from, bool allow_selectors, con
             }
             break;
         }
-        case P::kTypeValue: {  // SharedSuggestionProvider.suggestResource(names, builder, prefix)
+        case P::kTypeValue: {  // SuggestionContext.suggestResource(names, builder, prefix)
             const auto each = [&](std::string_view prefix, auto&& all) {
                 // filterResources: behind what is typed of the prefix ("Strings.commonPrefix"); of one that is not begun, nothing
                 usize common = 0;

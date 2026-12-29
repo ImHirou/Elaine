@@ -89,7 +89,7 @@ ai::PosAsk Goals::pos_ask(T& t) { return {t.env.blocks, t.self, t.way().nav, t.r
 // "mob.getNavigation().setCanFloat(true)" - and what Mob.jumpInLiquid asks (phys::Steer)
 void Goals::float_made(ai::Mind& mind, const Row&) { ai::nav_set_can_float(mind); }
 
-// "mob.isInFluidDeeperThan(mob.getFluidJumpThreshold(), FluidTags.ENTITY_FLOATABLE) || mob.isInLava()" - by where its eyes
+// "mob.isFluidDeepEnoughToSwim(FluidTags.ENTITY_FLOATABLE) || mob.isInLava()" - by where its eyes
 // are now: a chick, a polar bear's cub floats in water its mother stands in.
 bool Goals::float_can_use(T& t, const Row&, void*) {
     const phys::Body& body = t.g.movers_[t.slot].body;

@@ -14,7 +14,7 @@ constexpr double kDegrees = 57.2957763671875;  // (double) (180.0f / (float) Mat
 
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
-// LookControl.getYRotD and getXRotD: which way what it looks at lies - false for what is this near in both.
+// StandardLookControl.getYRotD and getXRotD: which way what it looks at lies - false for what is this near in both.
 ALWAYS_INLINE bool yaw_to_look(const Mind& m, const Self& self, float& wanted) {
     const double xd = m.look[0] - self.x, zd = m.look[2] - self.z;
     if (!(std::fabs(zd) > 9.999999747378752E-6 || std::fabs(xd) > 9.999999747378752E-6)) return false;

@@ -70,7 +70,7 @@ TEST(Experience, PointsTakenAwayTakeLevelsWithThem) {
 TEST(Experience, TheTotalStopsAtAnIntsEnd) {
     Experience e{0, 0.0f, std::numeric_limits<i32>::max() - 2, 0};
     LevelUp heard;
-    server::xp_give_points(e, 5, 500, heard);  // the int's sum wraps, and what is below nought is nought: Mth.clamp
+    server::xp_give_points(e, 5, 500, heard);  // the int's sum wraps, and what is below nought is nought: Math.clamp
     EXPECT_EQ(e.total, 0);
     Experience f{0, 0.0f, 10, 0};
     server::xp_give_points(f, -50, 500, heard);

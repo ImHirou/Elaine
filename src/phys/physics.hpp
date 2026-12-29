@@ -919,7 +919,7 @@ void living_drift(World& w, const Kind& k, Motion& m, Body& b);
 float lerp_rotation(float old, float now);
 // Entity.setXRot: "Math.clamp(xRot % 360.0f, -90.0f, 90.0f)".
 float clamp_pitch(float pitch);
-// LivingEntity.computeModifiedFriction: "Mth.clamp(1 - ((1 - friction) * modifier), 0, 1)", in floats -
+// LivingEntity.computeModifiedFriction: "Math.clamp(1 - ((1 - friction) * modifier), 0, 1)", in floats -
 // with a modifier of one, the friction it was given.
 ALWAYS_INLINE float modified_friction(float friction, float modifier) {
     const float f = 1.0f - (1.0f - friction) * modifier;

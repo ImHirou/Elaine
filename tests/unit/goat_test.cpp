@@ -98,7 +98,7 @@ void drawn_as_listed(BlockPos mob, i32 height, i32 width, u32 seed) {
 
 bool nothing_there(const world::Aabb&) { return true; }
 
-// EntityDimensions of a goat in the middle of a jump: 0.9 x 1.3, by seven tenths (Goat.LONG_JUMPING_DIMENSIONS).
+// EntityDimensions of a goat in the middle of a jump: 0.9 x 1.3, by seven tenths (Goat.LONG_JUMPING_DIMENSION_SCALE_FACTOR).
 constexpr float kWidth = 0.63f, kHeight = 0.91f;
 constexpr double kGravity = 0.08;
 constexpr double kHere[3] = {0, 0, 0};

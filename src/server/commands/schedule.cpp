@@ -19,7 +19,8 @@ Text tr(std::string_view key) { return Text::translatable(key); }
 i32 Game::Packs::schedule(Invocation& in) {
     Game& g = in.game;
     const cmd::Value& named = *in.value("function");
-    // FunctionArgument.getFunctionOrTag. (A tag that there is not is one of nothing: "tags.getOrDefault(tag, List.of())".)
+    // FunctionArgument.getFunctionOrTag.
+    if (named.flag && !g.library_->function_tag(named.text)) return in.fail(tr("arguments.function.tag.unknown").arg(named.text));
     const packs::Function* const function = named.flag ? nullptr : g.library_->function(named.text);
     if (!named.flag && !function) return in.fail(tr("arguments.function.unknown").arg(named.text));
     const i32 time = in.integer("time");
@@ -48,7 +49,7 @@ i32 Game::Packs::schedule_clear(Invocation& in) {
 }
 
 void Game::Packs::suggest_functions(Game& g, std::string_view typed, std::vector<std::string>& out) {
-    // SharedSuggestionProvider.suggestResource(tags, p, "#"): all of them for nothing typed, else what is typed behind its own
+    // SuggestionContext.suggestResource(tags, builder, "#"): all of them for nothing typed, else what is typed behind its own
     // '#'
     if (typed.empty() || typed[0] == '#')
         for (const packs::FunctionTag& tag : g.library_->functions->tags)

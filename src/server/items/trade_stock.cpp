@@ -161,7 +161,7 @@ bool stores_one_of(const ItemStack& s, const std::vector<u16>& enchantments) {
     return false;
 }
 
-// TradeCost.toItemCost: "Mth.clamp(count.getInt(lootContext) + additionalCost, 0, item.getDefaultMaxStackSize())". False:
+// TradeCost.toItemCost: "Math.clamp(count.getInt(lootContext) + additionalCost, 0, item.getDefaultMaxStackSize())". False:
 // "count() < 1", and there is no offer.
 bool price_of(const StockedTrade::Price& p, i32 more, LootContext& ctx, Cost& out) {
     const i32 count = std::clamp(java_add(int_of(p.count, ctx), more), 0, static_cast<i32>(world::item_info(p.item).max_stack));

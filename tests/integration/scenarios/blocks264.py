@@ -550,3 +550,141 @@ def dispenser_does_what_a_pack_says():
         assert [s[0] for s in sounded(a, "kEntityCowHurt", gun.sounds)] == [BLOCKS_SOURCE] and not sounded(a, "kBlockStonePlace", gun.sounds), a.sounds[gun.sounds:]
         gun.fire("white_wool", "air", placed)
         assert not a.sounds[gun.sounds:], a.sounds[gun.sounds:]
+
+
+# ----------------------------------------------------------------------------- who an ENTITY_DIE is of: what died, and not who broke it
+
+def _broken_by(a: Client, what: str, who: str = "@s", kind: str = "player_attack") -> None:
+    """One hit on whatever has the tag "it", put down to somebody, as a blow of theirs is."""
+    said = run_command(a, f"damage @e[tag=it,limit=1] 10 minecraft:{kind} by {who}")["said"]
+    assert said and said[0].get("translate") == "commands.damage.success", (what, said)
+
+
+@test()
+def catalyst_takes_nothing_of_who_breaks_a_frame_or_a_stand(srv: Server):
+    """BlockAttachedEntity.kill, ArmorStand.kill(level, source): "gameEvent(ENTITY_DIE)", of itself. A catalyst that hears a frame, a painting or a knot go does
+    nothing, for none of them lives; for an armor stand it blooms, and nothing spreads, for that is worth nothing. Who broke them has all their
+    experience still: they leave it when they die."""
+    a, b, _, _ = hurt_start(srv)
+    B = mc.BLOCK
+    catalyst = (8, -60, 14)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    setblock(a, catalyst, "sculk_catalyst")
+    setblock(a, (10, -60, 17), "stone")
+    setblock(a, (12, -60, 14), "oak_fence")
+    run_command(a, "gamemode survival Bob")
+    run_command(a, "experience set Bob 3 levels")
+    b.send("move_player_pos", struct.pack(">dddB", 10.5, -60.0, 15.5, 1))
+    collect(a, ticks=4)
+    lit = B["kSculkCatalyst"] - 1
+    for line, blooms in (('item_frame 10.5 -59.5 16.97 {Facing:2b,Tags:[it]}', False), ('painting 10.5 -59.5 16.97 {facing:0b,variant:"minecraft:kebab",Tags:[it]}', False),
+                         ("leash_knot 12 -60 14 {Tags:[it]}", False), ("armor_stand 10.5 -60 15.5 {Tags:[it]}", True)):
+        what = line.split()[0]
+        run_command(a, f"summon {line}")
+        step_game(a, 1)
+        # (An arrow breaks a stand at once: ALWAYS_KILLS_ARMOR_STANDS.)
+        _broken_by(a, what, "Bob", "arrow" if blooms else "player_attack")
+        got = step_game(a, 2)
+        assert (got.get(catalyst) == lit or a.block_at(catalyst) == lit) == blooms, (what, got)
+        assert cursors_of(a, catalyst) == "[]" and B["kSculk"] not in got.values(), (what, got, cursors_of(a, catalyst))
+        step_game(a, 12)
+        run_command(a, "kill @e[tag=it]")
+        run_command(a, "kill @e[type=item]")
+    # ---- Bob dies there: his twenty-one points go into the ground
+    run_command(a, "kill Bob", ticks=4)
+    got = step_game(a, 3)
+    assert [pos for pos, s in got.items() if s == B["kSculk"]], got
+
+
+@test()
+def shrieker_knows_who_broke_a_frame_or_a_stand(srv: Server):
+    """SculkShriekerBlockEntity.tryGetPlayer, getLastDamagingEntity: a sensor clicks for what died, and the shrieker that hears it shrieks at the player who broke
+    it, though it is gone by then. Broken by nobody, or by who is no player, it stays silent."""
+    a, b, _, _ = hurt_start(srv)
+    B = mc.BLOCK
+    for line in ("tick freeze", "difficulty easy", "gamerule spawn_mobs false"):
+        assert run_command(a, line)["said"], line
+    sensor, shrieker = (8, -60, 20), (8, -60, 23)
+    setblock(a, (10, -60, 21), "stone")
+    run_command(a, f"summon zombie 40.5 -60 40.5 {{NoAI:1b,Silent:1b,PersistenceRequired:1b,Tags:[mob]}}")
+    for line, kind in (('item_frame 10.5 -59.5 20.97 {Facing:2b,Tags:[it]}', "player_attack"), ("armor_stand 10.5 -60 19.5 {Tags:[it]}", "arrow")):
+        for who, shrieks in (("Alice", True), ("@e[tag=mob,limit=1]", False), (None, False)):
+            for at in (sensor, shrieker):
+                setblock(a, at, "air")
+            run_command(a, f"summon {line}")
+            step_game(a, 45)
+            setblock(a, shrieker, "sculk_shrieker")
+            setblock(a, sensor, "sculk_sensor")
+            step_game(a, 3)
+            mark = len(a.level_events)
+            if who:
+                _broken_by(a, line, who, kind)
+            else:
+                run_command(a, "kill @e[tag=it]")
+            got = step_game(a, 12)
+            assert sensor in got, (line, who, "the sensor heard nothing", got)
+            assert ((3007, shrieker) in [e[:2] for e in a.level_events[mark:]]) == shrieks, (line, who, a.level_events[mark:], got)
+            run_command(a, "kill @e[type=item]")
+
+
+@test(gamemode="survival")
+def warden_is_angry_at_who_took_a_frame_down(srv: Server):
+    """Warden.VibrationUser: a frame that goes is heard, for it is nobody that lives, and the warden is angrier at who broke it (getLastDamagingEntity) and goes to
+    where it hung. An armor stand lives and is nobody a warden would hunt (canTargetEntity): it does not hear that one go, whoever broke it."""
+    a = brain_start(srv)
+    x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 10
+    setblock(a, (12, -60, 19), "stone")
+    e = _warden(a, x, y, z, memories=W_NOT_YET + ',"minecraft:sniff_cooldown":{value:{},ttl:100000L}')
+    hers = _warden_int(W_ALICE)
+    step_game(a, 2)
+
+    def broken(line: str, kind: str) -> tuple:
+        """What it hears of that going, forty-five ticks after it was put there (VIBRATION_COOLDOWN is over): its clicks, and how angry it was and is."""
+        run_command(a, f"summon {line}")
+        step_game(a, 45)
+        a.vibrations.clear()
+        mark, was = len(a.sounds), _warden_anger(a)
+        _broken_by(a, line, "@s", kind)
+        step_game(a, 8)
+        assert bool(a.vibrations) == ("TendrilClicks" in _warden_heard(a, mark)), (line, a.vibrations, a.sounds[mark:])
+        return bool(a.vibrations), was, _warden_anger(a)
+    # (The frame first: one that hears nothing for long enough digs itself in.)
+    assert broken("item_frame 12.5 -59.5 18.97 {Facing:2b,Tags:[it]}", "player_attack") == (True, {}, {hers: 35})
+    assert _place(a, e, "disturbance_location") == (12, -60, 18), _brain(a, e)
+    heard, was, now = broken("armor_stand 12.5 -60 17.5 {Tags:[it]}", "arrow")
+    assert not heard and now[hers] <= was[hers] <= 35 and _warden_pose(e) == "Standing", (heard, was, now, _warden_pose(e))
+
+
+@test()
+def sign_that_may_run_commands_has_no_filtered_lines():
+    """SignBlockEntity.resolveLines, SignText.Mutable: one with `allow_op_features` goes through "asMutable()" as it is loaded, whose filtered lines are made of
+    `messages` too - and two lists that are one are not kept. Any other keeps them. What an item's component lays over a sign afterwards is there until the
+    sign is loaded again."""
+    lines = 'messages:["a","b","",""],filtered_messages:["*","b","",""]'
+    with _PacksWorld() as w:
+        a, _ = _login_in(w)
+        plain_, may, later = (8, -60, 11), (10, -60, 11), (12, -60, 11)
+        setblock(a, plain_, f"oak_sign{{front_text:{{{lines}}},back_text:{{{lines}}}}}")
+        setblock(a, may, f"oak_sign{{allow_op_features:1b,front_text:{{{lines}}},back_text:{{{lines}}}}}")
+        setblock(a, later, f"oak_sign{{front_text:{{{lines}}}}}")
+        said = {pos: block_data(w.srv, pos) for pos in (plain_, may, later)}
+        assert said[plain_].count("filtered_messages") == 2 and said[later].count("filtered_messages") == 1, said
+        assert "filtered_messages" not in said[may] and said[may].count('messages: ["a", "b", "", ""]') == 2, said[may]
+        # ---- it is given the right by a tag: all of it is loaded anew
+        run_command(a, "data merge block 12 -60 11 {allow_op_features:1b}")
+        said = block_data(w.srv, later)
+        assert "allow_op_features: 1b" in said and "filtered_messages" not in said and '"a"' in said, said
+        # ---- and one an item has laid its lines over: they are there, and are gone with the next start
+        placed = (8, -60, 12)
+        run_command(a, "item replace entity @s weapon.mainhand with oak_sign[block_entity_data={id:\"minecraft:sign\",allow_op_features:1b},"
+                       f"sign_text_front={{{lines}}}]")
+        click(a, (8, -61, 12), 1, 700)
+        collect(a)
+        said = block_data(w.srv, placed)
+        assert "allow_op_features: 1b" in said and said.count("filtered_messages") == 1, said
+        w.stop()
+        a, _ = _login_in(w)
+        said = {pos: block_data(w.srv, pos) for pos in (plain_, may, later, placed)}
+        assert said[plain_].count("filtered_messages") == 2, said
+        assert not [pos for pos in (may, later, placed) if "filtered_messages" in said[pos]] and '"a"' in said[placed], said
+        w.stop()

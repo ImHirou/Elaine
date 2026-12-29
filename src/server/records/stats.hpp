@@ -71,7 +71,7 @@ class Stats {
     i32 add(stat::gen::Custom which, i32 n) { return add(stat::custom(which), n); }
 
     u32 size() const;  // how many it has
-    // ServerStatsCounter.getDirty: what was set since this was asked last, or since it was read from its file, with what it is
+    // ServerStatsCounter.sendStats' dirty set: what was set since it was asked last, or read from its file, with what it is
     // now. Costs a look at a few words where nothing was.
     void take_changed(std::vector<proto::cb::AwardStats::Count>& out);
 

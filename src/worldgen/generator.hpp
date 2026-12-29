@@ -68,7 +68,7 @@ class NoiseGenerator final : public world::ChunkGenerator {
     void locate(Search& search);
     // BiomeSource.findClosestBiome3d, likewise: until `search.done`.
     void locate_biome(BiomeSearch& search);
-    // BiomeSource's, of one cell of four blocks, wherever it is (LevelReader.getUncachedNoiseBiome): some microseconds, on the
+    // BiomeSource's, of one cell of four blocks, wherever it is (createUncachedResolver): some microseconds, on the
     // thread of whoever asks.
     u16 biome(i32 qx, i32 qy, i32 qz) const;
     // ...and of those that stand in rings, once for whoever asks again and again (worldgen/locate.hpp): the next of their

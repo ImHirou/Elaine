@@ -102,7 +102,8 @@ but "which tags does the codec take, and which one does it write back" - one val
 vanilla passes none of them on. DFU is not in the server jar that `mcgen.py` indexes; read it with `javap`
 from `.cache/mc/<version>/datagen/libraries/com/mojang/datafixerupper/` (there after `mcgen.py reports`).
 What was read there for 26.3 (DFU 10.0.21), and then seen to hold on a running vanilla server
-(`tools/vanilla/component_probe.py`):
+(`tools/vanilla/component_probe.py`); 26.4's DFU (11.0.22) says another text in one place read here: `Codec.stringResolver`'s
+"Unknown element name: x" has a blank behind the colon:
 
 | In the jar | What it does with a tag |
 |---|---|
@@ -153,9 +154,9 @@ older than that is worth a look at the text of today.
   `Level.setBlock` / `LevelChunk.setBlockState`, `net.minecraft.world.level.redstone.CollectingNeighborUpdater`
   (and `NeighborUpdater.UPDATE_ORDER`, which is not `BlockBehaviour.UPDATE_SHAPE_ORDER`),
   `net.minecraft.world.ticks.LevelTicks` / `LevelChunkTicks` / `ScheduledTick` (three comparators: read all three),
-  `ServerLevel.tickChunk` (random ticks) and `ServerChunkCache.tickChunks` (which chunks: 26.3 walks
+  `ServerLevel.tickChunk` (random ticks) and `ServerChunkCache.tickChunks` (which chunks: 26.x walks
   `DistanceManager.forEachEntityTickingChunk`, though the method is called `forEachBlockTickingChunk`).
-  Read this version's code, not what is remembered of another's: in 26.3 `LevelChunkTicks.pack` sorts what it
+  Read this version's code, not what is remembered of another's: in 26.x `LevelChunkTicks.pack` sorts what it
   saves (`SUB_TICK_ORDERING`), the game rules are a registry (`gamerule minecraft:random_tick_speed`), and a
   falling block that lands sends `add_transient_block` beside its `block_update`.
 - **The state a block is placed as**: `getStateForPlacement` of its class, over a `BlockPlaceContext` - read that
@@ -168,7 +169,7 @@ older than that is worth a look at the text of today.
 - **Which chunk's changes a tick sends first is no rule**: `ServerChunkCache.chunkHoldersToBroadcast` is a
   `ReferenceOpenHashSet`, walked in identity-hash order. Within a chunk it is sections bottom up, one packet a
   section. A probe that compares the order of block changes must not compare it across chunks.
-- **How a chunk gets its features** (26.3; none of it is 1.21's): statuses run `biomes, terrain, features,
+- **How a chunk gets its features** (26.x; none of it is 1.21's): statuses run `noise_biomes, biomes, terrain, features,
   initialize_light, light, spawn, full` - there is no `carvers`. `ChunkStatusTasks.generateFeatures` builds a
   `WorldGenRegion` (centre and eight around at `terrain`, write radius 1: `ensureCanWrite` refuses the rest without a
   word; a read further off logs) and calls `ChunkGenerator.applyBiomeDecoration`: per step the indices of
@@ -200,7 +201,7 @@ older than that is worth a look at the text of today.
   reads of another entity's attributes is in the client jar (`LivingEntityRenderer`, `Camera`, `BrushItem`,
   `Wolf`, `IronGolem`). What a codec makes of a wrong `attributes` tag (DataFixerUpper keeps what of a list it could
   read; a base of the wrong type is 0) is not in the bytecode: `tools/vanilla/command_probe.py -k attribute` asks.
-- **Fire** (26.3) does not tick at random: `FireBlock.onPlace` asks for a tick 30 to 39 ticks on and every tick asks for
+- **Fire** (26.x) does not tick at random: `FireBlock.onPlace` asks for a tick 30 to 39 ticks on and every tick asks for
   the next. The game rule is `fire_spread_radius_around_player` (128; -1 everywhere, 0 nowhere - a fire then neither
   ages nor goes out), asked by `ServerLevel.canSpreadFireAround`, which lava's random tick asks too - and that one runs
   twice for a cell that is picked (`ServerLevel.tickChunk`: the block's `randomTick`, which is its fluid's, then the
@@ -268,7 +269,8 @@ How to read it:
 - Shapes of blocks with an offset function (bamboo, pointed dripstone) are stored at offset zero; `offset_shapes`
   says which ones move, `blocks[].offset` has samples of the function.
 - Data-driven things are not here because they are plain JSON in the server jar (`unzip -l … | grep data/minecraft/`):
-  recipes, loot tables, enchantments, biomes, damage types, block transformers (strip / till / flatten), trades.
+  recipes, loot tables, enchantments, biomes, damage types, block transformers (strip / till / flatten), trades, and
+  since 26.4 what dispensers do (`dispense_behavior/`) and how blocks sound (`block_sound_set/`).
   In 26.x fuel, composting and brewing are data too (item components and recipes) - there is no table in code.
   What `tools/mcgen/gen_game.py` learned reading them for 26.3:
   - **Recipes** are a registry, looked up in path order (the first match wins). Kinds: `crafting_shaped`,
@@ -298,9 +300,9 @@ was read for 26.3 when the import was written (`src/server/save/import.*`, `tool
 |---|---|
 | `LevelStorageSource`, a world made by 26.x | `level.dat` (gzip, a named compound: `Data.DataVersion`, `Data.spawn {pos [I; x, y, z], dimension, yaw, pitch}`), `data/minecraft/*.dat` (`world_gen_settings.dat`: `data.dimensions["minecraft:overworld"].generator {type, settings}`; game rules, weather...), `players/data/<uuid>.dat`, and per dimension `dimensions/<namespace>/<path>/{region,entities,poi}/r.X.Z.mca`. Before 26.1 the overworld's `region/` was at the top |
 | `RegionFile` | 4 KiB of locations (big-endian `sector << 8 \| sectors`, entry = x + z * 32), 4 KiB of timestamps, chunks in 4 KiB sectors: i32 length, u8 compression (`RegionFileVersion`: 1 gzip, 2 zlib, 3 none, 4 lz4, 127 custom; `\| 128` = the bytes are in `c.X.Z.mcc`), a *named* compound |
-| `SerializableChunkData.parse` / `write` | `DataVersion`, `Status` (only `minecraft:full` is a finished chunk), `xPos`, `yPos`, `zPos`, `LastUpdate`, `InhabitedTime`, `isLightOn`, `sections [{Y, block_states, biomes, SkyLight, BlockLight}]` (also for the light sections below and above the world, which have light only), `block_entities`, `block_ticks`, `fluid_ticks`, `PostProcessing`, `structures`, `Heightmaps` |
+| `SerializableChunkData.parse` / `write` | `DataVersion`, `status` (26.3: `Status`; only `minecraft:full` is a finished chunk), `xPos`, `yPos`, `zPos`, `LastUpdate`, `InhabitedTime`, `isLightOn`, `sections [{Y, block_states, biomes, SkyLight, BlockLight}]` (26.4: `biomes` is of 4096, a block each; a chunk that is not finished has `noise_biomes`, 64 cells, beside them; also for the light sections below and above the world, which have light only), `block_entities`, `block_ticks`, `fluid_ticks`, `PostProcessing`, `structures`, `Heightmaps` |
 | `BlockState.CODEC` (26.x) | `Codec.either(block name, FULL_CODEC)`: a plain string for a block's default state, else `{id, properties: {name: value}}` - it was `{Name, Properties}`. A property that is missing or has no such value takes the default state's. In a palette the two forms mix, so the list holds compounds and the names travel as `{"": name}` |
-| `PalettedContainer.codec`, `Strategy` | `palette` + `data` (longs; absent for one entry). Bits on disk: blocks `max(4, ceillog2(n))`, biomes `ceillog2(n)`; entries never span two longs. The palette is in order of first appearance (`pack` re-encodes), which is also the order a freshly loaded chunk goes out to a client in |
+| `PalettedContainer.codec`, `Strategy` | `palette` + `data` (longs; absent for one entry). Bits on disk: blocks `max(4, ceillog2(n))`, biomes `ceillog2(n)` (26.4's `biomes` are a 16 x 16 x 16 container, of another `Strategy`: read it before going by this); entries never span two longs. The palette is in order of first appearance (`pack` re-encodes), which is also the order a freshly loaded chunk goes out to a client in |
 | `DataLayer`, `SerializableChunkData.copyOf` | `SkyLight` / `BlockLight`: 2048 bytes, nibble index `y << 8 \| z << 4 \| x`; a layer whose `isEmpty()` (no array and default 0) is not written. `read` queues what is there (`queueSectionData`); `ChunkStatusTasks.isLighted` = status at least `light` and `isLightOn` |
 | `BlockEntity.saveWithFullMetadata`, `ContainerHelper`, `ItemStack.CODEC` | `{id, x, y, z, components, keepPacked, ...}`; a container's `Items: [{Slot, id, count (1 when absent), components}]`; a furnace's `lit_time_remaining`, `lit_total_time`, `cooking_time_spent`, `cooking_total_time`, `speed_multiplier`, `RecipesUsed`; `CustomName`, `lock`, `LootTable` / `LootTableSeed` |
 | `EntityStorage` | `entities/r.X.Z.mca`, the same file format: `{DataVersion, Position [I; x, z], Entities [...]}` |

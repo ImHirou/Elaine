@@ -69,7 +69,7 @@ bool one_climate(const Noises& noises, const proto::gen::worldgen::Preset& prese
 // own.
 bool one_climate_of_chunks(const Noises& noises, const proto::gen::worldgen::Preset& preset);
 
-// ChunkGenerator.doCreateBiomes and ChunkAccess.fillBiomesFromNoise: the biomes of a chunk's
+// ChunkGenerator.doCreateNoiseBiomes and NoiseBiomeChunk.fillSections: the biomes of a chunk's
 // 4x4x4 cells. `sampler` is a context of its own (vanilla makes one for a chunk's biomes, with
 // caches). `out` takes `sections` x 64 biomes, each section's by y << 4 | z << 2 | x. (Vanilla
 // sets a section's cells x, then y, then z: the order its palette is in.)
@@ -81,7 +81,7 @@ bool one_climate_of_chunks(const Noises& noises, const proto::gen::worldgen::Pre
 void fill_biomes(Sampler& sampler, const Generation& of, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections, u16* out,
                  u8* tied = nullptr);
 
-// BiomeSource.getNoiseBiome through a Climate.Sampler, a cell by value: a multi-noise source's - the
+// BiomeSource.createResolver(Climate.Sampler).getNoiseBiome, a cell by value: a multi-noise source's - the
 // six functions at the cell's block, each by itself, and the tree searched from `last`, which
 // becomes the leaf found - or the end's.
 u16 biome_by_value(Sampler& sampler, const Generation& of, i32 qx, i32 qy, i32 qz, i32& last);
@@ -103,7 +103,7 @@ struct BiomeGrid {
     base::Bits present;                                                            // the biomes that are in it
     bool sure[kWidth * kWidth];  // by column: nowhere in it is another biome exactly as near - whoever asks is told the same
 
-    // ChunkAccess.getNoiseBiome: the biome of a quart cell, y clamped into the world.
+    // NoiseBiomeChunk.getNoiseBiome: the biome of a quart cell, y clamped into the world.
     u16 at(i32 qx, i32 qy, i32 qz) const {
         const i32 y = qy < qy0 ? 0 : qy >= qy0 + height ? height - 1 : qy - qy0;
         return cells[((qx - qx0) * kWidth + (qz - qz0)) * height + y];

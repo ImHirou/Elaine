@@ -425,8 +425,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (classes & mobs::kClassZombie) {
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
             if (flag(tag, "CanBreakDoors")) c.monster |= cold::kBreaksDoors;
-            out.affliction_time = number(tag, "InWaterTime", 0);              // ConversionTracker.readAdditionalSaveData:
-            out.conversion_time = number(tag, "DrownedConversionTime", -1);   // "getIntOr(..., 0)", "(..., -1)"
+            out.affliction_time = number(tag, "InWaterTime", 0);             // ConversionTracker.readAdditionalSaveData:
+            out.conversion_time = number(tag, "DrownedConversionTime", -1);  // "getIntOr(..., 0)", "(..., -1)"
             out.freezing_time = number(tag, "FreezingTime", 0);
             out.frostbite_time = number(tag, "FrostbiteConversionTime", -1);
             if (classes & mobs::kClassZombifiedPiglin) read_anger(tag, out);  // ZombifiedPiglin.readAdditionalSaveData
@@ -1184,7 +1184,7 @@ void Game::write_hurt_by(u32 row, nbt::Writer& w) const {
 }
 
 // Entity.load's "Pos": "read("Pos", Vec3.CODEC).orElse(Vec3.ZERO)" - what has no three numbers is (0, 0, 0) - held to
-// the world: "Mth.clamp(pos.x, -3.0000512E7, 3.0000512E7)", y to 2.0E7, an infinite one at its edge. `at` is where the tag has
+// the world: "Math.clamp(pos.x, -3.0000512E7, 3.0000512E7)", y to 2.0E7, an infinite one at its edge. `at` is where the tag has
 // it, and as it was where the tag has none. False: one of the three is no number, which no clamp makes one ("throw new
 // IllegalStateException("Entity has invalid position")") - it is nowhere, and nothing is made.
 bool Game::place_in_tag(nbt::Tag tag, double at[3]) {

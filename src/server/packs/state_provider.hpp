@@ -35,7 +35,7 @@ struct StateLevel {
     virtual i32 surface(u32 heightmap, i32 x, i32 z) = 0;  // getHeight, by the numbers of world::heightmap
     virtual bool unobstructed(proto::BlockPos) = 0;        // isUnobstructed(null, Shapes.block().move(pos)): nobody is in the way
     i32 min_y = 0, height = 0;                             // the level's own (LevelHeightAccessor): what lies in the world
-    // WorldGenerationContext.of(level): what of that its generator fills, by which a VerticalAnchor goes. (The nether is 256
+    // VerticalAnchor.Context.from(level): what of that its generator fills, by which a VerticalAnchor goes. (The nether is 256
     // high, and 128 of it are made.)
     i32 gen_min_y = 0, gen_height = 0, sea_level = 0;
     // What may be asked yet, in units of some fifty nanoseconds: each predicate and each provider that is come to is one, and

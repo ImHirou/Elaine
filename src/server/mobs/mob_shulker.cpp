@@ -142,8 +142,8 @@ const Frame& frame_of(u32 face) {
     return kFrames[face];
 }
 
-double clamp_d(double v, double lo, double hi) { return v < lo ? lo : std::min(v, hi); }  // Mth.clamp(double, ...)
-float clamp_f(float v, float lo, float hi) { return v < lo ? lo : std::min(v, hi); }      // Mth.clamp(float, ...)
+double clamp_d(double v, double lo, double hi) { return v < lo ? lo : std::min(v, hi); }  // Math.clamp(double, ...)
+float clamp_f(float v, float lo, float hi) { return v < lo ? lo : std::min(v, hi); }      // Math.clamp(float, ...)
 
 }  // namespace
 

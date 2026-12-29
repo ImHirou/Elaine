@@ -71,7 +71,7 @@ bool offer_of(const loot::Context& ctx, const rows::Trade& t, u8 kind, Offer& ou
     out.result = loot::stack_of(d).with_count(static_cast<u32>(std::min(d.count, static_cast<i32>(item::kMaxCount))));
     i32 more = d.extra_cost;
     if (t.doubles && doubles(out.result)) more *= 2;
-    // TradeCost.toItemCost: "Mth.clamp(count + additionalCost, 0, item.getDefaultMaxStackSize())" - and a price of nothing is
+    // TradeCost.toItemCost: "Math.clamp(count + additionalCost, 0, item.getDefaultMaxStackSize())" - and a price of nothing is
     // none
     const auto priced = [](u32 item, i32 n) { return std::clamp(n, 0, static_cast<i32>(world::item_info(item).max_stack)); };
     const i32 a = priced(t.a, t.a_count + more);

@@ -80,7 +80,7 @@ inline void kicked(const Blow& b, double xd, double zd, double (&vel)[3]) {
         turned = {turned.x * by, turned.y * by};
     }
     // "powerMultiplier = Mth.sqrt(damage) * (comesFromEffect ? (float) power * EXTRA_KNOCKBACK_DAMPENING : 1.0f)", what it
-    // resists, and "Mth.clamp(horizontalPower * 0.4f, -128.0f, 128.0f)" (no more than a client is told of a velocity)
+    // resists, and "Math.clamp(horizontalPower * 0.4f, -128.0f, 128.0f)" (no more than a client is told of a velocity)
     const float times = static_cast<float>(std::sqrt(static_cast<double>(b.damage))) *
                         (b.from_effect ? static_cast<float>(b.power) * 0.25f : 1.0f);
     const float gives = static_cast<float>(1.0 - b.resistance);
@@ -142,7 +142,7 @@ float sample(Dice&& dice, const mobs::sulfur_cube::Touch& touch) {
     switch (touch.kind) {
         case mobs::sulfur_cube::kAlways: break;
         case mobs::sulfur_cube::kUniform: return dice.next_float() * (v[1] - v[0]) + v[0];  // Mth.randomBetween
-        case mobs::sulfur_cube::kClampedNormal: {  // "Mth.clamp(Mth.normal(random, mean, deviation), min, max)"
+        case mobs::sulfur_cube::kClampedNormal: {  // "Math.clamp(Mth.normal(random, mean, deviation), min, max)"
             const float drawn = v[0] + static_cast<float>(worldgen::Gaussian{}.draw(dice)) * v[1];
             return drawn < v[2] ? v[2] : std::min(drawn, v[3]);
         }

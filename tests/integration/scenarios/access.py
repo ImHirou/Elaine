@@ -734,3 +734,24 @@ def access_a_ban_finds_who_is_on_the_way(srv: Server):
     assert _access_put_out(c) == {"translate": "multiplayer.disconnect.banned.reason", "with": [ACCESS_NO_REASON]}
     _access_stays(a)
     assert not [m for m in a.said(mark) if isinstance(m, dict) and m.get("translate") == "multiplayer.player.joined"]
+
+
+@test()
+def access_who_is_put_out_leaves_behind_the_answer(srv: Server):
+    """Who is kicked or banned is told so at once, and is in the world until the tick comes to its connection: another line that comes
+    with the first finds it there, whoever typed them reads what came of both, and then that it has left. (Until 26.4 it left on the spot,
+    ahead of any answer: ServerCommonPacketListenerImpl.disconnect.)"""
+    a, b, c = _access_join(srv, "Alice", "Bob", "Carol")
+    make_op(srv, a, "Alice")
+    for cl, name, line, success in ((b, "Bob", "kick Bob enough", "commands.kick.success"), (c, "Carol", "ban Carol enough", "commands.ban.success")):
+        pass_ticks((a,), lambda _: cl.entity_id in a.entities)
+        mark = len(a.chat)
+        a.send_together(("chat_command", mc.mc_str(line)), ("chat_command", mc.mc_str(f"data get entity {name} foodLevel")))
+
+        def heard() -> list:
+            return [m[1].get("translate", m[1]) for m in a.chat[mark:] if m[0] == "system"]
+        pass_ticks((a,), lambda _: "multiplayer.player.left" in heard() and cl.entity_id not in a.entities)
+        assert heard() == [success, "commands.data.entity.query", "multiplayer.player.left"], heard()
+        while cl.recv()[0] != "disconnect":
+            pass
+        cl.expect_closed()

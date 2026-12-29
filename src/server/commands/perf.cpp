@@ -214,7 +214,7 @@ void Game::Profiling::write(Game& g, State& s, Recorder::Whole&& whole) {
     r.system.emplace_back("Compiler", __VERSION__);
     r.system.emplace_back("Server Running", "true");
     // (How many, and not who: this is a file that somebody sends to somebody.)
-    r.system.emplace_back("Player Count",
+    r.system.emplace_back("All players",
                           std::to_string(g.players_.size() + g.others_.count()) + " / " + std::to_string(g.s_.max_players));
     std::string packs;
     for (const std::string& id : g.packs_->repository->selected) packs += (packs.empty() ? "" : ", ") + id;

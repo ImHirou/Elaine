@@ -381,7 +381,7 @@ class Body:
         """A tick of LocalPlayer's: baseTick (updateFluidInteraction, updateSwimming), aiStep with applyInput in it, updatePlayerPose. (Who
         sprints goes on: what stops a sprint is no matter of where one goes.)"""
         self.blocks.known.clear()
-        under = self.eyes_in_water      # (isUnderWater goes by what the tick before found: wasEyeInWater)
+        under = self.eyes_in_water      # (isUnderWater goes by what the tick before found: wasUnderwater)
         deep, self.eyes_in_water = self.water() if self.blocks.water else (0.0, False)
         wet = deep > 0
         if wet:
