@@ -2015,6 +2015,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.sync()
         a.absorb()
         b.absorb()
+        # (Whom the step before has killed is nobody's target and tempts nothing, and all that comes behind it would be told of a body.)
+        if b.health == 0.0:
+            print("B had died: alive again")
+            b.c.send("client_command", mc.varint(0))
+            lock.sync()
+            lock.chunks(b)
+            b.absorb()
 
     def query(selector: str, path: str = "") -> str | None:
         """`/data get entity <selector> <path>` as an operator is answered: the tag, printed."""

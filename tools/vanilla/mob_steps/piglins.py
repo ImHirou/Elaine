@@ -81,6 +81,7 @@ def record(p) -> dict:
         if mode == "survival":
             lock.console(f"gamemode survival {p.name_b}")
             lock.console(f"effect give {p.name_b} minecraft:instant_health 1 20 true")
+            lock.console(f"effect give {p.name_b} minecraft:saturation 1 20 true")      # (what mends B between two blows, whatever was before)
         step(2)
         forget()
 
