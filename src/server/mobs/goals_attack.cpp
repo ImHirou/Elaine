@@ -199,7 +199,7 @@ void Goals::melee_tick(T& t, const Row& row, void* state) {
     }
     // checkAndPerformAttack: "isTimeToAttack() && mob.isWithinMeleeAttackRange(target) && sensing.hasLineOfSight(target)"
     if (s.until_attack <= 0 && g.within_melee_range(t, target) && g.sees(t, target)) {
-        s.until_attack = 20;  // resetAttackCooldown: adjustedTickDelay(20)
+        s.until_attack = row.n;  // resetAttackCooldown: adjustedTickDelay(attackInterval)
         g.mob_swing(t.row);
         g.mob_attack(t, target);
         if (t.row == kNone) return;
@@ -207,9 +207,9 @@ void Goals::melee_tick(T& t, const Row& row, void* state) {
     }
     // ZombieAttackGoal.tick: its arms are up from its fifth tick on while its next blow is less than half its
     // interval away.
-    if (row.kind == mobs::kGoalZombieAttack) {
+    if (row.kind == mobs::kGoalZombieAttack || row.kind == mobs::kGoalRangedZombieMeleeAttack) {
         ++s.raise_arm_ticks;
-        g.set_aggressive(t.row, s.raise_arm_ticks >= 5 && s.until_attack < 20 / 2);
+        g.set_aggressive(t.row, s.raise_arm_ticks >= 5 && s.until_attack < row.n / 2);
     }
 }
 
@@ -469,6 +469,11 @@ void Goals::ranged_stop(T&, const Row&, void* state) {
 }
 
 void Goals::ranged_tick(T& t, const Row& row, void* state) {
+    // (attackIntervalMin and attackIntervalMax: the one that it is given.)
+    ranged_tick_by(t, row, state, static_cast<i32>(row.n), static_cast<i32>(row.n), true);
+}
+
+void Goals::ranged_tick_by(T& t, const Row& row, void* state, i32 least, i32 most, bool stops) {
     RangedState& s = *static_cast<RangedState*>(state);
     Game& g = t.g;
     const u32 target = s.target ? g.ents_.resolve(s.target) : kNone;
@@ -478,14 +483,12 @@ void Goals::ranged_tick(T& t, const Row& row, void* state) {
     const bool sees = g.sees(t, target);
     s.see_time = sees ? s.see_time + 1 : 0;
     const float radius = row.f[0];
-    if (far > static_cast<double>(radius * radius) || s.see_time < 5)  // attackRadiusSqr
+    if (far > static_cast<double>(radius * radius) || s.see_time < 5 || !stops)  // attackRadiusSqr
         // "mob.getNavigation().moveTo(target, speedModifier)"
         ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(g.ents_, target), row.speed);
     else
         ai::nav_stop(t.way().nav, t.env.pool);
     ai::set_look_at(t.mind, tx, ty + static_cast<double>(g.size_of(target).eyes), tz, 30.0f, 30.0f);
-    // attackIntervalMin and attackIntervalMax: the one interval the four-argument constructor is given
-    const i32 least = static_cast<i32>(row.n), most = static_cast<i32>(row.n);
     const i32 attack_time = s.attack_time1 - 1 - 1;  // "--attackTime"
     s.attack_time1 = attack_time + 1;
     if (attack_time == 0) {

@@ -198,7 +198,7 @@ stack's name on it. **Hit**: `hurt` comes to `hurt_vehicle`, which is written; a
 (`server/mobs/put_on_others.cpp`), from a dispenser `dispense_equipment` - all of them asked for every mob (`interact_on`): a `*_interact`
 lets such a click pass. Which items is the table's (`gen_combat.py`: `kPutOnOthers`, `kShornOff` and the sound of it - a horse's armor and a
 llama's carpet are put on in a screen, and shorn off as the rest); who may wear what is `can_use_slot` (`server/mobs/pickup.cpp`),
-`saddled(row)` asks - and a class entered by family says it by its hooks: `can_use_slot`, `dispenser_slot`, `equip_sound`. Shears take one piece a click, in the order of the slots, of who carries nobody, by who does not crouch, and none that is
+`saddled(row)` asks - and a class entered by family says it by its hooks: `can_use_slot`, `dispenser_slot`, `saddle_sound`. Shears take one piece a click, of what is worn in its own slot, in the order of the slots, of who carries nobody, by who does not crouch, and none that is
 cursed to stay but for a creative player; what is taken falls from the middle of the seats (`phys::mean_point`).
 **What it holds**: `make_hold(slot, 27)` in `boat_made` / `cart_made`; `open_hold`, `unpack_hold` before anybody looks, `hold_changed` behind any change,
 the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
@@ -280,7 +280,8 @@ one, a dispenser) and `physics_probe` (the run).
   its rider's pressing forward: `Camel.tickRidden` asks `controller.zza`, which nobody sets of a `ServerPlayer`; the client has its own do so.
 - **What is on a stick** (`use_food_on_stick`): `controlled_vehicle` of its type, `ItemBasedSteering.boost`, the wear. `steering_` holds a row while
   it runs and is ticked by `mount_ridden` alone (a pig whose rider lets go of the stick waits with it, as vanilla's does); `Cold::boost_time` is
-  only what the client was told. How much faster that is is the client's reckoning (`boostFactor`).
+  only what the client was told. How much faster that is is the client's reckoning (`boostFactor`). It is kept with the pig or the
+  strider (`item_based_steering`: `ItemBasedSteering.save`), and goes on where it was.
 - **A dash** (`dashes_`): `set_dashing` is the one writer of `mount::kDash`, for a change of it - on or off - begins the cooldown where there is
   none (`onSyncedDataUpdated`). `mount_step` ends it and counts it down, called by `tick_living` behind the rest of a camel's tick, ridden or not.
   The server never refuses one for its cooldown: `canJump` is a saddle and that it stands; the client counts for itself.

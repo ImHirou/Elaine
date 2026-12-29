@@ -269,12 +269,9 @@ void Villagers::set_unhappy(Game& g, u32 row) {
     g.make_sound(row, snd::kEntityVillagerNo);
 }
 
-// mobInteract. The egg of a villager, one that trades already and one that sleeps are "super.mobInteract(player, hand)"'s; a
-// young one shakes its head, and so does one that sells nothing - for the main hand, and the click is its all the same.
+// mobInteract. One that trades already and one that sleeps are "super.mobInteract(player, hand)"'s; a young one shakes its head,
+// and so does one that sells nothing - for the main hand, and the click is its all the same.
 bool Villagers::interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used) {
-    const Game::Player& p = g.players_[pi];
-    const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
-    if (!held.empty() && held.item() == gen::item::kVillagerSpawnEgg) return false;
     if (!g.alive(row) || g.is_trading(row) || g.sleeping(row)) return false;
     used = Game::Used::kSuccess;
     if (Behaviors::is_baby(g, row)) {

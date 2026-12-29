@@ -311,7 +311,7 @@ struct ClassCode<struct Drowned> {
         if (t.row == kNone) return;
         MeleeState& s = *static_cast<MeleeState*>(state);
         ++s.raise_arm_ticks;
-        t.g.set_aggressive(t.row, s.raise_arm_ticks >= 5 && s.until_attack < 20 / 2);
+        t.g.set_aggressive(t.row, s.raise_arm_ticks >= 5 && s.until_attack < row.n / 2);
     }
 
     // ---- DrownedTridentAttackGoal: a RangedAttackGoal, "&& drowned.getMainHandItem().is(Items.TRIDENT)"

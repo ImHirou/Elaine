@@ -684,6 +684,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             ents_.set_shared_flag(row, entity::shared_flag::kSwimming, mvp->body.swimming);
         }
         if (LIKELY(fate == phys::Fate::kStays) && UNLIKELY(driver != kNone)) {
+            mind->bits &= static_cast<u8>(~ai::kLookHeld);  // (Mob.tick's end, of one whose look is nobody's to hold: think)
             if (thinks) ambient_sound(row, *mind);
             steered();
         } else if (LIKELY(fate == phys::Fate::kStays)) {

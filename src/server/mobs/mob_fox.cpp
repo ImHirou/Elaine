@@ -265,7 +265,7 @@ struct ClassCode<Fox> {
             if (is(g, row, fox::kSits) && (in_water || is(g, row, fox::kSleeps))) set(g, row, fox::kSits, false);
             if (UNLIKELY(is(g, row, fox::kFaceplanted)) && g.random_float() < 0.2f) {
                 const BlockPos pos{floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
-                g.level_event(2001, pos, static_cast<i32>(g.world_.block(pos.x, pos.y, pos.z)));
+                g.destroy_block_event(row, pos, g.world_.block(pos.x, pos.y, pos.z));
             }
         }
         FoxOwn& o = own_of(m);

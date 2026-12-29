@@ -396,5 +396,16 @@ TEST(Path, SeveralTargets) {
     pool.drop(p);
     pool.drop(q);
 
+    // Two of four that are reached at once, by ways of as many nodes - from (4, -60, 0) either is two off -: the first of "new
+    // HashSet(4)", whose four buckets have the one at -60 (196, in the first) ahead of the one at -61 (195, in the last). In a
+    // table of eight, as it was with room for so many (26.3), it was the other way round.
+    const proto::BlockPos four[4] = {{5, -61, 0}, {6, -60, 0}, {60, -60, 0}, {-60, -60, 0}};
+    ai::Path* both = ai::find_path(dim, cow, four, ai::PathAsk{16.0f, 2, 256}, scratch, pool);
+    ASSERT_NE(both, nullptr);
+    EXPECT_TRUE(both->reached);
+    EXPECT_EQ(both->count, 5u);
+    EXPECT_EQ(both->target, (proto::BlockPos{6, -60, 0}));
+    pool.drop(both);
+
     EXPECT_EQ(ai::find_path(dim, cow, {}, ask, scratch, pool), nullptr);  // nothing asked for: no path
 }

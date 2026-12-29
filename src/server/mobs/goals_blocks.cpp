@@ -243,13 +243,14 @@ void Goals::trample_tick(T& t, const Row& row, void* state) {
     }
     if (ticks % 2 == 0) {
         g.ents_.vy[t.row] = -0.3;
-        if (ticks % 6 == 0) {  // playDestroyProgressSound(level, blockPos): where it goes, not where it hops
+        if (ticks % 6 == 0 && !g.silent(t.row)) {  // playDestroyProgressSound(level, blockPos): where it goes, not where it hops
             const float pitch = 0.9f + t.next_float() * 0.2f;
             g.play_sound(gen::sound::kEntityZombieDestroyEgg, cb::Sound::kSourceHostile, s.move.at.x + 0.5, s.move.at.y + 0.5,
                          s.move.at.z + 0.5, 0.5f, pitch);
         }
     }
     if (ticks > 60) {
+        const bool heard = !g.silent(t.row);
         g.remove_block(eggs);  // "level.removeBlock(eatPos, false)": no level event
         worldgen::Gaussian gaussian;
         for (u32 i = 0; i < 20; ++i) {
@@ -257,8 +258,10 @@ void Goals::trample_tick(T& t, const Row& row, void* state) {
             for (double& v : spread) v = gaussian.draw(t) * 0.02;
             g.send_particles(gen::particle::kPoof, x, y, z, 1, spread[0], spread[1], spread[2], 0.15000000596046448);
         }
-        const float pitch = 0.9f + t.next_float() * 0.2f;  // playBreakSound
-        g.play_sound(gen::sound::kEntityTurtleEggBreak, cb::Sound::kSourceBlocks, x, y + 0.5, z, 0.7f, pitch);
+        if (heard) {  // playBreakSound
+            const float pitch = 0.9f + t.next_float() * 0.2f;
+            g.play_sound(gen::sound::kEntityTurtleEggBreak, cb::Sound::kSourceBlocks, x, y + 0.5, z, 0.7f, pitch);
+        }
         // (What a block that changes sets off is no entity's: the row is the mob's still - asked again all the same.)
         t.row = g.ents_.by_slot(t.slot);
     }
