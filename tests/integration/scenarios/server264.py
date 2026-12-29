@@ -71,3 +71,25 @@ def who_looks_on_appears_where_the_world_begins(srv: Server):
     assert appears("Guest2") == (20.5, -40.0, 4.5)
     run_command(a, "defaultgamemode creative")
     assert appears("Guest3") == (20.5, -59.0, 4.5)
+
+
+@test()
+def a_move_is_told_in_the_tick_it_is_made(srv: Server):
+    """ServerLevel.tick, "entityTracking" behind the entities' ticks: what they did is told in that tick, where 26.3 told it with the
+    next. A command is read as a tick begins, and all that the tick before it told is here by its answer: so when that told of a move
+    - every third time, of a pig -, the pig is where it was told to be, to the last step."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, f"summon pig {SPAWN[0]} {SPAWN[1] + 2} {SPAWN[2] + 3} {{{NO_SPEED},NoGravity:1b,Motion:[0.5d,0.0d,0.0d]}}", ticks=1)
+    pig, told = None, []
+    for _ in range(18):
+        was = pig and pig.pos
+        said = run_command(a, "data get entity @e[type=pig,limit=1] Pos", ticks=1)["said"]
+        (pig,) = of_type(a, "kPig").values()
+        if was and pig.pos != was:
+            at = tag_numbers(shown(said[0]["with"][-1]))
+            told.append(max(abs(p - q) for p, q in zip(at, pig.pos)))
+    assert len(told) >= 4 and max(told) < 1 / 2048, told
