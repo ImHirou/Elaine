@@ -138,14 +138,14 @@ void fill_biome_grid(Sampler& sampler, const Generation& of, i32 chunk_x, i32 ch
                      u16* own);
 
 // The cell whose biome a block has: the nearest of the eight around it, each moved by the seed. `zoom_seed` is the world's as
-// clients are told it (obfuscate_seed). Of a block whose chunk is not there (LevelReader.getUncachedBiome: BiomeManager.getBiome)
-// -
+// clients are told it (obfuscate_seed). This is of a block whose chunk is not there (LevelReader.getUncachedBiome:
+// BiomeManager.getBiome).
 struct QuartCell {
     i32 x, y, z;
 };
 QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z);
-// - and of one that is a chunk's, which generation asks for and nothing else (CachedChunkBiomeResolver.getBiome): the same but
-// for the order the three squares are summed in, and so for the last bit of a distance.
+// ...and this of one that is a chunk's, which generation asks for and nothing else (CachedChunkBiomeResolver.getBiome): the same
+// but for the order the three squares are summed in, and so for the last bit of a distance.
 QuartCell zoom_cell_of_chunk(i64 zoom_seed, i32 x, i32 y, i32 z);
 inline u16 zoomed_biome(const BiomeGrid& grid, i64 zoom_seed, i32 x, i32 y, i32 z) {
     const QuartCell cell = zoom_cell_of_chunk(zoom_seed, x, y, z);

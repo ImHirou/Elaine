@@ -295,7 +295,7 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.movement_speed = ents_.attrs.value(slot, attr::kMovementSpeed);
     s.on_ground = mv.body.on_ground;
     s.in_water = mv.body.in_water, s.eyes_in_water = mv.body.eyes_in_water;
-    s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
+    s.in_lava = phys::is_in_lava(mv.body);
     s.malus = mobs::kMalus[mobs::kMalusRow[type]];
     if (UNLIKELY(mob.classes & mobs::kClassTamableAnimal)) s.malus = malus_of(row, mind_of(slot));
     if (UNLIKELY(heart_bound(row))) {  // Creaking.setTransient, and what its navigation's search asks (HomeNodeEvaluator)

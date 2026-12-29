@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <memory>
 #include <unordered_set>
@@ -15,6 +16,7 @@
 #include "nbt/snbt.hpp"
 #include "proto/gen/current.hpp"
 #include "server/items/loot_table.hpp"
+#include "server/items/loot_validation.hpp"
 #include "server/packs/allowance.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/library.hpp"
@@ -401,6 +403,7 @@ bool loot_problems(const packs::Library& packs, std::vector<std::string>& out) {
         std::vector<LootName> names;
         usize next = 0;
     };
+    constexpr usize kMostSaid = 64;         // tables that ask for what they have not: no more are looked for
     constexpr i64 kTooMuch = i64{1} << 40;  // (as good as any more: a sum of two stays a number)
     std::map<LootName, One> seen;
     std::vector<Step> stack;
@@ -472,6 +475,30 @@ bool loot_problems(const packs::Library& packs, std::vector<std::string>& out) {
             for (const auto& e : there.all)
                 if (e.what) walk({which, e.id});
         });
+    // Each table against the keys that its type gives (LootDataType.TABLE: LootTable.getParamSet; what is of the other registries
+    // is let ask for anything: ALL_PARAMS): a pack's, and those of the jar's that lean on something a pack has another of. (Of
+    // what goes round in a circle this is not asked: it is refused already.)
+    if (!fatal) {
+        std::map<std::string, LootValidation> of_type;
+        usize wrong = 0;
+        const auto look = [&](std::string_view id, const LootTable& table) {
+            const u32 allowed = loot_key::allowed(plain_loot_name(table.type));
+            if (allowed == ~0u || wrong >= kMostSaid) return;  // (of no type, or of none that there is: ALL_PARAMS)
+            const auto at = of_type.try_emplace(table.type, allowed, &packs, std::numeric_limits<i64>::max()).first;
+            at->second(table);
+            if (at->second.good()) return;
+            say({LootRegistry::kTable, std::string(id)}, at->second.why());
+            of_type.erase(at), ++wrong;  // (another begins anew: what was wrong for this one is for whoever names it, too)
+        };
+        for (const auto& e : loot.tables.all)
+            if (e.what) look(e.id, *e.what);
+        for (u32 i = 0; i < loot.tables_changed.size(); ++i) {
+            const std::string_view name = jar_table_name(i);
+            const auto* const at = loot.tables.find(name);
+            if (!loot.tables_changed[i] || (loot.tables.touched && (!at || at->what))) continue;
+            if (const LootTable* const table = jar_table(i)) look(name, *table);
+        }
+    }
     // What a filter has taken away of the jar's is named by others of the jar's still: a name that nothing is bound to is no
     // registry ("Unbound values in registry": MappedRegistry.freeze). Each that a pack has another of, or that is gone itself, is
     // not asked.

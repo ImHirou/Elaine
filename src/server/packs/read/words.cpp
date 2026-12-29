@@ -32,7 +32,7 @@ chat::Decoration decoration(Record& of, std::string& key, std::string& style) {
     for (const Record::Both& one : of.elements("parameters")) {
         const std::string_view name = yyjson_is_str(one.json) ? text_of(one.json) : std::string_view();
         const auto at = std::ranges::find(kParams, name);
-        if (at == std::end(kParams)) return of.no("Unknown element name:" + std::string(name) + " (parameters)"), out;
+        if (at == std::end(kParams)) return of.no("Unknown element name: " + std::string(name) + " (parameters)"), out;
         // (Whatever says more of them than a translation has places for is a client's to show.)
         if (out.count < chat::kMostParams) out.params[out.count++] = static_cast<chat::Param>(at - std::begin(kParams));
     }

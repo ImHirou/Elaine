@@ -357,7 +357,7 @@ bool Game::random_teleport(u32 slot, double x, double y, double z, bool particle
     if (base::among(avoid, world::block_of(onto))) return false;
     const PoseSize size = size_of(row);
     const world::Aabb box = world::entity_box(x, y, z, size.width, size.height);
-    if (!no_collision(box)) return false;
+    if (!no_collision(box) || world::border_meets(world_.border(), x, z, box)) return false;  // "level.noCollision(x, z, aabb)"
     // "level.containsAnyLiquid(aabb)", and "level.findBlocksIn(aabb).filterState(isInvalidPosition).anyMatched()".
     for (i32 cy = floor_int(box.min[1]); cy <= floor_int(box.max[1]); ++cy)
         for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]); ++cz)

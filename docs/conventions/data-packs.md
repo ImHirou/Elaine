@@ -121,7 +121,8 @@ there, though the jar's own files in these folders use four. (Features have rows
 - **An advancement** may name a predicate, a loot table, a recipe that it asks for: those have to be there. A parent, a function it runs and a recipe it gives need not
   (`records.md`, "Of data packs"). An icon with a component that this server does not read is shown without any, and the log says so. One that asks whether
   somebody is in a structure of which chunks keep no boxes is there and is told no; the log names it (`records.md`, "What is left out").
-- **What these name has to be there**, in a pack or in the jar (`loot_problems`): a table that names one that is not, or that comes back to itself by others, fails the reload as a mistake in it does. So does a filter that
+- **What these name has to be there**, in a pack or in the jar (`loot_problems`): a table that names one that is not, or that comes back to itself by others, fails the reload as a mistake in it does, and so does a table that asks for what its
+  `type` does not give (26.4: a chest's whose count goes by the tool's fortune; a condition that asks for a tool there is only never so: `LootValidation`) - also one of the jar's, by what a pack has put in the place of what it names. So does a filter that
   takes away what one of the jar's own still names.
 - **A line of a function may name what the same packs hold** (`loot spawn ~ ~ ~ loot my:table`): the registry the lines are read by has the library that is being made (`cmd::Registry::names_of`), never a game's - which is
   why the functions are read last.
@@ -212,6 +213,8 @@ Everything that has a name in a registry has a number, by which our tables, pack
 anything else can hold a number; one is never given twice, whatever goes and comes. So a file's number and this run's part as soon as a pack is gone that another came behind:
 
 - who reads a file asks `reg::from_file(registry, n)`: the number here, or `kGone` - of what was a pack's that is gone, and of a number that the world has given to nothing: its world.json is older than the file then, which the log says once;
+- of a file that an older version of the game wrote the number is that version's: `older::now` first (`what-is-kept-on-disk.md`, "Files of an older version"), which ends in `reg::from_file`. What packs brought stands there behind as many entries as the
+  jar had then, and `registries.jar` is moved to this version's as the world is opened (`packs/start.cpp`);
 - who writes one asks `reg::to_file(registry, n)`. `reg::apart` says whether any registry differs at all: who writes a lot asks that once. Where no pack has gone all three are the identity, a comparison.
 
 **The places that do**, and there are no others: a chunk's biomes and the boxes of its structures (`world/chunk_io.cpp`), and stacks in chunks and players' files (`item::read_kept`, `item::write_kept`, by the one decoder of components). All else is
@@ -612,7 +615,7 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 - What enchantments of packs ask and do has an end in a tick, and so have a blast's radius, a disk's, a throw's. Vanilla goes on for as long as they say.
 - A block is replaced where its chunk is loaded; vanilla loads it.
 - A sulfur cube blows up with no more power than 254, whatever its archetype says: vanilla's rays go on for as long as they carry.
-- **Of tags**: `minecraft:empty` in a tag of fluids has no effect (a section without a fluid is one that nobody looks into for one). A body is in water and in lava by the tags (`world::is_water`, `is_lava`: a fluid of neither is one it walks through), and is burnt by lava, put out by water and carried by what runs as the fluid is, whatever they say (`fluid_family`): as in vanilla. A creature's body floats on what is `#water`, whatever `#entity_floatable` says beside it - paths and swimming up go by the tag. What a pack puts into `#redirectable_projectile` is sent back by a blow and by an explosion, and by nothing else that flies. A
+- **Of tags**: `minecraft:empty` in a tag of fluids has no effect (a section without a fluid is one that nobody looks into for one). A body is in water and in lava by what the fluid is (`fluid_family`), is burnt by the one and put out by the other, and carried by either, whatever the tags say; by a tag go how deep it has to be for a jump, a float or an item to rise (`phys::fluid_height_of`), the breath it holds (`#water`) and what one can swim in (`#swimmable`): as in vanilla. What a pack puts into `#redirectable_projectile` is sent back by a blow and by an explosion, and by nothing else that flies. A
   structure that it puts into `#cats_spawn_in` has cats only if it says itself what spawns in it. What a state lacks that vanilla asks of a block in the tag is an exception there, and here the block is none of them (but one of `#pale_oak_logs` without an axis lies along any, as there since 26.4). World generation goes by the tags of the start; vanilla's by those of the last reload.
 - A dialog, a style or a text with something in it that this server does not read is left out, and so is one with more than 1024 columns (`item/dialog.hpp`).
 - An overlay called `..` is a mistake (vanilla's pattern lets it through, and it is the folder of all packs).
