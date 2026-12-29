@@ -554,7 +554,7 @@ bool Game::hive_gives_honey(BlockPos pos) {
     return true;
 }
 
-// ShearsDispenseItemBehavior.tryShearBeehive: a hive full of honey is shorn by a dispenser - heard, its combs out of it, and its
+// ShearDispenseBehavior.tryShearBeehive: a hive full of honey is shorn by a dispenser - heard, its combs out of it, and its
 // bees, whatever smoke there is. False: it is none, or not full.
 bool Game::shear_hive(BlockPos pos, const ItemStack& tool) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);

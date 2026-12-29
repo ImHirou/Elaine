@@ -361,8 +361,8 @@ u16 Pools::structure(Record& in, bool bends) {
     if (in.has("project_start_to_heightmap")) {
         const u32 map = in.one_of("project_start_to_heightmap", kHeightmaps);
         namespace wg = proto::gen::worldgen;
-        // (NoiseBasedChunkGenerator.iterateNoiseColumn goes by the map's test alone (Types.isOpaque), and of what terrain is made
-        // of - a block, a fluid, air - what blocks motion or is a fluid is all that is not air.)
+        // (26.4's ChunkGenerator.getFirstFreeHeight counts a fluid for WORLD_SURFACE[_WG] alone, and solid ground for every other
+        // map - which is not what the line below gives MOTION_BLOCKING and MOTION_BLOCKING_NO_LEAVES, in a pack of one's own.)
         const bool floor = map == world::heightmap::kOceanFloorWg || map == world::heightmap::kOceanFloor;
         row.heightmap = floor ? wg::kOceanFloorWg : wg::kWorldSurfaceWg;
     }

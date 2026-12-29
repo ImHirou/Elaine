@@ -9,7 +9,7 @@
 // resolveItemsToEject, canEjectReward, isValidToInsert, shouldCycleDisplayItem, playInsertFailSound), VaultState
 // (tickAndGetNext, updateStateForConnectedPlayers, onTransition and the onEnter / onExit of each state,
 // ejectResultItem), VaultConfig, VaultServerData, VaultSharedData (their codecs, updateConnectedPlayersWithinRange),
-// PlayerDetector.INCLUDING_CREATIVE_PLAYERS, DefaultDispenseItemBehavior.spawnItem.
+// PlayerDetector.INCLUDING_CREATIVE_PLAYERS, DropItemDispenseBehavior.spawnItem.
 //
 // What it is lives in a Vault beside its Gadget; its Gadget's kept tag is what it saves - config, shared_data,
 // server_data and its components - written anew whenever it changes (setChanged), and read into the Vault where it
@@ -334,7 +334,7 @@ void Game::vault_set_state(u32 gadget, BlockPos pos, BlockState from, BlockState
     }
 }
 
-// "DefaultDispenseItemBehavior.spawnItem(level, stack, 2, Direction.UP, Vec3.atBottomCenterOf(pos).relative(Direction.UP,
+// "DropItemDispenseBehavior.spawnItem(level, stack, 2, Direction.UP, Vec3.atBottomCenterOf(pos).relative(Direction.UP,
 // 1.2))": a stack thrown out of the top of a block, as a vault and a trial spawner do it.
 void Game::eject_upwards(BlockPos pos, ItemStack stack) {
     const double x = pos.x + 0.5, y = pos.y + 1.2 - 0.125, z = pos.z + 0.5;

@@ -47,7 +47,7 @@ using text::Text;
 namespace {
 // ServerGamePacketListenerImpl: a client that never sends player_loaded counts as loaded after 60 ticks.
 constexpr u64 kClientLoadTimeoutTicks = 60;
-constexpr std::string_view kServerStops = "multiplayer.disconnect.server_shutdown";  // PlayerList.removeAll
+constexpr std::string_view kServerStops = "multiplayer.disconnect.server_shutdown";  // disconnectForShutdown
 }  // namespace
 
 // MinecraftServer.setInitialSpawn, for a world whose generator says where it begins (a world of

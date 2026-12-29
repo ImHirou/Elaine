@@ -30,7 +30,7 @@ class TemplateRows {
     TemplateRows(const Resources* files, std::string world);
 
     // The row of a template by its name, which is an identifier in full. There is one for a name that nobody has a file of as
-    // well (StructureTemplateManager.getOrCreate): of nothing.
+    // well (StructureTemplateManager.getOrEmpty): of nothing.
     u16 row(Record& in, const std::string& id);
     // A word of the tables, to be compared or looked up: one is made of what is none.
     u16 word(Record& in, const std::string& text);

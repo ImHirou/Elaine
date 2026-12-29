@@ -388,7 +388,7 @@ TEST(Combat, WhatEnchantmentsMakeOfATrident) {
     namespace snd = proto::gen::sound;
     EXPECT_EQ(item::trident_sound(plain), snd::kItemTridentThrow);
     EXPECT_FALSE(item::shines(plain));
-    // Loyalty: one a level - a byte's worth of it, and no more ("Mth.clamp(..., 0, 127)").
+    // Loyalty: one a level - a byte's worth of it, and no more ("Math.clamp(..., 0, 127)").
     for (const u32 level : {1u, 2u, 3u, 127u, 255u})
         EXPECT_EQ(item::trident_loyalty(enchanted(it::kTrident, {{ench::kLoyalty, level}})),
                   std::min(static_cast<i32>(level), 127));

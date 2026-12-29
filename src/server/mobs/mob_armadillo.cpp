@@ -263,7 +263,7 @@ bool Game::brush_off_scute(u32 row, const ItemStack& tool, u32 by) {
     return true;
 }
 
-// DispenseItemBehavior.bootStrap's of a brush: the first grown one of those that stand in the block loses a scute. False: none.
+// BrushArmadilloDispenseBehavior: the first grown one of those that stand in the block loses a scute. False: none.
 bool Game::brush_armadillo(BlockPos at, const ItemStack& tool) {
     std::vector<u32> there;
     living_in_block(at, there);

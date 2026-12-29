@@ -63,7 +63,7 @@ inline void xp_give_levels(Experience& e, i32 amount, i32 tick_count, LevelUp& h
 // Player.giveExperiencePoints, but for the score (which is the entity's data: the game's).
 inline void xp_give_points(Experience& e, i32 points, i32 tick_count, LevelUp& heard) {
     e.progress += static_cast<float>(points) / static_cast<float>(xp_needed(e.level));
-    // "Mth.clamp(totalExperience + i, 0, Integer.MAX_VALUE)": the sum is an int's, and wraps before it is held.
+    // "Math.clamp(totalExperience + i, 0, Integer.MAX_VALUE)": the sum is an int's, and wraps before it is held.
     const i32 sum = java_add(e.total, points);
     e.total = sum < 0 ? 0 : sum;
     while (e.progress < 0.0f) {
@@ -89,7 +89,7 @@ inline bool xp_set_points(Experience& e, i32 amount) {
     const float limit = static_cast<float>(xp_needed(e.level));
     const float max = (limit - 1.0f) / limit;
     const float asked = static_cast<float>(amount) / limit;
-    const float to = asked < 0.0f ? 0.0f : std::fmin(asked, max);  // Mth.clamp(value, 0, max)
+    const float to = asked < 0.0f ? 0.0f : std::fmin(asked, max);  // Math.clamp(value, 0, max)
     if (to == e.progress) return false;
     e.progress = to;
     return true;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What grows in caves: VegetationPatchFeature and its waterlogged kind, RootSystemFeature,
-// SpeleothemFeature, SpeleothemClusterFeature and LargeDripstoneFeature (with SpeleothemUtils and
+// SpeleothemFeature, SpeleothemClusterFeature and LargeSpeleothemFeature (with SpeleothemUtils and
 // Column), GeodeFeature, MultifaceGrowthFeature (with MultifaceSpreader and the two blocks that
 // spread by it), SculkPatchFeature (with SculkSpreader, its cursors and the SculkBehaviour of
 // sculk, of a vein and of everything else) - and MossyCarpetBlock.placeAt, which a carpet of pale
@@ -70,7 +70,7 @@ float sample(const ft::Float& f, FeatureRandom& random) {
         case ft::FloatOp::kConstant: return f.a;
         case ft::FloatOp::kUniform: return random_between(random, f.a, f.b);
         case ft::FloatOp::kClampedNormal: {
-            // Mth.normal, then Mth.clamp: all of it in float.
+            // Mth.normal, then Math.clamp: all of it in float.
             const float normal = f.a + static_cast<float>(random.next_gaussian()) * f.b;
             return clamp(normal, f.c, f.d);
         }

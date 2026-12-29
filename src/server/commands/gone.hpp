@@ -25,7 +25,7 @@ struct Gone {
     u32 type = 0, kind = 0, team = 0;  // (`kind`: Game::kind_of)
     std::string player;                // its name, of one
     std::vector<u8> name;              // CustomName
-    std::vector<std::string> tags;     // Entity.getTags
+    std::vector<std::string> tags;     // Entity.entityTags
 };
 
 // They are as many as one line kills, and each of ten thousand sources may ask for one: found by the handle, at once.

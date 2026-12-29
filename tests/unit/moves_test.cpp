@@ -613,7 +613,7 @@ TEST(Moves, AFallIsOverWhereItIsPutBack) {
         phys::World world = w.around();
         phys::player_moved(world, w.t.kind, w.t.m, w.t.b, w.t.own, from, stands, 0.0f, leg, check);
         WRONG_AND_BACK(check);
-        // "doCheckFallDamage(getX() - startX, getY() - startY, getZ() - startZ, isOnGround)": if its client says that it is down.
+        // "updateFallDistanceAndCheckFallDamageForClientControlledEntity(..., isOnGround)": if its client says it is down.
         EXPECT_EQ(w.t.b.landed, stands);
         EXPECT_EQ(w.t.b.landed_distance, stands ? 7.5 : 0.0);
         EXPECT_EQ(w.t.b.fall_distance, stands ? 0.0 : 7.5);

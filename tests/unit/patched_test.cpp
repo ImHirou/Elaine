@@ -339,7 +339,7 @@ TEST(PatchedConsumable, AClassGoesBeforeTheComponents) {
 TEST(PatchedConsumable, NoFoodLeavesAPlayerWithNonsense) {
     server::Food f{10, 1.0f, 0.0f, 0};
     server::food_add(f, INT32_MAX, 5.0f);
-    EXPECT_EQ(f.level, 0);  // "Mth.clamp(food + foodLevel, 0, 20)", in ints that wrap
+    EXPECT_EQ(f.level, 0);  // "Math.clamp(food + foodLevel, 0, 20)", in ints that wrap
     EXPECT_EQ(f.saturation, 0.0f);
     f = {10, 1.0f, 0.0f, 0};
     server::food_add(f, 1, kNaN);

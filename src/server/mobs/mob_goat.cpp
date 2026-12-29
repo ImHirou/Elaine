@@ -355,7 +355,7 @@ void Game::goat_aged(u32 row, bool baby) {
 }
 
 // setYHeadRot, of whatever lives (Entity's own does nothing) - and of a goat, no further from where its body is than it
-// turns its head: "yBodyRot + Mth.clamp(Mth.degreesDifference(yBodyRot, yHeadRot), -getMaxHeadYRot(), getMaxHeadYRot())".
+// turns its head: "yBodyRot + Math.clamp(Mth.degreesDifference(yBodyRot, yHeadRot), -getMaxHeadYRot(), getMaxHeadYRot())".
 // For who turns a mob from outside, a command or a tag: LookControl and BodyRotationControl write the field yHeadRot
 // (ai/control.cpp).
 void Game::set_head_yaw(u32 row, float yaw) {

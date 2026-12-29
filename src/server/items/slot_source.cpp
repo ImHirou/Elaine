@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Slot sources, carried out (server/items/slot_source.hpp). From the 26.4 jar:
 //   SlotSources, RangeSlotSource, GroupSlotSource, FilteredSlotSource, LimitSlotSource, ContentsSlotSource, EmptySlotSource;
-//   SlotCollection and its kinds, SlotSelector (FilteringSelector, TrackingSelector), ArrayItemProvider, FallbackItemProvider;
+//   SlotCollection and its kinds, SlotSelector (FilteringSelector, LimitingSelector), TrackingSlotSelector, ArrayItemProvider;
 //   ContainerComponentManipulator.ComponentSlotCollection, SimpleMutableContainer, GrowableMutableContainer and the Mutable of
-//   ItemContainerContents, BundleContents, ChargedProjectiles.
+//   ItemContainerContents, BundleContents, ChargedProjectiles; FallbackItemProvider.
 #include "server/items/slot_source.hpp"
 
 #include <algorithm>

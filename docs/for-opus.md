@@ -82,7 +82,7 @@ Before a value from a tag or a packet is used, decide which of these it is:
 - **Arithmetic.** Java's `int` wraps; C++'s signed overflow is undefined and the dev build stops on it. What wraps is
   `java_add`, `java_sub` and `java_mul` (`base/types.hpp`; the first two of longs as well). Never `++x`, `a + b` or `-a` on a
   signed value a tag supplied, nor `std::abs` of one. And `std::clamp(v, 0, most)` wants its ends in order, which a `most` out
-  of a tag need not be: `Mth.clamp` is `std::min(std::max(v, 0), most)`.
+  of a tag need not be: 26.3's `Mth.clamp` gave `std::min(std::max(v, 0), most)` there, 26.4's `Math.clamp` throws.
 - **A place.** A coordinate goes through the test `/summon` uses (`Level.isInSpawnableBounds`: `|x|`, `|z|` under
   30 000 000, `|y|` under 20 000 000) before anything counts cells from it. `static_cast<i32>(std::floor(v))` of a
   double that does not fit is undefined; `proto::floor_int` saturates as Java's cast does. A comparison written

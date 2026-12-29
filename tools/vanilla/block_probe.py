@@ -1046,7 +1046,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (b.select(6), b.use(at(1, 0, 1)), b.select(1), b.use(at(1, 1, 1))), about=[at(1, 1, 1), at(1, 2, 1)])
         step("the console takes it away", ticks=4, loose=True,
              action=lambda: (console("tp @e[type=minecraft:copper_golem] ~ -200 ~"), setblock(at(1, 1, 1), "minecraft:air")))
-        # (A dispenser's: DispenseItemBehavior.bootStrap. That it puts them on somebody else is mob_probe's, part pickup.)
+        # (A dispenser's: SpawnGolemFromCarvedPumpkinDispenseBehavior. That it equips somebody else is mob_probe's, part pickup.)
         gun = lambda pos, item: setblock(pos, f'minecraft:dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1}}]}}')
         step("a dispenser with a carved pumpkin before air, and a signal: a click", ticks=6,
              action=lambda: (gun(at(-3, 3, 2), "carved_pumpkin"), lock.sync(), setblock(at(-3, 3, 1), "minecraft:redstone_block")))

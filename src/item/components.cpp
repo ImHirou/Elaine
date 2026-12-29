@@ -653,7 +653,7 @@ Verdict t_consumable(Reader& in, Out& out) {
     return t_consume_effects(in, out);
 }
 
-// Equippable.STREAM_CODEC: the slot by its id (EquipmentSlot.BY_ID: ZERO), perhaps the sound of putting it on, how it looks (a
+// Equippable.STREAM_CODEC: the slot by its id (an enumCodec: ZERO), perhaps the sound of putting it on, how it looks (a
 // ResourceKey) and what is before its wearer's eyes, whom it is made for; dispensable, swappable, damageOnHurt, equipOnInteract,
 // canBeSheared; perhaps the sound of shearing it off.
 Verdict t_equippable(Reader& in, Out& out) {
@@ -755,7 +755,7 @@ Verdict t_use_effects(Reader& in, Out& out) {
     return t_float_range(in, out, 0.0f, 1.0f);
 }
 
-// SwingAnimation.STREAM_CODEC: how the arm goes (SwingAnimationType.BY_ID: ZERO) and for how many ticks (P NON_NEGATIVE_INT).
+// SwingAnimation.STREAM_CODEC: how the arm goes (an enumCodec: ZERO) and for how many ticks (P NON_NEGATIVE_INT).
 Verdict t_swing_animation(Reader& in, Out& out) {
     t_enum(in, out, static_cast<u32>(std::size(kSwings)));
     return t_int_range(in, out, 0, INT32_MAX);

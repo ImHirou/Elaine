@@ -106,7 +106,7 @@ float CubeCode::scale(const Game& g, u32 row) { return static_cast<float>(size(g
 // fits there (refreshDimensions: "super.refreshDimensions(); setPos(oldX, oldY, oldZ)").
 void CubeCode::set_size(Game& g, u32 row, i32 size, bool heals) {
     const u32 slot = g.ents_.slot[row], type = g.ents_.type[row];
-    const i32 actual = std::clamp(size, kMinSize, kMaxSize);  // "Mth.clamp(size, 1, 127)"
+    const i32 actual = std::clamp(size, kMinSize, kMaxSize);  // "Math.clamp(size, 1, 127)"
     if (g.ents_.set_shown(row, kIdSize, actual)) {
         // onSyncedDataUpdated: "refreshDimensions(); setYRot(yHeadRot); yBodyRot = yHeadRot; if (isInWater() &&
         // random.nextInt(20) == 0) doWaterSplashEffect()" - so one that spawns somewhere looks as its head does (head_as_made),

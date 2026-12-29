@@ -140,7 +140,7 @@ TEST(ChatPackets, AckAndSession) {
     sb::ChatSessionUpdate::decode(g);
     EXPECT_FALSE(g.ok);
 
-    // ChatVisiblity.BY_ID wraps.
+    // ChatVisiblity.STREAM_CODEC wraps.
     EXPECT_EQ(sb::ClientInformation::visibility(0), sb::ClientInformation::kChatFull);
     EXPECT_EQ(sb::ClientInformation::visibility(1), sb::ClientInformation::kChatSystem);
     EXPECT_EQ(sb::ClientInformation::visibility(2), sb::ClientInformation::kChatHidden);

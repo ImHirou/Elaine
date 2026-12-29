@@ -205,7 +205,7 @@ class JigsawTables:
             location = value["location"] if ":" in value["location"] else "minecraft:" + value["location"]
             made = t.blob.all.get(location)
             if made is None:
-                # The game has a pool that names a template there is none of. StructureTemplateManager.getOrCreate hands
+                # The game has a pool that names a template there is none of. StructureTemplateManager.getOrEmpty hands
                 # out an empty template for it - no blocks, no jigsaws, a size of nothing - and so does the blob.
                 made = t.blob.all[location] = {"size": (0, 0, 0), "tags": [], "palettes": [], "entities": []}
             if len(made["palettes"]) > 1:

@@ -582,12 +582,12 @@ class Game {
             entity::Handle cause, direct;  // DamageSource.getEntity / getDirectEntity, 0 for none
             float damage;
             float fall_distance;  // how far it had fallen when it was hit
-            u8 location;          // FallLocation, kFall*: where it was when it was hit (0: nowhere to speak of)
+            u8 location;          // FellFromLocation, kFall*: where it was when it was hit (0: nowhere to speak of)
         };
         std::vector<CombatEntry> combat;
         // Its body between its own ticks: the legs its packets made since the last one
         // (Entity.movementThisTick), the last of them (ServerPlayer.lastKnownClientMovement), and what
-        // it last climbed (LivingEntity.lastClimbablePos, as a FallLocation; 0 once it has landed).
+        // it last climbed (LivingEntity.lastClimbablePos, as a FellFromLocation; 0 once it has landed).
         phys::Movement legs[phys::kPlayerLegs];
         u8 leg_count = 0;
         u8 heard = 0;  // how often the others have heard it since then: steps, strokes, splashes (Game::may_be_heard)
@@ -715,10 +715,10 @@ class Game {
         };
         std::vector<Transient> transients;
         u64 age = 0;  // the entity ticks it has had (Entity.tickCount)
-        // Entity.moveDist and nextStep, wasTouchingWater, lastCrystalSoundPlayTick and crystalSoundIntensity: it goes on
+        // Entity.moveDist and nextStep, whether it is in water, lastCrystalSoundPlayTick and crystalSoundIntensity: it goes on
         // walking where it left off.
         float move_dist = 0, next_step = 1;
-        bool in_water = false, came_down = false;  // (Entity.wasTouchingWater, verticalCollisionBelow)
+        bool in_water = false, came_down = false;  // (Entity.isInWater, verticalCollisionBelow)
         i32 chimed = 0;
         float chime = 0;
         // LivingEntity.activeLocationDependentEnchantments and lastPos (Mover::quick, boots_at).
@@ -2939,7 +2939,7 @@ class Game {
     bool cart_breaks_of(u32 row, const entity::DamageSource& source);  // shouldSourceDestroy
     bool cart_destroyed(u32 row, const entity::DamageSource& source);  // destroy, of who has its own (TNT); true: that was all
     Used use_minecart_on(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);  // MinecartItem.useOn
-    // MinecartDispenseItemBehavior; false: dropped
+    // PlaceMinecartDispenseBehavior; false: dropped
     Dispensed dispense_minecart(proto::BlockPos pos, u32 facing, const ItemStack& stack);
     static void read_cart_tag(u32 type, nbt::Tag tag, EntityTag& out);
     void take_cart_tag(u32 slot, CartTag&& tag);
@@ -6797,8 +6797,8 @@ class Game {
         live_features_;  // what a tree grows with, once one has (server/blocks/trees.cpp)
     world::ChunkGenerator& generator_;
     // FlatLevelSource's and DebugLevelSource's getMinY and getGenDepth are 0 and 384, whatever the dimension is; what is counted
-    // from the bottom or the top of such a world goes by these (WorldGenerationContext: "Math.max(level.getMinY(),
-    // generator.getMinY())", "Math.min(level.getHeight(), generator.getGenDepth())").
+    // from the bottom or the top of such a world goes by these (VerticalAnchor.Context.from: "Math.max(heightAccessor.getMinY(),
+    // generator.getMinY())", "Math.min(heightAccessor.getHeight(), generator.getGenDepth())").
     bool of_no_noise() const { return generator_.is_flat() || dim_.generator == DimensionRow::kDebug; }
     i32 plain_min_y() const { return std::max(world_.min_y(), 0); }
     i32 plain_depth() const { return std::min(static_cast<i32>(world_.sections()) * 16, 384); }

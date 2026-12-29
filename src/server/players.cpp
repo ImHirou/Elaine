@@ -638,7 +638,7 @@ void Game::tick_players() {
                     add_effect(pi, {200, static_cast<u8>(gen::effect::kWaterBreathing), 0, entity::Effect::kShowIcon});
                     break;
                 }
-        // LivingEntity.aiStep, of a player's first tick: removeFrost asks for its speed, and from
+        // LivingEntity.aiStep, of a player's first tick: updateFrozenEffectMovementSpeedPenalty asks for its speed, and from
         // then on that attribute is one it has (and is told of).
         if (UNLIKELY(dirty_[pi] & kAttrFresh)) {
             dirty_[pi] &= static_cast<u8>(~kAttrFresh);

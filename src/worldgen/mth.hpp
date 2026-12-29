@@ -76,7 +76,7 @@ ALWAYS_INLINE double java_max(double a, double b) {
     if (a == 0.0 && b == 0.0 && std::signbit(a)) return b;
     return a >= b ? a : b;
 }
-// Mth.clamp(float, float, float): `value < min ? min : Math.min(value, max)`.
+// Math.clamp, but a -0.0 at a least of 0.0 stays one (base/clamp.hpp): `value < min ? min : Math.min(value, max)`.
 ALWAYS_INLINE float clamp(float value, float min, float max) { return value < min ? min : java_min(value, max); }
 ALWAYS_INLINE double clamp(double value, double min, double max) { return value < min ? min : java_min(value, max); }
 

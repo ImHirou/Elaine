@@ -17,7 +17,7 @@
 //     n x     a stack of the inventory, by inventory index, in the form item::read_kept takes
 //     varint  m, then m bytes: its attributes, as entity::Attributes keeps them      - not before version 3
 //     f32     health                                                                 - this and what follows
-//     i16     air (Entity.airSupply)                                                   not before version 4
+//     i16     air (Entity.getAirSupply)                                                   not before version 4
 //     i16     the ticks it burns for yet (remainingFireTicks; negative: it does not)
 //     f64     how far it has fallen (fallDistance)
 //     i32     how frozen it is (ticksFrozen)

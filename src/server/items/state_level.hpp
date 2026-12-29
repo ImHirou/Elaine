@@ -19,8 +19,8 @@ struct Game::Here final : packs::StateLevel {
     static constexpr u32 kLookedAUnit = 2;
     explicit Here(Game& game) : g(game) {
         min_y = g.world_.min_y(), height = static_cast<i32>(g.world_.sections() * 16), sea_level = g.sea_level_;
-        // WorldGenerationContext(generator, level): "Math.max(level.getMinY(), generator.getMinY())", "Math.min(
-        // level.getHeight(), generator.getGenDepth())"
+        // VerticalAnchor.Context.from: "Math.max(heightAccessor.getMinY(), generator.getMinY())", "Math.min(
+        // heightAccessor.getHeight(), generator.getGenDepth())"
         const auto& noise = worldgen::settings::kPresets[g.dim_.preset];
         gen_min_y = std::max(min_y, noise.min_y), gen_height = std::min(height, noise.height);
         if (g.of_no_noise()) gen_min_y = g.plain_min_y(), gen_height = g.plain_depth();

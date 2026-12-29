@@ -46,9 +46,9 @@ def _items_start(srv: Server) -> tuple:
 @test()
 def sites_items_what_is_used_is_counted_once(srv: Server):
     """ItemStack.useOn and Item.use count ITEM_USED where they come to something: a stone that is placed and not one that has no room, a
-    bucket that is emptied and one that is filled, a rod that is cast and not one that is drawn in. A lily pad is not counted
-    (PlaceOnWaterBlockItem.use asks BlockItem.useOn past the stack), and a carrot on a stick is where it did nothing. A disc is a
-    record played (PLAY_RECORD); the one that is taken out is nothing."""
+    bucket that is emptied and one that is filled, a rod that is cast and not one that is drawn in. A lily pad is counted
+    (PlaceOnFluidBlockItem.use awards it: BlockItem.useOn is asked past the stack), a carrot on a stick where it did nothing. A
+    disc is a record played (PLAY_RECORD); the one that is taken out is nothing."""
     a, point, raise_ = _items_start(srv)
     ground = (10, -61, 8)
     point("kStone", ground)

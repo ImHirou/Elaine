@@ -31,7 +31,7 @@ using namespace proto;
 using world::BlockState;
 namespace entity_type = proto::gen::entity_type;
 
-// SpawnEggItem.getType: the type its ENTITY_DATA names - TypedEntityData.streamCodec, the type's
+// TypedEntityData.getType(ItemStack): the type its ENTITY_DATA names - TypedEntityData.streamCodec, the type's
 // id and then the rest of its tag. Without one it makes nothing.
 Game::EggType Game::egg_type(const ItemStack& held) {
     EggType egg;
