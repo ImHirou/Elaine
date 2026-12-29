@@ -381,8 +381,9 @@ def older_what_is_broken_is_set_aside():
 def older_a_house_of_1_17_stands_when_its_world_is_imported():
     """A world of vanilla's that 1.17 made and a newer version upgraded: chunks in which nobody has been since say that they are not finished
     ("empty", with what they are to become in `retrogen`), for there is nothing below y 0 yet. The chest, the planks and who stands there are as they
-    were, the old bottom is no longer of bedrock, and beneath is what the world's seed has there, down to a bottom of its own - but under a hole that the
-    old bottom had. The log says how many there were. And so after a restart."""
+    were, and so is the old bottom, with its hole: of an overworld that vanilla's noise made nothing is made here beyond what was explored (import.cpp), and
+    so nothing beneath it. (What goes beneath where there is a generator: tests/unit/import_beneath_test.cpp.) The log says how many there were. And so
+    after a restart."""
     hole = (3 * 16 + 9)     # (x 9, z 3: a BitSet of the columns, z * 16 + x)
     with tempfile.TemporaryDirectory() as path:
         anvil_world(path, spawn=("minecraft:overworld", (4, 6, 4)))
@@ -410,8 +411,8 @@ def older_a_house_of_1_17_stands_when_its_world_is_imported():
             os.unlink(os.path.join(root, *name.split("/")))
         at = [(cx * 16, cz * 16) for cx in (0, 1) for cz in (0, 1)]
         asked = [f"execute if block {x + dx} {y} {z + dz} {what}" for x, z in at for dx, y, dz, what in (
-            (4, 4, 4, "chest"), (6, 4, 4, "oak_planks"), (5, 4, 4, "air"), (6, 40, 6, "air"), (6, 0, 6, "deepslate"), (12, 3, 12, "deepslate"), (6, 2, 6, "sandstone"),
-            (6, -64, 6, "bedrock"), (9, 0, 3, "air"), (9, -1, 3, "air"), (9, -40, 3, "air"), (9, -64, 3, "air"))]
+            (4, 4, 4, "chest"), (6, 4, 4, "oak_planks"), (5, 4, 4, "air"), (6, 40, 6, "air"), (6, 0, 6, "bedrock"), (12, 3, 12, "bedrock"), (6, 2, 6, "sandstone"),
+            (9, 0, 3, "air"), (6, -1, 6, "air"), (6, -64, 6, "air"))]
         asked += [f"execute if items block {x + 4} 4 {z + 4} container.3 diamond" for x, z in at] + ["execute if entity @e[type=armor_stand,tag=kept,distance=..12]"]
         for again in range(2):
             srv = Server(EXE, world=path, level_type=None, generate_nether_and_end=None, view_distance=2, simulation_distance=2, start_timeout=90)
@@ -424,9 +425,6 @@ def older_a_house_of_1_17_stands_when_its_world_is_imported():
                 said = kept_world.ask(srv, ["execute positioned 8.5 4 8.5 run " + q if "@e" in q else q for q in asked])
                 wrong = [(q, s) for q, s in zip(asked, said) if not s.startswith("Test passed")]
                 assert not wrong and a, wrong
-                # Beneath it is rock, with what is in rock, and no void.
-                solid = [q for y in range(-60, -4, 4) for q in [f"execute if block 24 {y} 24 #minecraft:deepslate_ore_replaceables"]]
-                assert sum(s.startswith("Test passed") for s in kept_world.ask(srv, solid)) >= len(solid) // 3, kept_world.ask(srv, solid)
             finally:
                 code = srv.stop()
             assert code == 0, srv.log_text[-2000:]

@@ -1238,8 +1238,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     if (st.of_1_17)
         LOG_INFO(
             "%llu of the chunks were finished before the world went below y 0, and nobody has been in them since: they are as "
-            "they "
-            "were left, and what lies beneath is made as each is first read",
+            "they were left",
             static_cast<unsigned long long>(st.of_1_17));
     info.imported = true;
     return true;
