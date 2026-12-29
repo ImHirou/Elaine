@@ -72,7 +72,13 @@ def test_living264_a_fall_is_what_its_way_was(srv: Server):
     _living_blocks(a, f"setblock {int(x) + 4} {y + 6} {int(z)} cobweb")
     for tag, at in (("webbed", x + 4), ("plain", x + 8)):
         run_command(a, f"summon sheep {at} {y + 25} {z} {{{NO_SPEED},Tags:[{tag}],attributes:[{{id:\"minecraft:max_health\",base:100.0d}}],Health:100f}}")
+    mark = len(a.particles)
     step_game(a, 200)
+    # LivingEntity.checkFallDamage: who falls 22 blocks further than it may throws up "(int) (150.0 * Math.min(0.2f + power / 15.0, 2.5))" chips
+    # of the ground, and who fell out of the web fewer.
+    chips = [p for p in a.particles[mark:] if p[0] == mc.PARTICLE["kBlock"]]
+    assert sorted(p[4] for p in chips)[-1] == int(150.0 * (f32(0.2) + 22.0 / 15.0)), chips
+    assert [round(v, 4) for v in next(p for p in chips if p[4] == 250)[1]] == [x + 8, y, z] and len(chips) == 2, chips
     # LivingEntity.calculateFallDamage: "floor((fallDistance + 1.0E-6 - 3.0) * 1.0)", of 25 blocks.
     assert _living_number(a, "plain", "Health") == 100.0 - 22.0, _living_number(a, "plain", "Health")
     assert _living_number(a, "webbed", "Health") > 100.0 - 4.0, "the web took what was over it"
@@ -159,3 +165,110 @@ def test_living264_a_fire_hisses_once_in_a_while(srv: Server):
     assert heard("loud", 20) == 1
     assert heard("loud", 21) == 2, "in its twenty-first tick, and twenty behind that"
     assert heard("mute", 5) == 0
+
+
+@test()
+def test_living264_a_piston_s_push_is_one_way(srv: Server):
+    """PistonMovingBlockEntity.moveEntityByPiston: "entity.move(PISTON, ...); entity.applyEffectsFromBlocks(previousPos, entity.position());
+    entity.removeLatestMovementRecording()" - what it pushes down has fallen by as much as that, and its own tick counts nothing of it again."""
+    a = wet_start(srv)
+    x, y, z = int(SPAWN[0]) + 4, int(SPAWN[1]), int(SPAWN[2])
+    _living_blocks(a, f"setblock {x} {y + 6} {z} piston[facing=down]")
+    # Its back (1.4 blocks of it) is at the piston's face.
+    run_command(a, f"summon cow {x}.5 {y + 4.6 - 0.0000001:.7f} {z}.5 {{NoAI:1b,NoGravity:1b,Tags:[low]}}")
+    step_game(a, 2)
+    began = _living_number(a, "low", "Pos[1]")
+    assert _living_number(a, "low", "fall_distance") == 0.0
+    _living_blocks(a, f"setblock {x} {y + 7} {z} redstone_block")
+    step_game(a, 6)
+    went = began - _living_number(a, "low", "Pos[1]")
+    assert 0.9 < went < 1.1, went
+    assert abs(_living_number(a, "low", "fall_distance") - went) < 1e-9, (went, _living_number(a, "low", "fall_distance"))
+
+
+@test()
+def test_living264_nothing_is_found_of_what_was_worn_through(srv: Server):
+    """Mob.dropCustomDeathLoot draws how worn a weapon is, up to all there is of it - and Entity.spawnAtLocation gives nothing of a stack that is
+    (ItemStack.isBroken): of a golden sword some fourteen in a hundred are not found. (Of eighty zombies all swords are, once in a hundred
+    thousand times.)"""
+    a = wet_start(srv)
+    run_command(a, "gamerule max_entity_cramming 0")
+    x, y, z = SPAWN[0] + 6, int(SPAWN[1]), SPAWN[2]
+    swords = []
+    for _ in range(4):
+        for n in range(20):
+            run_command(a, f'summon zombie {x + n % 5} {y} {z + n // 5} {{NoAI:1b,Silent:1b,equipment:{{mainhand:{{id:"minecraft:golden_sword",count:1}}}},'
+                           'drop_chances:{mainhand:1.0f}}', ticks=1)
+        run_command(a, "damage @e[type=zombie] 1000 minecraft:player_attack by @s")
+        settle(a)
+        swords += [e.data[D_ITEM][1][2].get("kDamage", 0) for e in items_of(a, "kGoldenSword")]
+        run_command(a, "kill @e[type=item]")
+        step_game(a, 21)
+    assert 40 < len(swords) < 80, len(swords)
+    assert max(swords) < 32, sorted(swords)
+
+
+@test(gamemode="survival")
+def test_living264_who_came_back_is_heard_to_be_put_out(srv: Server):
+    """Entity.extinguishSoundCooldown is the entity's, and a player who comes back is another (PlayerList.respawn): its fire is heard to go out at
+    once, however long the one before it had lived."""
+    a, b, ida, idb = hurt_start(srv)
+    run_command(a, "gamerule fire_spread_radius_around_player 0")
+    run_command(a, "tick freeze")
+    hiss = mc.SOUND["kEntityGenericExtinguishFire"]
+    at = " ".join(str(math.floor(v)) for v in (SPAWN[0] + 2, SPAWN[1], SPAWN[2]))
+
+    def put_out() -> int:
+        run_command(a, "effect give Bob fire_resistance 1000 0 true")
+        for what in ("lava", "water", "air"):
+            _living_blocks(a, f"setblock {at} {what}")
+            settle(a, b, ticks=6)
+            if what == "lava":
+                mark = len(a.heard)
+                assert a.entities[idb].data[D_FLAGS][1] & 1, "he burns"
+        return sum(s[0] == hiss for s in a.heard[mark:])
+
+    b.ignore = a.ignore = {"block_update", "section_blocks_update", "light_update"}
+    settle(a, b, ticks=100)
+    assert put_out() == 1
+    run_command(a, "kill Bob")
+    settle(a, b, ticks=30)
+    come_back(b)
+    b.send("player_loaded")
+    b.send("move_player_pos", struct.pack(">dddB", SPAWN[0] + 2, SPAWN[1], SPAWN[2], 1))
+    settle(a, b, ticks=6)
+    assert put_out() == 1
+
+
+@test(gamemode="survival")
+def test_living264_a_pearl_in_a_gateway_ends_its_thrower_s_fall(srv: Server):
+    """ThrownEnderpearl.onInsideBlock tells whoever threw it (ServerPlayer.onInsideBlock), and a gateway of the end is one of those that end a fall
+    (isFallDamageResettingPortal): she has fallen from where she is by then."""
+    a = wet_start(srv)
+    x, y, z = int(SPAWN[0]), int(SPAWN[1]), int(SPAWN[2])
+    owner = ",".join(str(v) for v in struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice"))))
+    _living_blocks(a, f"setblock {x + 6} {y + 2} {z} end_gateway")
+    a.go(SPAWN[0], y + 9, SPAWN[2], False)
+    a.go(SPAWN[0], y + 5, SPAWN[2], False)
+    settle(a)
+    assert _entity_tag(a, "@s", "fall_distance") == "4.0d"
+    run_command(a, f"summon ender_pearl {x + 6}.5 {y + 2.4} {z}.5 {{Owner:[I;{owner}],LeftOwner:1b,NoGravity:1b}}")
+    step_game(a, 1)
+    settle(a)
+    assert _entity_tag(a, "@s", "fall_distance") == "0.0d"
+
+
+@test()
+def test_living264_a_frame_is_told_by_the_corner_of_its_block(srv: Server):
+    """HangingEntity.trackingPosition: "Vec3.atLowerCornerOf(pos)", of a frame as of a painting: where a frame is that a command has taken further
+    than a move tells is that corner, and not the middle of its box."""
+    a = wet_start(srv)
+    x, y, z = int(SPAWN[0]), int(SPAWN[1]), int(SPAWN[2])
+    frame = _mob(a, "kItemFrame", f"summon item_frame {x + 4} {y + 1} {z} {{Facing:5b,Fixed:1b,Invulnerable:1b}}")
+    assert frame.spawned[0] == (x + 4.0, y + 1.0, float(z)), frame.spawned
+    mark = len(a.entity_log)
+    run_command(a, f"tp @e[type=item_frame] {x - 12} {y + 3} {z + 2}")
+    step_game(a, 1)
+    settle(a)
+    told = [what[1] for name, eid, what in a.entity_log[mark:] if eid == frame.id and name == "entity_position_sync"]
+    assert told and told[-1] == (x - 12.0, y + 3.0, z + 2.0), a.entity_log[mark:]

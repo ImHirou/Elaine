@@ -274,8 +274,9 @@ def ghasts_happy_one_holds_still_for_who_stands_on_it(srv: Server):
     assert still() and ("entity_position_sync", (0, _ghast_is_at(a, G))) in told, told
     at = _ghast_is_at(a, G)
     pig = _mob(a, "kPig", f'summon pig {at[0]} {at[1] + 7} {at[2] + 1} {{{NO_SPEED},Tags:["p"]}}')
-    run_command(a, f"summon oak_boat {at[0]} {at[1] + 6} {at[2] - 1.2}")
-    # (Out of her reach: she hangs over where its middle was, half a block from there or less, and picks up what is within 1.42 of her.)
+    run_command(a, f"summon oak_boat {at[0]} {at[1] + 6} {at[2] - 1.9}")
+    # (Out of her reach: she hangs over where its middle was, half a block from there or less, picks up what is within 1.42 of her, and is
+    # a wall to a boat: AbstractBoat.canVehicleCollide. One that came down beside her by less would rest on her back.)
     run_command(a, f'summon item {at[0] + 1.9} {at[1] + 6} {at[2] + 1.9} {{Item:{{id:"minecraft:stone",count:1}},PickupDelay:32767s,Motion:[0d,0d,0d]}}')
     high = lambda *who: [_ghast_is_at(a, f"@e[{one},limit=1]")[1] - at[1] for one in who]      # noqa: E731
     step_game(a, 25)

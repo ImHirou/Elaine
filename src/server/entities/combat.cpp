@@ -271,8 +271,8 @@ void Game::mace_hurt_enemy(u32 holder, entity::Handle target) {
     }
     const u32 row = ents_.resolve(target);
     const bool grounded = row != kNone && (ents_.flags[row] & flag::kOnGround);
-    // (On the ground it also raises the dust of its landing - ServerPlayer.setSpawnExtraParticlesOnFall -
-    // which nothing here sends: docs/architecture.md, "Combat".)
+    // "if (mob.onGround()) { if (attacker instanceof ServerPlayer player) player.setSpawnExtraParticlesOnFall(true); ... }"
+    if (grounded && holder < players_.size()) players_[holder].dusty = true;
     if (holder < players_.size() || !silent(holder))  // "if (!attacker.isSilent())"
         play_sound(!grounded    ? gen::sound::kItemMaceSmashAir
                    : fall > 5.0 ? gen::sound::kItemMaceSmashGroundHeavy

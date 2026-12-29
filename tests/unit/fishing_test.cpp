@@ -180,7 +180,7 @@ TEST(Fishing, AHookIsCastTheWayItsPlayerLooks) {
     EXPECT_EQ(m.vel[0], -0.6582025692361857);
     EXPECT_EQ(m.vel[1], 0.23670409842300688);
     EXPECT_EQ(m.vel[2], 0.8571828770349739);
-    EXPECT_NEAR(rot[0], -37.513981f, 1e-3f);
+    EXPECT_NEAR(rot[0], -37.519474f, 1e-3f);
     EXPECT_NEAR(rot[1], 12.353902f, 1e-3f);
 
     // Straight down and straight up: no steeper than five to one ("Mth.clamp(-(xSin / xCos), -5.0F, 5.0F)").

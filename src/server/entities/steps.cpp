@@ -252,7 +252,7 @@ void Game::chime(u32 row, double x, double y, double z, bool unheard, u32 but) {
 }
 
 // Entity.doWaterSplashEffect, what of it is heard: its bubbles and drops are its clients' own ("addParticle" says nothing on a
-// server). A player's is the others' - and a spectator has none (Player.doWaterSplashEffect).
+// server). A player's is the others' - and a spectator has none (Player.onEnterFluid).
 void Game::splash(u32 row, double x, double y, double z, float volume) {
     const bool player = row < players_.size();
     if (player && players_[row].spectator()) return;
