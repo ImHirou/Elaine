@@ -8,12 +8,13 @@
     refusal_probe.py diff <vanilla.json> <ours.json>
 
 A case is a connection of its own. It goes as far as the state the case is about, sends one packet - one that is cut
-short, goes on behind its end or holds what there is not, or an answer to what nobody asked - and, in play, a request
-for its statistics behind it. The record is what came of it: the words of the disconnect, "closed" without any, or
-"stays": the request was answered. (Beside them stand packets that look as wrong and that vanilla skips, and the longest that it takes.)
+short, goes on behind its end or holds what there is not, or an answer to what nobody asked - and, in play, asks for
+its statistics behind it. The record is what came of it: the words of the disconnect, "closed" without any, or "stays":
+those were sent. (Beside them stand packets that look as wrong and that vanilla skips, and the longest that it takes.)
 
-Nothing here counts ticks. Vanilla decodes on its network's thread and answers a ping there, before the game has read what
-came ahead of it: a handler that throws would be missed. The statistics are answered by the game, in turn. Every case joins
+Nothing here waits for a time. Vanilla decodes on its network's thread and answers a ping there, but what a handler
+throws it finds out in the tick that handles the packet - which is the server's thread, and the one that sends the
+statistics, behind it. (With a ping for them, a player whom the next tick puts out had "stayed".) Every case joins
 under a name of its own, made of the first that compare.py hands over.
 
 Reading the diff:
@@ -44,7 +45,6 @@ WIDE = "\u4e16"   # a character of three bytes
 COOKIE = mc.mc_str("minecraft:crumb") + b"\x00"
 BLOCK = mc.pack_block_pos(0, 0, 0)
 PROTOCOL = mc.META["protocol"]
-REQUEST_STATS = 1       # ServerboundClientCommandPacket.Action
 SURVIVAL = "survival"   # play, as one who has no infinite materials
 
 
@@ -202,7 +202,7 @@ def record(port: int, out: str, name: str, console: str, only: list[str]) -> Non
         if state == "handshake":
             c.state = "login"      # (what is said to it is said in the state it asked for)
         if c.state == "play":
-            data += c.frame("client_command", varint(REQUEST_STATS))
+            data += c.frame("client_command", varint(1))      # REQUEST_STATS
         c.send_raw(data)
         if packet == "login_acknowledged":  # (what it would have switched on is, before it is asked whether it was its turn)
             c.threshold = 256
