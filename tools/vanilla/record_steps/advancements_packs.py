@@ -11,17 +11,26 @@ import shutil
 import struct
 
 import mcproto as mc
-from record_steps.packs import META, anew, off, packs_folder, told, write
+from record_steps import packs
+from record_steps.packs import META, off, packs_folder, told, write
 
 PARTS = {"apacks_tree", "apacks_gives", "apacks_asks", "apacks_wrong", "apacks_reload"}
 NEVER = {"a": {"trigger": "minecraft:impossible"}}
+
+
+def anew(p, name: str) -> None:
+    """The packs are read; and this one is on, though the part before has put it off: a pack that was put off stays so."""
+    packs.anew(p)
+    if f"file/{name}" in json.dumps(told(p, "datapack list available")):
+        told(p, f'datapack enable "file/{name}"')
+    assert f"file/{name}" in json.dumps(told(p, "datapack list enabled")), "the pack is not on"
 
 
 def put(p, files: dict, name: str = "mine") -> None:
     """The pack is these files and nothing else, by their paths under data/x/; and it is read."""
     shutil.rmtree(packs_folder() / name, ignore_errors=True)
     write(name, {f"data/x/{path}.{'mcfunction' if path.startswith('function/') else 'json'}": what for path, what in files.items()})
-    anew(p)
+    anew(p, name)
 
 
 def advancements(files: dict) -> dict:
@@ -221,7 +230,7 @@ def asks(p) -> list:
         "a block with a property": (one("enter_block", state={"half": "upper"}), [f"setblock {at(0, 1, 0)} sunflower[half=lower]"], [f"setblock {at(0, 1, 0)} sunflower[half=upper]"]),
         "a tag of who dies": (one("player_killed_entity", entity=me(nbt="{Tags:[c,boss]}")), [pig, "damage @e[tag=c,limit=1] 99 player_attack by @"],
                               [away, pig.replace("[c]", "[c,boss]"), "damage @e[tag=c,limit=1] 99 player_attack by @"]),
-        "how it died": (one("player_killed_entity", killing_blow={"is_direct": True, "tags": [{"id": "minecraft:is_projectile", "expected": False}]}),
+        "how it died": (one("player_killed_entity", killing_blow={"is_direct": True, "tags": [{"id": "#minecraft:is_projectile", "expected": False}]}),
                         [pig, "damage @e[tag=c,limit=1] 99 arrow by @"], [away, pig, "damage @e[tag=c,limit=1] 99 player_attack by @"]),
         "whom one hurts": (one("player_hurt_entity", entity=me(entity_type="minecraft:cow", components={"minecraft:custom_name": "Bess"}), damage={"taken": {"min": 3}}),
                            [cow, "damage @e[tag=c,limit=1] 2 player_attack by @"], [away, cow, "damage @e[tag=c,limit=1] 4 player_attack by @"]),
@@ -394,13 +403,13 @@ def wrong(p) -> list:
     for name, what in files.items():
         shutil.rmtree(packs_folder() / "wrong", ignore_errors=True)
         write("wrong", good)
-        anew(p)
+        anew(p, "wrong")
         write("wrong", {"data/x/advancement/it.json": what})
         read(name, p.b.name, "x:good", "x:it")
     # A filter that takes one of the jar's recipes: one of the jar's advancements asks for it (of the pack that takes both nothing is wrong).
     shutil.rmtree(packs_folder() / "wrong", ignore_errors=True)
     write("wrong", good)
-    anew(p)
+    anew(p, "wrong")
     torch, its = r"^recipe/torch\.json", r"^advancement/recipes/decorations/torch\.json"
     for name, paths in (("a filter over a recipe that is asked for", [torch]), ("...and over who asks", [torch, its])):
         write("wrong_filter", {}, {"pack": {"description": "d", **META}, "filter": {"block": [{"path": path} for path in paths]}})
@@ -409,7 +418,7 @@ def wrong(p) -> list:
     shutil.rmtree(packs_folder() / "wrong_filter", ignore_errors=True)
     off(p, "wrong")
     shutil.rmtree(packs_folder() / "wrong", ignore_errors=True)
-    anew(p)
+    packs.anew(p)
     return out
 
 
@@ -443,7 +452,7 @@ def reload(p) -> list:
     told(p, f"advancement revoke {b.name} everything")
     # One of the jar's that is another now, and one that a filter takes away.
     write("jars", {"data/minecraft/advancement/story/root.json": root}, {"pack": {"description": "d", **META}, "filter": {"block": [{"path": "^advancement/story/mine_stone"}]}})
-    anew(p)
+    anew(p, "jars")
     for name in ("minecraft:story/root", "minecraft:story/mine_stone", "minecraft:story/upgrade_tools"):
         out.append((f"behind a filter: {name}", {"said": told(p, f"advancement grant {b.name} only {name}")}))
     for _ in range(3):

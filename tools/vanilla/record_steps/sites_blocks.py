@@ -84,6 +84,9 @@ def record(p) -> dict:
     SOUTHERN, NORTHERN = dict(face=SOUTH, cursor=(0.5, 0.5, 1.0)), dict(face=NORTH, cursor=(0.5, 0.5, 0.0))
 
     if wants("blocks_menus"):
+        p.console("kill @e[type=item]")         # (what another part's animals have left, a lead of theirs too, was picked up or not as it fell)
+        p.sync()
+        of(a), of(b)
         hold(None)
         book = 'lectern[has_book=true]{Book:{id:"minecraft:writable_book",count:1}}'
         kinds = ("crafting_table", "furnace", "smoker", "blast_furnace", "stonecutter", "loom", "grindstone", "smithing_table",

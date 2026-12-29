@@ -129,6 +129,7 @@ def record(p) -> dict:
     if wants(p, "counted"):
         kinds = {"health": "list", "food": "sidebar", "armor": "below_name", "xp": "sidebar.team.red", "level": "sidebar.team.blue", "deathCount": "sidebar.team.gold", "playerKillCount": "sidebar.team.aqua",
                  "totalKillCount": "sidebar.team.gray", "teamkill.blue": "sidebar.team.white", "killedByTeam.red": "sidebar.team.black"}
+        p.console(real("experience add {A} -10000 points"))                         # (what another part's animal was worth is a draw)
         for kind, slot in kinds.items():
             p.console(f"scoreboard objectives add {kind} {kind}")
             p.console(f"scoreboard objectives setdisplay {slot} {kind}")

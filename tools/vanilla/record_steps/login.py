@@ -20,7 +20,6 @@ ANIMALS = {"cow": mc.COW_DATA, "pig": mc.PIG_DATA, "chicken": mc._constants("ent
            "wolf": mc._constants("entities.hpp", "wolf"), "zombie_nautilus": mc.ZOMBIE_NAUTILUS_DATA}
 
 SOUNDS = {number: name for name, number in mc.SOUND.items()}
-DAMAGES = {number: name for name, number in mc.DAMAGE_TYPE.items()}
 
 
 def as_read(v):
@@ -122,7 +121,8 @@ def record(p) -> dict:
             mark = len(b.damage_events)
             p.run(3)
             p.sync()
-            facts["hurt"] = sorted({DAMAGES[hit[1]] for hit in b.damage_events[mark:]})
+            types = b.told_names("minecraft:damage_type")      # (by the numbers it was told: vanilla has a pack's among the jar's, by their names)
+            facts["hurt"] = sorted({types[hit[1]] for hit in b.damage_events[mark:]})
             health = p.said(a, "data get entity @e[tag=by,limit=1] Health")
             facts["health"] = health if block != "diamond_block" else "drawn"
             near, at = len(b.entity_sounds), len(b.heard)
